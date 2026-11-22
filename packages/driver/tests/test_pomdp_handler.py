@@ -417,6 +417,44 @@ class TestObserveSeam:
         assert o.validation.steps == 1  # 盘读（B 的提交不被覆盖回退）
 
 
+# ── 框架盘面不变量（#226 2026-11-19 补充铁律）───────────────────────────────
+
+
+class TestFrameworkBoardInvariants:
+    def test_handler_session_board_is_two_files_plus_lock(self, tmp_path):
+        """框架盘面不变量：壳只管 observation.json + decision.log 两件盘面
+        （+.commit.lock 机制件）——全生命周期（含 finish/abandon 两终态）零其他
+        盘面、零工件触碰（工件先行降格域侧纪律——壳不物化不迁移任何工件；
+        memo.json 随 #246 data 搬迁内化域侧后新局面零残留）。"""
+        ss = _start(tmp_path)
+        ss.apply("bump")
+        ss.observe(Prior(severity={"missing": "high"}))
+        ss.apply("peek")
+        ss.rollback()
+        ss.finish()
+        ss2 = _start(tmp_path / "ab")
+        ss2.abandon(reason="改协议")
+        for s in (ss, ss2):
+            assert sorted(p.name for p in s.dir.iterdir()) == [
+                ".commit.lock",
+                DECISION_LOG_FILE,
+                OBSERVATION_FILE,
+            ]
+
+    def test_shell_modules_never_import_mlflow(self):
+        """壳零 mlflow import（mlflow seam 全在 utils/driver 之外——POMDPSession
+        与 run 工件零接触的 import 面钉测）。"""
+        import subprocess
+        import sys
+
+        code = (
+            "import sys; import mflowy.driver.session, mflowy.driver.pomdp; "
+            "leak = [m for m in sys.modules if m.startswith('mlflow')]; "
+            "assert not leak, leak"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True)
+
+
 # ── observe：⑧ 双缝之二——先验更新重推导写观测派生面 ─────────────────────────
 
 
