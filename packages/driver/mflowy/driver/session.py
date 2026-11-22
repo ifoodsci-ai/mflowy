@@ -1,23 +1,34 @@
-"""会话基座机制：POMDPSession（会话壳，#89 + #226 基座重构）+ SessionStore（存量会话 GC 面）。
+"""会话基座机制：POMDPSession（会话壳，#89 + #226 基座重构 + #245 倒置泛型）+ SessionStore（存量会话 GC 面）。
 
-driver=机制、域=策略——POMDPSession 吃下壳骨架：六个操作上下文承载业务流程
-（终态门/预算门/counts_step 单源计步/o_actions 投影/动作面先验冻结/补 r 机制/
-append-only 决策日志/统一盘上写序），域实现 ``pomdp.POMDPSessionHandle`` 只填
-转移语义。盘上三件（rules.pkl 随规则引擎退役——#120；存量会话的遗留文件不读
-不迁，GC 自然回收）：
+driver=机制、域=策略——两种操作面共用一套盘上机制与守卫：
 
-- ``observation.json``：观测投影（四件，pydantic 封闭模型），整读改写、原子
-  落盘——最后写
+- **Handler 模式（#226 2026-11-19 倒置裁定集，#245）**：``POMDPSession[S, P]``
+  参数化构造注入 ``Handler[S, P]``，壳结构性地中介每一次转移——服务面 = 壳
+  （``load_or_start``/``observe``/``apply``/``rollback``/``finish``/``abandon``），
+  域只填转移/奖励/回滚/结算语义；计步 = ``Handler.actions`` 声明查表
+  （counts_step 谓词与 actions_projector 两裸 callable 在此模式退役）；commit 缝 =
+  转移返回 → ``log.append``（r 代 stamp——域「先置 reward 再 append」纪律消失）
+  → 原子写。
+- **legacy ctx 面（过渡保留）**：六个操作上下文（``start_ctx`` 等）由域实体
+  （``pomdp.POMDPSessionHandle`` 实现）内部驱动，随 #246/#247 两域搬迁退役。
+
+盘上三件（rules.pkl 随规则引擎退役——#120；存量会话的遗留文件不读不迁，GC
+自然回收）：
+
+- ``observation.json``：观测投影（四件，pydantic 封闭模型；Handler 模式 = 域模型
+  schema typed 装载），整读改写、原子落盘——最后写；``recent_decisions`` 不落盘
+  （load 时自决策日志尾组装——#234 CR 修订收编，#245）
 - ``decision.log``：决策日志（JSONL append-only，一行一条 (s,a,r,s′)——⑥ 补 r
   由壳在 commit 点 stamp）——追加即 commit 点；``ra`` 接口无删除面
 - ``memo.json``：盘上 memo（③）——会话路径锚定的观测派生缓存，open 随磁盘 o
-  一起水化、写穿原子（模块级内存 dict 的无 gc/同进程跨会话共享两缺陷由此解）
+  一起水化、写穿原子（模块级内存 dict 的无 gc/同进程跨会话共享两缺陷由此解；
+  随 #246 data 搬迁内化域侧、壳删 memo 面）
 
 统一写序（构造保证）：工件先行（域、未 commit、孤儿无害）→ 日志追加（commit）→
-观测投影最后落盘。失败吃步（#225 裁定 3）：计数动作 body 失败 = 壳提交 steps +
-失败决策日志条目后 re-raise（取代 #234「失败恒免费」）；硬崩（非异常）仍走撕裂
-窗口——追加后投影前崩 = 日志领先，``open`` 的一致性牙齿（validation.recent_decisions
-尾 ≡ 日志尾）fail-loud。
+观测投影最后落盘。失败吃步（#225 裁定 3）：计数动作尝试失败 = 壳提交 steps +
+失败决策日志条目后 re-raise（取代 #234「失败恒免费」）；硬崩（非异常）的撕裂
+窗口随 ``recent_decisions`` 组装语义失去 open 牙齿（原「投影尾 ≡ 日志尾」比对
+即组装恒真式，#234 CR 修订）。
 """
 
 from __future__ import annotations
@@ -34,8 +45,9 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from mflowy.utils.file import write_text_atomic
+from pydantic import BaseModel
 
-from .pomdp import TOP_K_DECISIONS, Observation, ObservationValidation
+from .pomdp import TOP_K_DECISIONS, Handler, Observation, ObservationValidation
 
 OBSERVATION_FILE = "observation.json"
 DECISION_LOG_FILE = "decision.log"
@@ -84,10 +96,13 @@ class _SessionLock:
             self._fh = None
 
 
-def _canonical(prior: Mapping[str, Any] | None) -> str | None:
-    """先验快照 canonical 形态：sort_keys 排序序列化——嵌套结构内容比对（顺序无关）。"""
+def _canonical(prior: Mapping[str, Any] | BaseModel | None) -> str | None:
+    """先验快照 canonical 形态：嵌套结构内容比对（顺序无关）——typed P（#245）
+    走 model_dump_json，legacy Mapping 走 sort_keys 序列化。"""
     if prior is None:
         return None
+    if isinstance(prior, BaseModel):
+        return prior.model_dump_json()
     return json.dumps(prior, sort_keys=True, ensure_ascii=False, default=str)
 
 
@@ -238,20 +253,71 @@ class SessionMemo(MutableMapping[str, Any]):
         write_text_atomic(str(self._path), json.dumps(self._data, ensure_ascii=False, indent=1, default=str))
 
 
-class POMDPSession:
-    """POMDPSession 会话壳（#89 统一机制 + #226 基座重构）：所有业务共用，域只填
-    转移语义。
+class POMDPSession[S, P]:
+    """POMDPSession 会话壳（#89 统一机制 + #226 基座重构 + #245 倒置泛型）：
+    所有业务共用，域只填转移语义。
 
-    新开 = ``POMDPSession(root, prefix=...)``：mint id + 建目录 + 空决策日志；
-    开局观测由 ``start_ctx`` 提交。重水化 = ``POMDPSession.open(observation_json)``：
-    入口一致性牙齿（观测投影 ≡ 日志尾）+ memo 水化。生命周期缝 =
-    ``load_or_start``（#226 ②/#242——给 observation_json 加载、不给新建）。
+    **Handler 模式（#245，doubles 活参考 = ``tests/test_pomdp_handler.py``）**：
+    ``POMDPSession[S, P](root, handler=...)`` 参数化构造（别名携带 typed 观测
+    模型——盘上 schema = 域模型 schema）；服务面 = 壳六操作；计步/词表 =
+    ``Handler.actions`` 声明查表。**legacy ctx 面（过渡保留）**：裸
+    ``POMDPSession(root, ...)`` + ``counts_step``/``actions_projector`` 两裸
+    callable（随 #246/#247 两域搬迁退役）；两模互斥 fail-loud。
 
-    步数口径（#226 ② 单源）：壳按 ``counts_step(action)`` 谓词在 apply 的 commit
-    缝计步（域内手动自增退役）；预算门 = counts_step(action) ∧ steps ≥ max_steps。
-    o_actions 投影（#226 ④）：``actions_projector`` 域词表钩子（与 counts_step
-    谓词同构居所），写点刷新纯词清单（不带吃步标记）。
+    新开 = mint id + 建目录 + 空决策日志；开局观测由 ``start_ctx``（legacy）或
+    ``load_or_start(prior=..., max_steps=...)``（Handler 模式，``state(prior)``
+    推导 S₀）提交。重水化 = ``open(observation_json)``：memo 水化（③）。
+    生命周期缝 = ``load_or_start``（#226 ②/#242——给 observation_json 加载、
+    不给新建）。
+
+    步数口径（#226 ② 单源）：壳在 apply 的 commit 缝计步——Handler 模式按
+    ``Action.counts_step`` 声明查表、legacy 按 ``counts_step(action)`` 谓词；
+    预算门 = 计步动作 ∧ steps ≥ max_steps。o_actions 投影（#226 ④）：写点刷新
+    纯词清单（不带吃步标记——防 π 策略性作弊）。
     """
+
+    _observation_model: ClassVar[type[Observation[Any, Any]] | None] = None
+    """Handler 模式的 typed 装载模型（别名子类在位；裸类 = None → legacy 装 Observation）。"""
+    _alias_cache: ClassVar[dict[tuple[type[BaseModel], type[BaseModel]], type["POMDPSession[Any, Any]"]]] = {}
+
+    def __class_getitem__(cls, item: Any) -> Any:
+        """参数化别名（Handler 模式构造面）：返回携带 typed 观测模型的缓存子类——
+        构造/open/load_or_start 三入口共用（S/P 类运行期在位 = 盘上 typed 装载前提）。"""
+        if not isinstance(item, tuple) or len(item) != 2:
+            raise TypeError(f"POMDPSession[S, P] 须双类型参数（biz 状态 S + 先验 P）: {item!r}")
+        s_type, p_type = item
+        for t in (s_type, p_type):
+            if not (isinstance(t, type) and issubclass(t, BaseModel)):
+                raise TypeError(f"S/P 须为 pydantic BaseModel 子类（盘上 typed 装载）: {t!r}")
+        key = (s_type, p_type)
+        sub = cls._alias_cache.get(key)
+        if sub is None:
+            sub = type(f"POMDPSession_{s_type.__name__}_{p_type.__name__}", (cls,), {})
+            sub._observation_model = Observation[s_type, p_type]
+            cls._alias_cache[key] = sub
+        return sub
+
+    @classmethod
+    def _validate_mode(
+        cls,
+        handler: Handler[S, P] | None,
+        counts_step: Callable[[str], bool] | None,
+        actions_projector: Callable[[], list[str]] | None,
+    ) -> None:
+        """双模互斥/成对校验（构造/open/load_or_start 三入口一致 fail-loud）。"""
+        if handler is not None and (counts_step is not None or actions_projector is not None):
+            raise ValueError(
+                "handler 与 counts_step/actions_projector 互斥（#245 倒置基座：声明查表计步经 "
+                "Handler.actions——两裸 callable 随 #246/#247 两域搬迁退役）"
+            )
+        typed = cls._observation_model is not None
+        if handler is not None and not typed:
+            raise ValueError(
+                "Handler 模式须经 POMDPSession[S, P] 参数化构造（typed prior/biz 盘上装载）"
+                "——裸 POMDPSession(...) 为 legacy ctx 面"
+            )
+        if handler is None and typed:
+            raise ValueError("POMDPSession[S, P] 参数化构造须给 handler（legacy ctx 面走裸 POMDPSession）")
 
     def __init__(
         self,
@@ -260,10 +326,13 @@ class POMDPSession:
         prefix: str = "",
         counts_step: Callable[[str], bool] | None = None,
         actions_projector: Callable[[], list[str]] | None = None,
+        handler: Handler[S, P] | None = None,
     ) -> None:
+        self._validate_mode(handler, counts_step, actions_projector)
         self._root = Path(root).absolute()  # 会话目录绝对路径先归一（②）
         self._counts_step = counts_step
         self._actions_projector = actions_projector
+        self._handler = handler
         minted = f"{prefix}{uuid.uuid4().hex[:12]}"
         self._root.mkdir(parents=True, exist_ok=True)
         self._dir = self._root / minted
@@ -279,10 +348,13 @@ class POMDPSession:
         *,
         counts_step: Callable[[str], bool] | None = None,
         actions_projector: Callable[[], list[str]] | None = None,
-    ) -> POMDPSession:
+        handler: Handler[S, P] | None = None,
+    ) -> POMDPSession[S, P]:
         """重水化既有会话：锚 = 状态文件本体 observation.json 绝对路径（#242——
         bo study_db 同构；目录锚定已退役）；相对路径/名不符/目录/开局观测缺失
-        fail-loud；投影与日志撕裂 fail-loud；memo 随磁盘 o 一起水化（③）。"""
+        fail-loud；memo 随磁盘 o 一起水化（③）。Handler 模式 = typed 装载
+        （盘上 prior/biz 按域模型校验）。"""
+        cls._validate_mode(handler, counts_step, actions_projector)
         p = Path(observation_json)
         if not p.is_absolute():
             raise ValueError(
@@ -307,11 +379,10 @@ class POMDPSession:
             raise FileNotFoundError(f"会话未开局（缺 observation.json）: {observation_json}")
         ss._counts_step = counts_step
         ss._actions_projector = actions_projector
+        ss._handler = handler
         ss._id = ss._dir.name
         ss._memo = SessionMemo(ss._dir / MEMO_FILE)  # 随磁盘 o 一起水化
-        obs = ss._load_observation()
-        if list(obs.validation.recent_decisions) != _DecisionLog(ss._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS):
-            raise RuntimeError(f"观测投影与决策日志不一致（撕裂写嫌疑，日志领先）: {observation_json}")
+        ss._load_observation()  # typed 装载校验 + recent_decisions 组装
         return ss
 
     @classmethod
@@ -323,15 +394,41 @@ class POMDPSession:
         prefix: str = "",
         counts_step: Callable[[str], bool] | None = None,
         actions_projector: Callable[[], list[str]] | None = None,
-    ) -> POMDPSession:
-        """生命周期缝（#226 ②，Handle load_or_start 的壳面；#242 正名）：
-        observation_json 给定 = 加载（状态文件绝对路径、缺失 fail-loud）；
-        缺省 = root+prefix 新建。
+        handler: Handler[S, P] | None = None,
+        prior: P | None = None,
+        max_steps: int | None = None,
+    ) -> POMDPSession[S, P]:
+        """生命周期缝（#226 ②，服务面 = 壳；#242 正名）：observation_json 给定 =
+        加载（状态文件绝对路径、缺失 fail-loud）；缺省 = root+prefix 新建。
 
-        加载不吃开局入参——「observation_json + 域尾巴开局入参同传 = 参数来源
-        冲突」在域缝 fail-loud（具名先验参数只有域知道）；续局带新认知 = 以旧
-        会话产物 data 路径 + 新 prior 开新局（集链语义），不开旧局换卡。
+        Handler 模式（#245）：新建须给 ``prior + max_steps``（``state(prior)``
+        推导 S₀——先验初始化唯一缝）；加载与开局入参同传 = 参数来源冲突
+        fail-loud——续局带新认知 = 以旧会话产物 data 路径 + 新 prior 开新局
+        （集链语义），不开旧局换卡。
+
+        legacy 模式：加载不吃开局入参——「observation_json + 域尾巴开局入参同传」
+        在域缝 fail-loud（具名先验参数只有域知道）。
         """
+        if handler is not None:
+            cls._validate_mode(handler, counts_step, actions_projector)
+            if observation_json is not None:
+                if prior is not None or max_steps is not None or root is not None or prefix:
+                    raise ValueError(
+                        "observation_json + 开局入参（prior/max_steps/root/prefix）同传 = 参数来源冲突"
+                        "——续局带新认知 = 旧会话产物 data 路径 + 新 prior 开新局（集链语义）"
+                    )
+                return cls.open(observation_json, handler=handler)
+            if root is None:
+                raise ValueError("observation_json 缺省 = 新建会话——须给 root（mint 目录的父）")
+            if prior is None or max_steps is None:
+                raise ValueError("Handler 模式新建须给 prior + max_steps（state(prior) 推导 S₀、预算门）")
+            ss = cls(root, prefix=prefix, handler=handler)
+            ss._start(prior, max_steps=max_steps)
+            return ss
+        if prior is not None or max_steps is not None:
+            raise ValueError(
+                "prior/max_steps 为 Handler 模式开局入参（state(prior) 推导 S₀）——legacy 面不吃开局入参（域缝自管）"
+            )
         if observation_json is not None:
             return cls.open(observation_json, counts_step=counts_step, actions_projector=actions_projector)
         if root is None:
@@ -550,16 +647,39 @@ class POMDPSession:
                 f"prior 在动作面冻结（init/更新走 load_or_start/observe 缝，改卡重开走新会话）：{self._id}"
             )
 
-    def _load_observation(self) -> Observation:
+    def _obs_cls(self) -> type[Observation[Any, Any]]:
+        """typed 装载模型：Handler 模式 = ``Observation[S, P]`` 参数化（盘上
+        schema = 域模型 schema）；legacy = 裸 ``Observation``（Mapping 形）。"""
+        cls = type(self)._observation_model
+        return cls if cls is not None else Observation
+
+    def _load_observation(self) -> Observation[S, P]:
+        """盘上装载 + recent_decisions 组装（#234 CR 修订收编，#245）：摘要不落盘
+        （写缝排除契约），load 时自决策日志尾组装——盘上形态 ≠ 内存形态；存量
+        盘上残留键宽容丢弃（GC 自然回收）。"""
         p = self._dir / OBSERVATION_FILE
         if not p.exists():
             raise FileNotFoundError(f"会话未开局（缺 observation.json）: {self._id}")
-        return Observation.model_validate(json.loads(p.read_text(encoding="utf-8")))
-
-    def _write_observation(self, o: Observation) -> None:
-        """观测投影落盘（最后写）：recent_decisions 日志尾投影 + o_actions 词表
-        投影（④——钩子在座则刷新纯词清单）。"""
+        payload = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(payload.get("validation"), dict):
+            payload["validation"].pop("recent_decisions", None)
+        o = self._obs_cls().model_validate(payload)
         o.validation.recent_decisions = list(_DecisionLog(self._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS))
-        if self._actions_projector is not None:
+        return o
+
+    def _write_observation(self, o: Observation[S, P]) -> None:
+        """观测投影落盘（最后写）：recent_decisions 不落盘（load 时组装——写缝
+        排除契约），但写点同步内存面（o.validation.recent_decisions = 日志尾）——
+        写后内存 o ≡ 重水化 o（盘上排除 ≠ 内存缺位，域返回值的等值面不破）；
+        o_actions 词表投影（④）——Handler 模式 = ``actions`` 声明 names 投影
+        （写点刷新），legacy = ``actions_projector`` 钩子在座则刷新（均纯词清单、
+        不带吃步标记）。"""
+        if self._handler is not None:
+            o.actions = [a.name for a in self._handler.actions]
+        elif self._actions_projector is not None:
             o.actions = [str(a) for a in self._actions_projector()]
-        write_text_atomic(str(self._dir / OBSERVATION_FILE), o.model_dump_json(indent=1))
+        o.validation.recent_decisions = list(_DecisionLog(self._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS))
+        write_text_atomic(
+            str(self._dir / OBSERVATION_FILE),
+            o.model_dump_json(indent=1, exclude={"validation": {"recent_decisions"}}),
+        )
