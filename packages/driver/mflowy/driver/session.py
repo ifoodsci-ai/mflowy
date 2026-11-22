@@ -821,32 +821,37 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         return cls if cls is not None else Observation
 
     def _load_observation(self) -> Observation[S, P]:
-        """盘上装载 + recent_decisions 组装（#234 CR 修订收编，#245）：摘要不落盘
-        （写缝排除契约），load 时自决策日志尾组装——盘上形态 ≠ 内存形态；存量
-        盘上残留键宽容丢弃（GC 自然回收）。"""
+        """盘上装载 + 投影组装（#234 CR 修订收编，#245）：``recent_decisions``
+        自决策日志尾组装、``actions`` 自当前 ``Handler.actions`` 声明组装（Handler
+        模式——会话长寿 × 域代码演化，词表恒新不陈旧；legacy 的 actions 维持
+        盘上持久面，projector 在 open 缺省时无源可组）——两投影不落盘（盘上
+        形态 ≠ 内存形态）；存量盘上残留键宽容丢弃（GC 自然回收）。"""
         p = self._dir / OBSERVATION_FILE
         if not p.exists():
             raise FileNotFoundError(f"会话未开局（缺 observation.json）: {self._id}")
         payload = json.loads(p.read_text(encoding="utf-8"))
         if isinstance(payload.get("validation"), dict):
             payload["validation"].pop("recent_decisions", None)
+        if self._handler is not None:
+            payload.pop("actions", None)  # 存量残留宽容（Handler 模式已不落盘）
         o = self._obs_cls().model_validate(payload)
+        if self._handler is not None:
+            o.actions = [a.name for a in self._handler.actions]
         o.validation.recent_decisions = list(_DecisionLog(self._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS))
         return o
 
     def _write_observation(self, o: Observation[Any, Any]) -> None:
-        """观测投影落盘（最后写）：recent_decisions 不落盘（load 时组装——写缝
-        排除契约），但写点同步内存面（o.validation.recent_decisions = 日志尾）——
-        写后内存 o ≡ 重水化 o（盘上排除 ≠ 内存缺位，域返回值的等值面不破）；
-        o_actions 词表投影（④）——Handler 模式 = ``actions`` 声明 names 投影
-        （写点刷新），legacy = ``actions_projector`` 钩子在座则刷新（均纯词清单、
-        不带吃步标记）。"""
+        """观测投影落盘（最后写）：``recent_decisions`` 不落盘（load 时组装——
+        写缝排除契约），但写点同步内存面（= 日志尾）——写后内存 o ≡ 重水化 o
+        （盘上排除 ≠ 内存缺位，域返回值的等值面不破）；``actions`` 在 Handler
+        模式同不落盘（load 时自当前声明组装）、legacy 维持盘上面；内存面两模
+        均写点刷新——Handler 模式 = ``actions`` 声明 names 投影，legacy =
+        ``actions_projector`` 钩子在座则刷新（均纯词清单、不带吃步标记）。"""
+        exclude: dict[str, Any] = {"validation": {"recent_decisions"}}
         if self._handler is not None:
             o.actions = [a.name for a in self._handler.actions]
+            exclude["actions"] = True
         elif self._actions_projector is not None:
             o.actions = [str(a) for a in self._actions_projector()]
         o.validation.recent_decisions = list(_DecisionLog(self._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS))
-        write_text_atomic(
-            str(self._dir / OBSERVATION_FILE),
-            o.model_dump_json(indent=1, exclude={"validation": {"recent_decisions"}}),
-        )
+        write_text_atomic(str(self._dir / OBSERVATION_FILE), o.model_dump_json(indent=1, exclude=exclude))
