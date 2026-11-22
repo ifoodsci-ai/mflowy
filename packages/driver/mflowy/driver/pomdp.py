@@ -1,4 +1,4 @@
-"""POMDP 会话契约 —— pydantic 投影类型 / POMDP 会话服务面（Handle）。
+"""POMDP 会话契约 —— pydantic 投影类型 / Handler 领域接口（+ 过渡期 Handle 服务面）。
 
 决策权地图：引擎=事实（合法走法/转移/守卫/预算），π=选择（选动作/回滚时机/收局
 时机/弃局）。守卫拦"事实不成立"不拦"程序下一步"；结算可拒收且拒收后可续局；
@@ -8,6 +8,12 @@
 观测自决收局，预算的硬边界由守卫独立表达。第三方域作者以本模块为"会话 SDK"契约层
 实现自己的 POMDP 环境（生命周期机制住 ``session`` 模块）；活参考 = data/model
 两域的会话模块。
+
+**倒置基座（#226 2026-11-19 裁定集，#245）**：``Handler[S, P]`` 无状态领域接口 +
+``POMDPSession[S, P]`` 泛型壳（``session`` 模块）——框架结构性地中介每一次转移
+（守卫/记账/提交不再依赖域侧纪律），域只填转移/奖励/回滚/结算语义。
+``POMDPSessionHandle`` 服务面为过渡保留（生产消费方 = data/model 两域实体），随
+#246/#247 两域搬迁退役。
 """
 
 from __future__ import annotations
@@ -18,7 +24,52 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
 
 TOP_K_DECISIONS = 5
-"""观测摘要携带的近期决策条数（全量历史在 decision.log；观测有界）。"""
+"""观测摘要携带的近期决策条数（全量历史在 decision.log；观测有界；load 时组装不落盘）。"""
+
+
+class Action(BaseModel):
+    """动作声明（#226 ③ 声明一体）：动作词 + 吃步标记同声明——counts_step 谓词与
+    actions_projector 两个裸 callable 退役，计步 = 查表（``Handler.actions`` 单源）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    counts_step: bool = True
+
+
+class StepResult[S: BaseModel](BaseModel):
+    """转移返回值（apply/rollback 共用）：``biz`` 转移后状态本体（digest 不可重投影
+    → 必带）；``reward`` 由框架代 stamp 进决策日志（补 r 合同化——域「先置 r 再
+    append」纪律消失）；``record`` = 决策日志记录体（工件引用 = 值过路）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    biz: S
+    reward: StrictFloat | StrictInt | None
+    record: Mapping[str, Any]
+
+
+def _rejection_needs_reason(model: Any) -> Any:
+    """域无关硬规则（共享件，Settlement/FinishVerdict 同规）：拒收必附 reason——
+    π 据此续局。"""
+    if not model.accepted and not model.reason:
+        raise ValueError("拒收必附 reason（π 据此续局）")
+    return model
+
+
+class Settlement(BaseModel):
+    """结算裁决（``Handler.settle`` 返回值）：域只裁事实——框架组装 FinishVerdict
+    （decision_log 壳单源）。拒收必附 reason（共享硬规则 ``_rejection_needs_reason``）；
+    deliverables 键=交付物名/模型名，值域开放（同 FinishVerdict）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    accepted: StrictBool
+    terminal_utility: Any
+    deliverables: Mapping[str, Any]
+    reason: str | None = None
+
+    _rule_rejection = model_validator(mode="after")(_rejection_needs_reason)
 
 
 class ObservationValidation(BaseModel):
@@ -41,25 +92,28 @@ class ObservationValidation(BaseModel):
     recent_decisions: list[Mapping[str, Any]] = Field(default_factory=list)
 
 
-class Observation(BaseModel):
-    """回合观测四件（#226 ①·BREAKING）：``o.prior / o.biz / o.actions / o.validation``。
+class Observation[S, P](BaseModel):
+    """回合观测四件（#226 ①·BREAKING；#245 泛型化）：``o.prior / o.biz /
+    o.actions / o.validation``。
 
-    - ``prior``：先验载体——episode 生命周期 = load_or_start 初始化、observe 更新
-      （#226 ⑧）；域侧 typed Prior 实体（CleanPrior/ModelPrior）随拆票 #235/#236
-      实体化（当前为 Mapping 形状适配层）
-    - ``biz``：域自定业务状态形状（原 ``state_digest`` 更名，形状域定不变）
+    - ``prior``：先验载体 P——episode 生命周期 = load_or_start 初始化、observe 更新
+      （#226 ⑧）；agent-native P（agent 按 schema 构造，机器面零构造仅 pydantic 校验）
+    - ``biz``：业务状态本体 S（原 ``state_digest`` 更名，形状域定）——盘上 schema =
+      域模型 schema（参数化后 extra=forbid 延续到域层）
     - ``actions``：o_actions 纯词清单投影（#226 ④）——不带吃步标记（防 π 策略性
-      作弊），投影经域词表钩子（与 counts_step 谓词同构居所）
+      作弊），Handler 模式 = ``Handler.actions`` names 投影（写点刷新）
     - ``validation``：引擎事实一件收口（见 ``ObservationValidation``）
 
+    未参数化 = legacy Mapping 形（#246/#247 两域搬迁前的过渡兼容——两域零改动）；
+    typed 装载经 ``Observation[S, P]`` 参数化（``POMDPSession[S, P]`` 构造面）。
     ``session_id`` 出观测——寻址（observation_json，#242）不是观测内容（#226 ①）；
     ``cumulative_reward`` 缓收不做（#226 ⑥——补 r 机制留全量重建门）。
     """
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
-    prior: Mapping[str, Any] | None = None
-    biz: Mapping[str, Any] = Field(default_factory=dict)
+    prior: P | None = None
+    biz: S = Field(default_factory=dict)  # type: ignore[reportAssignmentType]  # 缺省只服务未参数化 legacy 形（S=Any）——typed 形必显式给 biz
     actions: list[str] = Field(default_factory=list)
     validation: ObservationValidation
 
@@ -79,16 +133,39 @@ class FinishVerdict(BaseModel):
     decision_log: list[Mapping[str, Any]]
     reason: str | None = None
 
-    @model_validator(mode="after")
-    def _rejection_needs_reason(self) -> FinishVerdict:
-        """域无关硬规则：拒收必附 reason——π 据此续局。"""
-        if not self.accepted and not self.reason:
-            raise ValueError("拒收必附 reason（π 据此续局）")
-        return self
+    _rule_rejection = model_validator(mode="after")(_rejection_needs_reason)
+
+
+class Handler[S: BaseModel, P: BaseModel](Protocol):
+    """POMDP 领域接口（#226 2026-11-19 倒置裁定集，#245）：无状态、显式输入输出的
+    转移语义面，注入 ``POMDPSession[S, P]``（``session`` 模块）——框架中介每一次
+    转移（守卫/记账/提交不依赖域侧纪律），调用方统一通过壳操作。
+
+    统一「具名核心 + ``*args: Any`` 域尾巴」（同 Handle 形态）；``state()`` 是唯一
+    S 产出口且双缝使用：开局 ``state(prior)`` 推导 S₀、observe 先验更新
+    ``state(prior, o)`` 重推导写观测派生面（③ 零转移边界不破、⑧ 机械落点）。
+    协议外方法（model 域 statistics/taylor_report/report_skeleton 等）留实现类
+    非协议面。doubles 活参考 = ``tests/test_pomdp_handler.py`` 的 FakeHandler。
+    """
+
+    def state(self, prior: P, *args: Any, **kwargs: Any) -> S: ...
+    def transition(
+        self, o: Observation[S, P], action: str, params: Mapping[str, Any] | None, *args: Any, **kwargs: Any
+    ) -> StepResult[S]: ...
+    def rollback(self, o: Observation[S, P], *args: Any, **kwargs: Any) -> StepResult[S]: ...
+    def settle(self, o: Observation[S, P], *args: Any, **kwargs: Any) -> Settlement: ...
+
+    @property
+    def actions(self) -> list[Action]: ...
 
 
 class POMDPSessionHandle(Protocol):
     """POMDP 会话服务面：第三方域作者实现一个 POMDP 环境的类型锚点（会话 SDK）。
+
+    **过渡保留（#245）**：本协议自 #89 起即为「域实现服务面、内部驱动壳 ctx
+    managers」形态——倒置后由 ``Handler[S, P]`` + ``POMDPSession[S, P]`` 泛型壳
+    取代（服务面 = 壳）；生产消费方（data/model 两域实体）随 #246/#247 搬迁切换，
+    届时本协议与 ``session`` 模块的 ctx 面一并退役。
 
     无状态 observation_json 寻址（#242 正名——状态文件本体锚，bo study_db
     同构）——每调用从盘重水化（会话比 agent 上下文与包版本长寿）。

@@ -120,27 +120,33 @@ literature/internal_history/manual）。先验的具体科学性引擎不判断�
 纯存档）。
 _Avoid_: 把「先验」当 DomainCard 专有词（0.2.0 语境——两域各承一面）；propose/菜单（退役词）
 
-**会话基座（POMDPSession）/ 业务接口（POMDPSessionHandle）**:
-机制与策略的分层名：`POMDPSession`（`driver/session.py`）= 统一机制——六个操作
-（start/observe/apply/rollback/finish 上下文 + abandon 方法）承载业务流程骨架，
-两个底层读写原语（观测整读改写 / 日志读追加）为内部件；observe = 水化 + 投影，
-只读零写、幂等零转移（终态会话照常可观测——续局/re-orientation 锚点）。域六操作
-函数 = `POMDPSessionHandle` 的薄门面实现（工具层零感知）。旧 `MDPSessionHandle`
-随 #89 改名并从零 adapter 变两域真 adapter。
-_Avoid_: propose 操作（#117 退役——引擎不出菜单，π 读观测 + 动作词表自构动作）；rule_engine_rwa（随壳迁移退役）
+**会话基座（POMDPSession[S,P]）/ 领域接口（Handler[S,P]）/ 业务接口（POMDPSessionHandle）**:
+机制与策略的分层名：`POMDPSession[S, P]`（`driver/session.py`）= 统一机制，双操作面
+——**Handler 模式（#226 2026-11-19 倒置裁定集，#245 doubles-only）**：注入
+`Handler[S, P]`（state/transition/rollback/settle + actions 声明），服务面 = 壳
+（load_or_start/observe/apply/rollback/finish/abandon），框架中介每一次转移
+（声明查表计步、r 代 stamp、执行必入账——无 veto）；**legacy ctx 面（过渡保留）**：
+六个操作上下文（start/observe/apply/rollback/finish ctx + abandon 方法）由域实体
+（`POMDPSessionHandle` 实现）内部驱动，随 #246/#247 两域搬迁退役。observe = 水化 +
+投影，幂等零转移（终态会话照常可观测——续局/re-orientation 锚点）；state() 双缝 =
+开局 S₀ 推导 + observe 先验更新重推导（⑧）。
+_Avoid_: propose 操作（#117 退役——引擎不出菜单，π 读观测 + 动作词表自构动作）；rule_engine_rwa（随壳迁移退役）；counts_step/actions_projector 裸 callable（Handler 模式退役面——声明查表单源，随 #246/#247 清场）
 
 **观测摘要（observation.json）/ 决策日志（decision.log）**:
 会话盘上壳两件（rules.pkl 随规则引擎退役，#120）。观测摘要 = `Observation` 封闭模型的投影
-（七键 + 终态双旗），整读改写、原子落盘、最后写（投影）；决策日志 = append-only
+（七键 + 终态双旗；recent_decisions 不落盘——load 时自日志尾组装，#234 修订收编），
+整读改写、原子落盘、最后写（投影）；决策日志 = append-only
 JSONL 事实流，一行一条 (s,a,r,s′)，rollback/finish/abandon 是记录不是删行——
-**追加即 commit 点**（工件先行、观测最后；崩溃窗口由 open 一致性牙齿捕获）；交付工件文件名带版本（data = 日志派生 v{n}.parquet；model = 冻结世代 loader/plan `_v{n}`——freeze-once ⇒ 恒 v1，世代位显式留名）。
-域状态文件域自定（如 model 的 board.json：光标/账本/verdict 缓存）。
+**追加即 commit 点**（工件先行、观测最后；撕裂窗口随组装语义失去 open 牙齿——
+Handler 模式 commit 缝 = 转移返回 → log.append（r 代 stamp）→ 原子写）；交付工件文件名带版本（data = 日志派生 v{n}.parquet；model = 冻结世代 loader/plan `_v{n}`——freeze-once ⇒ 恒 v1，世代位显式留名）。
+域状态文件域自定（如 model 的 board.json：光标/账本/verdict 缓存——#247 并入 o.biz）。
 _Avoid_: manifest.json（0.2.0 随 #89 溶解——协议状态进观测摘要、历史进决策日志、域状态进域文件）
 
 **Observation（契约模型）**:
-`Observation`：四件封闭契约（#226 ①——prior / biz / actions / validation），
-pydantic `extra="forbid"`；寻址不出观测（session_id/锚均禁入——#226 ①/#242：
-会话寻址锚 = observation_json 状态文件本体路径，bo study_db 同构）。
+`Observation[S, P]`：四件封闭契约（#226 ①——prior: P / biz: S / actions / validation），
+pydantic `extra="forbid"`（参数化后域层封闭延续——盘上 schema = 域模型 schema；
+未参数化 = legacy Mapping 形，#246/#247 搬迁前过渡）；寻址不出观测（session_id/锚均禁入——
+#226 ①/#242：会话寻址锚 = observation_json 状态文件本体路径，bo study_db 同构）。
 _Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整过滤器，隐藏合法选项；π 可见面 = 动作词表全集）；should_stop 与停止建议（π 从观测自决收局，预算硬边界由守卫独立表达）；proposal 键与 Candidate（随 #89 拆分/退役）
 
 ### 数据清洗子系统（Clean）

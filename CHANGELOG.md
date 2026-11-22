@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### POMDP 倒置基座——Handler[S,P] 协议 / POMDPSession[S,P]·Observation[S,P] 泛型 / recent_decisions 不落盘（#245，doubles-only）
+
+#226 2026-11-19 倒置裁定集的 driver 侧落地（合同面真源 = 该裁定集评论）：框架
+（POMDPSession）结构性地中介每一次转移，领域接口只填转移/奖励/回滚/结算语义；
+生产两域搬迁归 #246（data 先行作契约探针）/ #247（model），本版 **doubles-only**
+（`tests/test_pomdp_handler.py` 的 FakeHandler 钉契约）。
+
+- **新增契约四件（`pomdp.py`，Python 3.12 泛型）**：`Handler[S, P]` Protocol
+  （TypeVar bound `BaseModel`——盘上 typed 装载前提；`state(prior)` 唯一 S 产出口——
+  双缝：开局 S₀ + observe 先验更新 `state(prior, o)` 重推导写观测派生面；
+  `transition`/`rollback` → `StepResult[S]`；`settle` → `Settlement`；
+  `actions -> list[Action]` 声明——counts_step 谓词与 actions_projector 两裸
+  callable 在 Handler 模式退役，计步 = 声明查表）+ `Action`（动作词 + 吃步标记
+  同声明）/ `StepResult[S]`（biz 必带——digest 不可重投影；reward 必填可空、
+  由框架代 stamp；record = 决策日志记录体——"action"/"r" 两键框架代管，域体
+  携带即冲突 fail-loud）/ `Settlement`（拒收必附 reason 硬规则——与 FinishVerdict
+  共享同一 validator）
+- **`POMDPSession[S, P]` 双操作面（BREAKING 面：构造约束）**：`POMDPSession[S, P]
+  (root, handler=...)` 参数化构造开启 Handler 模式（服务面 = 壳六操作：
+  load_or_start/observe/apply/rollback/finish/abandon）；handler 与
+  counts_step/actions_projector 互斥、参数化与 handler 成对、observation_json +
+  开局入参同传 = 参数来源冲突，三入口一致 fail-loud。legacy ctx 面
+  （start_ctx 等六上下文 + 两裸 callable）零改动过渡保留，随 #246/#247 退役；
+  `POMDPSessionHandle` 协议同步标记过渡
+- **commit 缝 = 转移返回 → `log.append`（r 代 stamp）→ 原子写（BREAKING 行为面，
+  Handler 模式）**：reward stamp 框架单源（record 携 "action"/"r" 键 fail-loud）；
+  执行必入账（无 veto——no-op = reward 0 的真实决策记录）；未知动作 fail-loud
+  带候选清单；失败吃步（计数动作转移失败 = steps 提交 + 失败条目后 re-raise，
+  #225 裁定 3 延续）；steps 键控合并（盘上事实 + counted，并行分支可交换）；
+  先验冻结牙覆盖转移/回滚面（守卫拒绝恒免费）
+- **`Observation[S, P]` 泛型化（BREAKING）**：prior: P / biz: S——参数化后盘上
+  schema = 域模型 schema（域层 extra=forbid 延续）；未参数化 = legacy Mapping
+  形（两域零改动过渡）
+- **recent_decisions 不落盘（BREAKING 盘上格式，#234 CR 修订收编）**：写缝排除
+  契约（observation.json 无此键），load 时自决策日志尾组装——盘上形态 ≠ 内存
+  形态（API/工具面 `model_dump` 保留）；存量盘上残留键宽容丢弃；原 open 一致性
+  牙齿（投影尾 ≡ 日志尾比对 = 组装恒真式）随组装语义消失——撕裂窗口（日志领先
+  投影）不再拦截
+- **框架盘面不变量钉测**：Handler 模式壳只管 observation.json + decision.log 两件
+  盘面（+ `.commit.lock` 机制件）——零工件触碰（工件先行降格域侧纪律）、零
+  mlflow import
+
 ### 建模会话计算面委派 JobProvider——run_hpo 全形态 provider 化与瘦装会话（#218）
 
 #225 裁定集（2026-11-21 生效版）的会话半边落地 + 用户裁定（2026-11-21 债清偿）：

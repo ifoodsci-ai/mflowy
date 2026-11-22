@@ -467,11 +467,44 @@ class TestObserveCtx:
 # ── open 一致性牙齿：撕裂写检测 ────────────────────────────────────────────
 
 
-class TestConsistencyTooth:
-    def test_log_ahead_of_projection_fails_open(self, tmp_path):
+class TestRecentDecisionsAssembly:
+    """#234 CR 修订收编（#245）：recent_decisions 不落盘、load 时自决策日志尾组装
+    ——盘上形态 ≠ 内存形态；原 open 一致性牙齿（投影尾 ≡ 日志尾比对）随组装语义
+    消失（比对即组装恒真式）。"""
+
+    def test_disk_excludes_recent_decisions_memory_assembles_log_tail(self, tmp_path):
+        ss = _start(tmp_path)
+        _apply(ss, version=1)
+        _apply(ss, version=2)
+        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
+        assert "recent_decisions" not in disk["validation"]  # 写缝排除契约（盘上无此键）
+        o = POMDPSession.open(ss.observation_json)._load_observation()
+        lines = (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()
+        assert o.validation.recent_decisions == [json.loads(x) for x in lines]  # 内存 = 日志尾组装
+        assert o.model_dump()["validation"]["recent_decisions"] == o.validation.recent_decisions  # API 面保留
+
+    def test_legacy_disk_residue_tolerated_on_load(self, tmp_path):
+        """存量盘上残留 recent_decisions 键（#245 之前写序）：load 宽容丢弃、组装
+        日志尾（GC 自然回收，不迁不读语义）。"""
         ss = _start(tmp_path)
         _apply(ss)
-        with open(ss.dir / DECISION_LOG_FILE, "a", encoding="utf-8") as fh:  # 模拟：commit 后、投影前崩
-            fh.write(json.dumps({"step": 2, "action": "clean__x", "r": 0.2, "v": 2}) + "\n")
-        with pytest.raises(RuntimeError, match="不一致"):
-            POMDPSession.open(ss.observation_json)
+        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
+        disk["validation"]["recent_decisions"] = [{"stale": True}]
+        (ss.dir / OBSERVATION_FILE).write_text(json.dumps(disk, ensure_ascii=False), encoding="utf-8")
+        o = POMDPSession.open(ss.observation_json)._load_observation()
+        assert {"stale": True} not in o.validation.recent_decisions
+        assert o.validation.recent_decisions == [
+            json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()
+        ]
+
+    def test_log_ahead_of_projection_no_longer_fails_open(self, tmp_path):
+        """撕裂窗口（commit 后、投影前崩 = 日志领先）随牙齿消失不再拦截——open
+        可用，recent_decisions 自日志尾组装（含多出的记录；steps 以盘上投影为准）。"""
+        ss = _start(tmp_path)
+        _apply(ss)
+        extra = json.dumps({"step": 2, "action": "clean__x", "r": 0.2, "v": 2})
+        with open(ss.dir / DECISION_LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(extra + "\n")
+        o = POMDPSession.open(ss.observation_json)._load_observation()
+        assert len(o.validation.recent_decisions) == 2 and o.validation.recent_decisions[-1] == json.loads(extra)
+        assert o.validation.steps == 1  # 盘上投影事实（非日志长度）
