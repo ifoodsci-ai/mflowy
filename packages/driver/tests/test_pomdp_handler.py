@@ -55,6 +55,7 @@ class FakeHandler:
         self.stamp_collision = False
         self.rollback_tampers = False  # 契约负例：回滚内改先验
         self.on_transition: Callable[[], Any] | None = None
+        self.on_settle: Callable[[], Any] | None = None  # settle 内回调（交错测试）
 
     @property
     def actions(self) -> list[Action]:
@@ -98,6 +99,8 @@ class FakeHandler:
         return StepResult[Biz](biz=Biz(v=0, graded=o.biz.graded), reward=-0.1, record={"to_v": 0})
 
     def settle(self, o: Observation[Biz, Prior], *args: Any, **kwargs: Any) -> Settlement:
+        if self.on_settle is not None:
+            self.on_settle()
         if self.settle_reason is not None:
             return Settlement(accepted=False, terminal_utility=None, deliverables={}, reason=self.settle_reason)
         return Settlement(accepted=True, terminal_utility={"final_v": o.biz.v}, deliverables={"plan": "p.yaml"})
@@ -540,3 +543,18 @@ class TestFailedTransitionReentrantCommit:
         assert [r["action"] for r in recs] == ["bump"]  # 重入那条即审计面——零失败条目
         o = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler()).observation
         assert o.validation.steps == 1  # 重入提交的计步保留（不双计）
+
+
+class TestInterleavedFinishSingleCommit:
+    def test_interleaved_finish_single_commit(self, tmp_path):
+        """finish 双 commit 守卫：settle 窗口内并行分支已收局——锁内重读后不
+        重复 append finish 条目（键控合并；一次尝试一条记录）。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler())
+        h_a.on_settle = lambda: ss_b.finish()  # settle 窗口内 B 完整收局
+        v = ss_a.finish()
+        assert v.accepted is True
+        recs = [json.loads(x) for x in (ss_a.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
+        assert [r["action"] for r in recs].count("finish") == 1  # 双 commit 由锁内重读杜绝
+        assert POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler()).is_terminal

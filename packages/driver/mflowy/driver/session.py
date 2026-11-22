@@ -47,7 +47,15 @@ from typing import Any, ClassVar
 from mflowy.utils.file import write_text_atomic
 from pydantic import BaseModel
 
-from .pomdp import TOP_K_DECISIONS, Action, Handler, Observation, ObservationValidation, StepResult
+from .pomdp import (
+    TOP_K_DECISIONS,
+    Action,
+    FinishVerdict,
+    Handler,
+    Observation,
+    ObservationValidation,
+    StepResult,
+)
 
 OBSERVATION_FILE = "observation.json"
 DECISION_LOG_FILE = "decision.log"
@@ -572,6 +580,45 @@ class POMDPSession[S, P]:
         o.validation.steps = disk_steps + (1 if counted else 0)
         _DecisionLog(self._dir / DECISION_LOG_FILE).append(record)
         self._write_observation(o)
+
+    def rollback(self, *args: Any, **kwargs: Any) -> Observation[S, P]:
+        """回滚（服务面 = 壳）：``Handler.rollback`` 定位/恢复 + rollback 记录
+        （不删行；不吃步——回滚非转移预算面）；commit 缝同 apply（r 代 stamp）。"""
+        handler = self._require_handler("rollback")
+        o = self._gate_mutable()
+        prior_before = _canonical(o.prior)
+        result = handler.rollback(o, *args, **kwargs)
+        with self.commit_lock():
+            self._commit_step(o, "rollback", result, prior_before, counted=False)
+        return self._load_observation()
+
+    def finish(self, *args: Any, **kwargs: Any) -> FinishVerdict:
+        """收局（服务面 = 壳）：``Handler.settle`` 裁事实——拒收（accepted=False
+        必附 reason）= verdict 透传、会话保留可续局（零提交）；受收 = finish 记录
+        + 终态投影；已收局重入 = settle 结算查询面（只读，零写零追加——幂等重
+        导出）；已弃局 raise（改协议重开走新会话）。"""
+        handler = self._require_handler("finish")
+        o = self._load_observation()
+        if o.validation.abandoned:
+            raise RuntimeError(f"会话已弃局：改协议重开走新会话（{self._id}）")
+        s = handler.settle(o, *args, **kwargs)  # 慢面在锁外（并行度保持）
+        if s.accepted and not o.validation.finished:
+            with self.commit_lock():
+                disk = self._load_observation()  # 锁内重读：并行分支已终态则不重复 commit（键控合并）
+                if disk.validation.abandoned:
+                    raise RuntimeError(f"会话已弃局：改协议重开走新会话（{self._id}）")
+                if not disk.validation.finished:
+                    o.validation.finished = True
+                    o.validation.steps = disk.validation.steps  # 步数盘读合并（settle 期间的并行提交不回退）
+                    _DecisionLog(self._dir / DECISION_LOG_FILE).append({"action": "finish"})
+                    self._write_observation(o)
+        return FinishVerdict(
+            accepted=s.accepted,
+            terminal_utility=s.terminal_utility,
+            deliverables=s.deliverables,
+            decision_log=list(_DecisionLog(self._dir / DECISION_LOG_FILE)),  # 盘上现读（并行分支条目不漏）
+            reason=s.reason,
+        )
 
     # ── 六操作上下文（公共 interface）───────────────────────────────────────
 
