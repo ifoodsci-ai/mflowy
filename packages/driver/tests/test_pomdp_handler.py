@@ -155,6 +155,15 @@ class TestConstructionFailLoud:
         with pytest.raises(TypeError, match="BaseModel"):
             POMDPSession[Biz, dict]  # type: ignore[type-var]
 
+    def test_legacy_session_rejects_handler_ops_fail_loud(self, tmp_path):
+        """双模互斥的实例面：legacy 会话误用 Handler 操作（observe/apply/rollback/
+        finish）fail-loud 带去处（ctx 面过渡保留）。"""
+        ss = POMDPSession(tmp_path, prefix="t_")
+        for op in ("observe", "apply", "rollback", "finish"):
+            call = getattr(ss, op)
+            with pytest.raises(RuntimeError, match="Handler 模式操作面"):
+                call() if op != "apply" else call("bump")
+
     def test_load_or_start_anchor_with_start_params_conflicts(self, tmp_path):
         """⑧ 参数来源冲突：observation_json + 开局入参（prior/max_steps/root/prefix）
         同传 fail-loud——续局带新认知 = 旧产物路径 + 新 prior 开新局（集链语义）。"""
@@ -531,9 +540,7 @@ class TestFailedTransitionReentrantCommit:
         h.on_transition = _bump_then_raise
         with pytest.raises(RuntimeError, match="收尾崩"):
             ss.apply("bump")
-        recs = [
-            json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()
-        ]
+        recs = [json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
         assert [r["action"] for r in recs] == ["bump"]  # 重入那条即审计面——零失败条目
         o = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler()).observation
         assert o.validation.steps == 1  # 重入提交的计步保留（不双计）

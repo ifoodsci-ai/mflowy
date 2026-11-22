@@ -484,8 +484,8 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         """Handler 模式操作面守卫：legacy 实例误用 fail-loud 带去处。"""
         if self._handler is None:
             raise RuntimeError(
-                f"{op} 为 Handler 模式操作面（#245 倒置基座）——legacy 会话走 {op}_ctx 上下文"
-                "（ctx 面随 #246/#247 两域搬迁退役）"
+                f"{op} 为 Handler 模式操作面（#245 倒置基座）——legacy 会话走 ctx 上下文面"
+                "（start_ctx/observe_ctx/apply_ctx/rollback_ctx/finish_ctx，随 #246/#247 两域搬迁退役）"
             )
         return self._handler
 
