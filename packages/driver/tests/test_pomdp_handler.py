@@ -155,15 +155,6 @@ class TestConstructionFailLoud:
         with pytest.raises(TypeError, match="BaseModel"):
             POMDPSession[Biz, dict]  # type: ignore[type-var]
 
-    def test_legacy_session_rejects_handler_ops_fail_loud(self, tmp_path):
-        """双模互斥的实例面：legacy 会话误用 Handler 操作（observe/apply/rollback/
-        finish）fail-loud 带去处（ctx 面过渡保留）。"""
-        ss = POMDPSession(tmp_path, prefix="t_")
-        for op in ("observe", "apply", "rollback", "finish"):
-            call = getattr(ss, op)
-            with pytest.raises(RuntimeError, match="Handler 模式操作面"):
-                call() if op != "apply" else call("bump")
-
     def test_load_or_start_anchor_with_start_params_conflicts(self, tmp_path):
         """⑧ 参数来源冲突：observation_json + 开局入参（prior/max_steps/root/prefix）
         同传 fail-loud——续局带新认知 = 旧产物路径 + 新 prior 开新局（集链语义）。"""
@@ -328,93 +319,6 @@ class TestApplyTransition:
             POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler()).observation.validation.steps
             == 2
         )
-
-
-# ── 框架盘面不变量（#226 2026-11-19 补充铁律）───────────────────────────────
-
-
-class TestFrameworkBoardInvariants:
-    def test_handler_session_board_is_two_files_plus_lock(self, tmp_path):
-        """框架盘面不变量：壳只管 observation.json + decision.log 两件盘面
-        （+.commit.lock 机制件）——全生命周期（含 finish/abandon 两终态）零其他
-        盘面、零工件触碰（工件先行降格域侧纪律——壳不物化不迁移任何工件；
-        memo.json 随 #246 data 搬迁内化域侧后新局面零残留）。"""
-        ss = _start(tmp_path)
-        ss.apply("bump")
-        ss.observe(Prior(severity={"missing": "high"}))
-        ss.apply("peek")
-        ss.rollback()
-        ss.finish()
-        ss2 = _start(tmp_path / "ab")
-        ss2.abandon(reason="改协议")
-        for s in (ss, ss2):
-            assert sorted(p.name for p in s.dir.iterdir()) == [
-                ".commit.lock",
-                DECISION_LOG_FILE,
-                OBSERVATION_FILE,
-            ]
-
-    def test_shell_modules_never_import_mlflow(self):
-        """壳零 mlflow import（mlflow seam 全在 utils/driver 之外——POMDPSession
-        与 run 工件零接触的 import 面钉测）。"""
-        import subprocess
-        import sys
-
-        code = (
-            "import sys; import mflowy.driver.session, mflowy.driver.pomdp; "
-            "leak = [m for m in sys.modules if m.startswith('mlflow')]; "
-            "assert not leak, leak"
-        )
-        subprocess.run([sys.executable, "-c", code], check=True)
-
-
-# ── observe：⑧ 双缝之二——先验更新重推导写观测派生面 ─────────────────────────
-
-
-class TestObserveSeam:
-    def _log_len(self, ss) -> int:
-        return len((ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines())
-
-    def test_observe_updates_prior_rederives_biz_projection(self, tmp_path):
-        """⑧ observe 缝：state(prior, o) 重推导——先验敏感面（graded）随新 prior
-        更新、版本历史（v）保留；写观测派生面（盘上 o 更新）。"""
-        h = FakeHandler()
-        ss = _start(tmp_path, h, prior=Prior(severity={"missing": "low"}))
-        ss.apply("bump")
-        o = ss.observe(Prior(target="y", severity={"missing": "high", "outlier": "mid"}))
-        assert o.prior is not None and o.prior.severity == {"missing": "high", "outlier": "mid"}
-        assert o.biz.v == 1 and o.biz.graded == {"missing": "g:high", "outlier": "g:mid"}  # 历史保留+面重推导
-        assert h.calls[1][0] == "state" and h.calls[1][2] is not None  # 双缝入参形态：state(prior, o)——o 入参
-        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
-        assert disk["biz"]["graded"] == {"missing": "g:high", "outlier": "g:mid"}  # 派生面写盘
-
-    def test_observe_zero_transfer_boundary(self, tmp_path):
-        """③ 零转移边界：observe 决策日志零追加、不吃步（步数恒盘读）。"""
-        ss = _start(tmp_path)
-        ss.apply("bump")
-        o = ss.observe(Prior(severity={"missing": "high"}))
-        assert self._log_len(ss) == 1 and o.validation.steps == 1
-
-    def test_observe_without_prior_is_pure_read_zero_write(self, tmp_path):
-        """纯读（prior 缺省 = 无更新语义）：零写零重推导——终态会话照常可观测
-        （re-orientation 锚点，观测不是动作）。"""
-        ss = _start(tmp_path, prior=Prior(target="y"))
-        ss.apply("bump")
-        before = (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8")
-        o = ss.observe()
-        assert o.prior is not None and o.prior.target == "y" and o.biz.v == 1
-        assert (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8") == before
-        # 终态照常可观测
-        ss.finish()
-        assert ss.observe().validation.finished is True
-
-    def test_observe_terminal_flags_and_steps_from_disk(self, tmp_path):
-        """③ 终态旗/步数恒盘读：并行提交的终态与步数不被 observe 内存态覆盖。"""
-        ss = _start(tmp_path, max_steps=1)
-        ss_b = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
-        ss_b.apply("bump")  # 分支 B 完整提交（steps 0→1）
-        o = ss.observe(Prior(severity={"missing": "high"}))
-        assert o.validation.steps == 1  # 盘读（B 的提交不被覆盖回退）
 
 
 # ── 框架盘面不变量（#226 2026-11-19 补充铁律）───────────────────────────────

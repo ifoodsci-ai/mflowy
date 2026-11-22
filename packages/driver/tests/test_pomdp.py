@@ -271,18 +271,14 @@ class TestHandlerProtocol:
 class TestObservationGeneric:
     def test_unparameterized_keeps_legacy_mapping_form(self):
         """过渡兼容（#246/#247 搬迁前两域零改动）：未参数化 = legacy Mapping 形。"""
-        o = Observation.model_validate(
-            {"prior": {"target": "y"}, "biz": {"v": 0}, "validation": {"max_steps": 3}}
-        )
+        o = Observation.model_validate({"prior": {"target": "y"}, "biz": {"v": 0}, "validation": {"max_steps": 3}})
         assert o.prior == {"target": "y"} and o.biz == {"v": 0}
 
     def test_parameterized_validates_domain_schema(self):
         """① 盘上 schema = 域模型 schema：参数化后 prior/biz 按域 pydantic 模型校验，
         extra=forbid 延续到域层。"""
         typed = Observation[_FakeBiz, _FakePrior]
-        o = typed.model_validate(
-            {"prior": {"target": "z"}, "biz": {"v": 2}, "validation": {"max_steps": 3}}
-        )
+        o = typed.model_validate({"prior": {"target": "z"}, "biz": {"v": 2}, "validation": {"max_steps": 3}})
         assert isinstance(o.prior, _FakePrior) and isinstance(o.biz, _FakeBiz) and o.biz.v == 2
         with pytest.raises(ValidationError):
             typed.model_validate(

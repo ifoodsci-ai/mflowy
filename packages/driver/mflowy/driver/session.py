@@ -261,7 +261,7 @@ class SessionMemo(MutableMapping[str, Any]):
         write_text_atomic(str(self._path), json.dumps(self._data, ensure_ascii=False, indent=1, default=str))
 
 
-class POMDPSession[S, P]:
+class POMDPSession[S: BaseModel, P: BaseModel]:
     """POMDPSession 会话壳（#89 统一机制 + #226 基座重构 + #245 倒置泛型）：
     所有业务共用，域只填转移语义。
 
@@ -286,7 +286,7 @@ class POMDPSession[S, P]:
 
     _observation_model: ClassVar[type[Observation[Any, Any]] | None] = None
     """Handler 模式的 typed 装载模型（别名子类在位；裸类 = None → legacy 装 Observation）。"""
-    _alias_cache: ClassVar[dict[tuple[type[BaseModel], type[BaseModel]], type["POMDPSession[Any, Any]"]]] = {}
+    _alias_cache: ClassVar[dict[tuple[type[BaseModel], type[BaseModel]], type[POMDPSession[Any, Any]]]] = {}
 
     def __class_getitem__(cls, item: Any) -> Any:
         """参数化别名（Handler 模式构造面）：返回携带 typed 观测模型的缓存子类——
@@ -558,7 +558,7 @@ class POMDPSession[S, P]:
         self,
         o: Observation[S, P],
         action: str,
-        result: "StepResult[BaseModel]",
+        result: StepResult[S],
         prior_before: str | None,
         *,
         counted: bool,
@@ -569,9 +569,7 @@ class POMDPSession[S, P]:
         record = dict(result.record)
         for key, value in (("action", action), ("r", result.reward)):
             if key in record:
-                raise ValueError(
-                    f"决策日志键 {key!r} 框架代 stamp（#245 r 代 stamp 单源）——StepResult.record 不得携带"
-                )
+                raise ValueError(f"决策日志键 {key!r} 框架代 stamp（#245 r 代 stamp 单源）——StepResult.record 不得携带")
             record[key] = value
         disk_steps = self._load_observation().validation.steps
         self._assert_prior_frozen(o, prior_before)  # 守卫拒绝在 append 前——恒免费零半提交
@@ -807,7 +805,7 @@ class POMDPSession[S, P]:
     def _action_counts(self, action: str) -> bool:
         return self._counts_step is None or bool(self._counts_step(action))
 
-    def _assert_prior_frozen(self, o: Observation, prior_before: str | None) -> None:
+    def _assert_prior_frozen(self, o: Observation[Any, Any], prior_before: str | None) -> None:
         """⑧ 动作面先验冻结牙齿（原观测写缝冻结随 observe 更新缝合法化退役）：
         apply/rollback 路径改 prior = 生命周期违规 fail-loud。快照 = canonical
         序列化（嵌套就地改写也可检——浅拷贝比对两侧重叠失效）。"""
@@ -836,7 +834,7 @@ class POMDPSession[S, P]:
         o.validation.recent_decisions = list(_DecisionLog(self._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS))
         return o
 
-    def _write_observation(self, o: Observation[S, P]) -> None:
+    def _write_observation(self, o: Observation[Any, Any]) -> None:
         """观测投影落盘（最后写）：recent_decisions 不落盘（load 时组装——写缝
         排除契约），但写点同步内存面（o.validation.recent_decisions = 日志尾）——
         写后内存 o ≡ 重水化 o（盘上排除 ≠ 内存缺位，域返回值的等值面不破）；

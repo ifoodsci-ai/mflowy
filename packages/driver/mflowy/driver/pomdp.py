@@ -72,7 +72,6 @@ class Settlement(BaseModel):
     _rule_rejection = model_validator(mode="after")(_rejection_needs_reason)
 
 
-
 class ObservationValidation(BaseModel):
     """``o.validation``（#226 ① 四件之 validation 组）：引擎事实一件收口。
 
@@ -114,7 +113,7 @@ class Observation[S, P](BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
     prior: P | None = None
-    biz: S = Field(default_factory=dict)
+    biz: S = Field(default_factory=dict)  # type: ignore[reportAssignmentType]  # 缺省只服务未参数化 legacy 形（S=Any）——typed 形必显式给 biz
     actions: list[str] = Field(default_factory=list)
     validation: ObservationValidation
 
@@ -137,7 +136,7 @@ class FinishVerdict(BaseModel):
     _rule_rejection = model_validator(mode="after")(_rejection_needs_reason)
 
 
-class Handler[S, P](Protocol):
+class Handler[S: BaseModel, P: BaseModel](Protocol):
     """POMDP 领域接口（#226 2026-11-19 倒置裁定集，#245）：无状态、显式输入输出的
     转移语义面，注入 ``POMDPSession[S, P]``（``session`` 模块）——框架中介每一次
     转移（守卫/记账/提交不依赖域侧纪律），调用方统一通过壳操作。
