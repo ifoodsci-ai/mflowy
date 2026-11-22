@@ -470,6 +470,29 @@ class POMDPSession[S, P]:
         """只读决策日志（append 即 raise——读历史用）。"""
         return _DecisionLog(self._dir / DECISION_LOG_FILE, readonly=True)
 
+    # ── Handler 模式六操作（服务面 = 壳，#226 2026-11-19 倒置裁定集）──────────
+
+    def _require_handler(self, op: str) -> Handler[S, P]:
+        """Handler 模式操作面守卫：legacy 实例误用 fail-loud 带去处。"""
+        if self._handler is None:
+            raise RuntimeError(
+                f"{op} 为 Handler 模式操作面（#245 倒置基座）——legacy 会话走 {op}_ctx 上下文"
+                "（ctx 面随 #246/#247 两域搬迁退役）"
+            )
+        return self._handler
+
+    def _start(self, prior: P, *, max_steps: int) -> Observation[S, P]:
+        """开局 commit（Handler 模式）：``state(prior)`` 推导 S₀（唯一 S 产出口、
+        先验初始化唯一缝——无 o 入参，区别于 observe 更新缝）→ 原子写（工件
+        先行 = 域侧纪律，state 内物化）。"""
+        handler = self._require_handler("load_or_start")
+        if (self._dir / OBSERVATION_FILE).exists():
+            raise FileExistsError(f"会话已开局: {self._id}")
+        biz = handler.state(prior)
+        o = self._obs_cls()(prior=prior, biz=biz, validation=ObservationValidation(max_steps=max_steps))
+        self._write_observation(o)
+        return o
+
     # ── 六操作上下文（公共 interface）───────────────────────────────────────
 
     @contextmanager

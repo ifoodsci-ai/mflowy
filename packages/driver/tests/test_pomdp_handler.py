@@ -168,3 +168,33 @@ class TestLegacyFaceFailLoud:
             POMDPSession.load_or_start(observation_json=ss.observation_json, prior={"target": "y"})
         with pytest.raises(ValueError, match="Handler 模式开局入参"):
             POMDPSession.load_or_start(observation_json=ss.observation_json, max_steps=3)
+# ── 开局：state() 缝（⑧ 双缝之一——S₀ 推导）─────────────────────────────────
+
+
+class TestStartSeam:
+    def test_start_derives_s0_via_state_and_commits_typed(self, tmp_path):
+        """开局 commit：state(prior) 唯一 S 产出口（无 o 入参——区别于 observe 缝）；
+        盘上 schema = 域模型 schema；actions = 声明 names 投影；steps=0/reward=None。"""
+        h = FakeHandler()
+        prior = Prior(target="z", severity={"missing": "high"})
+        ss = _start(tmp_path, h, prior=prior)
+        assert h.calls == [("state", prior, None)]  # 开局缝入参形态：state(prior)——o 不入参
+        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
+        assert disk["prior"] == {"target": "z", "severity": {"missing": "high"}}
+        assert disk["biz"] == {"v": 0, "graded": {"missing": "g:high"}}  # S₀ = 先验敏感初值
+        assert disk["actions"] == ["noop", "bump", "peek"]  # ④ names 投影（不带吃步标记）
+        assert disk["validation"]["steps"] == 0 and disk["validation"]["max_steps"] == 3
+        assert disk["validation"]["reward"] is None
+        assert "recent_decisions" not in disk["validation"]  # 组装面不落盘
+
+    def test_rehydrate_via_anchor_loads_typed(self, tmp_path):
+        """锚重水化：load_or_start(observation_json=...) 同会话、typed 装载
+        （biz/prior = 域模型实例——盘上域 schema 回读）。"""
+        ss = _start(tmp_path, prior=Prior(target="z"))
+        again = POMDPSession[Biz, Prior].load_or_start(
+            observation_json=ss.observation_json, handler=FakeHandler()
+        )
+        assert again.observation_json == ss.observation_json
+        o = again.observation
+        assert isinstance(o.biz, Biz) and isinstance(o.prior, Prior) and o.prior.target == "z"
+        assert o.validation.steps == 0  # 盘上事实（非重开局）
