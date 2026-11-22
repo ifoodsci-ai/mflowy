@@ -47,7 +47,7 @@ from typing import Any, ClassVar
 from mflowy.utils.file import write_text_atomic
 from pydantic import BaseModel
 
-from .pomdp import TOP_K_DECISIONS, Handler, Observation, ObservationValidation
+from .pomdp import TOP_K_DECISIONS, Action, Handler, Observation, ObservationValidation, StepResult
 
 OBSERVATION_FILE = "observation.json"
 DECISION_LOG_FILE = "decision.log"
@@ -492,6 +492,86 @@ class POMDPSession[S, P]:
         o = self._obs_cls()(prior=prior, biz=biz, validation=ObservationValidation(max_steps=max_steps))
         self._write_observation(o)
         return o
+
+    def _action_spec(self, handler: Handler[S, P], action: str) -> Action:
+        """③ 声明查表：未知动作 fail-loud 带候选清单（词表单源 = ``Handler.actions``，
+        o.actions 投影同源）。"""
+        declared = {a.name: a for a in handler.actions}
+        spec = declared.get(action)
+        if spec is None:
+            raise ValueError(f"未知动作 {action!r}——候选: {sorted(declared)}（声明查表，#226 ③）")
+        return spec
+
+    def apply(
+        self, action: str, params: Mapping[str, Any] | None = None, *args: Any, **kwargs: Any
+    ) -> Observation[S, P]:
+        """执行动作（服务面 = 壳）：声明查表 → 终态门/预算门 → ``transition`` →
+        commit 缝（转移返回 → ``log.append``（r 代 stamp）→ 原子写）。
+
+        失败吃步（#225 裁定 3）：计步动作转移失败 = steps 提交 + 失败决策条目
+        （r=None、错误入 note）后 re-raise；免费动作失败与门拒绝（终态/预算/
+        冻结牙/stamp 冲突）恒免费零日志。
+        """
+        handler = self._require_handler("apply")
+        spec = self._action_spec(handler, action)
+        o = self._gate_mutable()
+        if spec.counts_step and o.validation.steps >= o.validation.max_steps:
+            raise RuntimeError(f"预算耗尽（max_steps={o.validation.max_steps}）：请 rollback 或 finish")
+        prior_before = _canonical(o.prior)
+        committed = len(_DecisionLog(self._dir / DECISION_LOG_FILE))
+        try:
+            result = handler.transition(o, action, params, *args, **kwargs)
+        except Exception as exc:
+            if spec.counts_step:
+                with self.commit_lock():
+                    log = _DecisionLog(self._dir / DECISION_LOG_FILE)
+                    if len(log) == committed:  # 转移未 commit：失败条目即该尝试的审计面（吃步）
+                        disk = self._load_observation()  # 盘上事实推进（转移半改内存态不落盘）
+                        disk.validation.steps += 1
+                        disk.validation.reward = None
+                        log.append(
+                            {
+                                "action": action,
+                                "failed": True,
+                                "r": None,
+                                "steps": disk.validation.steps,
+                                "budget_left": disk.validation.max_steps - disk.validation.steps,
+                                "note": f"{type(exc).__name__}: {exc}",
+                            }
+                        )
+                        self._write_observation(disk)
+                    # else: 转移内已重入 commit（该次尝试已入账）——不追加第二条失败条目
+            raise
+        with self.commit_lock():
+            self._commit_step(o, action, result, prior_before, counted=spec.counts_step)
+        return self._load_observation()
+
+    def _commit_step(
+        self,
+        o: Observation[S, P],
+        action: str,
+        result: "StepResult[BaseModel]",
+        prior_before: str | None,
+        *,
+        counted: bool,
+    ) -> None:
+        """转移 commit 缝（#226 2026-11-19 补充铁律）：转移返回 → ``log.append``
+        （r 代 stamp——框架单源，域「先置 reward 再 append」纪律消失）→ 原子写；
+        steps 键控合并（盘上事实 + counted——并行分支可交换）。锁内调用。"""
+        record = dict(result.record)
+        for key, value in (("action", action), ("r", result.reward)):
+            if key in record:
+                raise ValueError(
+                    f"决策日志键 {key!r} 框架代 stamp（#245 r 代 stamp 单源）——StepResult.record 不得携带"
+                )
+            record[key] = value
+        disk_steps = self._load_observation().validation.steps
+        self._assert_prior_frozen(o, prior_before)  # 守卫拒绝在 append 前——恒免费零半提交
+        o.biz = result.biz
+        o.validation.reward = result.reward
+        o.validation.steps = disk_steps + (1 if counted else 0)
+        _DecisionLog(self._dir / DECISION_LOG_FILE).append(record)
+        self._write_observation(o)
 
     # ── 六操作上下文（公共 interface）───────────────────────────────────────
 
