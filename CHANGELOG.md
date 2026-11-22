@@ -45,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   形态（API/工具面 `model_dump` 保留）；存量盘上残留键宽容丢弃；原 open 一致性
   牙齿（投影尾 ≡ 日志尾比对 = 组装恒真式）随组装语义消失——撕裂窗口（日志领先
   投影）不再拦截
+- **actions 同不落盘（BREAKING 盘上格式，Handler 模式同类项，用户裁定随 #245）**：
+  同为「壳可自唯一真源重组的投影」——recent_decisions 真源 = decision.log 尾，
+  actions 真源 = 当前 `Handler.actions` 声明；load 时组装（写缝排除、内存面写点
+  同步），词表恒随当前声明——会话长寿 × 域代码演化不携带陈旧词表（unknown-action
+  查表同源，陈旧词即被候选清单暴露）。legacy 面维持盘上持久面（projector 在
+  open 缺省时无源可组）
 - **框架盘面不变量钉测**：Handler 模式壳只管 observation.json + decision.log 两件
   盘面（+ `.commit.lock` 机制件）——零工件触碰（工件先行降格域侧纪律）、零
   mlflow import

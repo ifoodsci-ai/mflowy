@@ -134,7 +134,7 @@ _Avoid_: propose 操作（#117 退役——引擎不出菜单，π 读观测 + �
 
 **观测摘要（observation.json）/ 决策日志（decision.log）**:
 会话盘上壳两件（rules.pkl 随规则引擎退役，#120）。观测摘要 = `Observation` 封闭模型的投影
-（七键 + 终态双旗；recent_decisions 不落盘——load 时自日志尾组装，#234 修订收编），
+（七键 + 终态双旗；recent_decisions 不落盘——load 时自日志尾组装，#234 修订收编；actions 同理（Handler 模式）——真源 = 当前 Handler.actions 声明，词表恒新），
 整读改写、原子落盘、最后写（投影）；决策日志 = append-only
 JSONL 事实流，一行一条 (s,a,r,s′)，rollback/finish/abandon 是记录不是删行——
 **追加即 commit 点**（工件先行、观测最后；撕裂窗口随组装语义失去 open 牙齿——

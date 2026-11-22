@@ -198,7 +198,8 @@ class TestStartSeam:
         disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
         assert disk["prior"] == {"target": "z", "severity": {"missing": "high"}}
         assert disk["biz"] == {"v": 0, "graded": {"missing": "g:high"}}  # S₀ = 先验敏感初值
-        assert disk["actions"] == ["noop", "bump", "tamper", "peek"]  # ④ names 投影（不带吃步标记）
+        assert "actions" not in disk  # ④ names 投影 load 时组装（不落盘——真源 = Handler.actions 声明）
+        assert ss.observation.actions == ["noop", "bump", "tamper", "peek"]  # 内存面 = 声明投影（纯词、不带吃步标记）
         assert disk["validation"]["steps"] == 0 and disk["validation"]["max_steps"] == 3
         assert disk["validation"]["reward"] is None
         assert "recent_decisions" not in disk["validation"]  # 组装面不落盘
@@ -212,6 +213,22 @@ class TestStartSeam:
         o = again.observation
         assert isinstance(o.biz, Biz) and isinstance(o.prior, Prior) and o.prior.target == "z"
         assert o.validation.steps == 0  # 盘上事实（非重开局）
+
+    def test_actions_assembled_from_current_declaration_never_stale(self, tmp_path):
+        """actions 不落盘的词表收口：会话比 agent 上下文与包版本长寿——重水化时
+        词表恒随**当前** Handler 声明（域代码演化后旧会话不携带陈旧词表；
+        unknown-action 查表同源，陈旧词即被候选清单暴露）。"""
+
+        class _RenamedHandler(FakeHandler):
+            @property
+            def actions(self) -> list[Action]:
+                return [Action(name="noop"), Action(name="bump_v2")]  # 词表演化：bump → bump_v2
+
+        ss = _start(tmp_path)
+        o = POMDPSession[Biz, Prior].open(ss.observation_json, handler=_RenamedHandler()).observation
+        assert o.actions == ["noop", "bump_v2"]  # 恒新——非盘上陈旧清单
+        with pytest.raises(ValueError, match=r"候选.*bump_v2"):
+            POMDPSession[Biz, Prior].open(ss.observation_json, handler=_RenamedHandler()).apply("bump")
 
 
 # ── apply：转移 commit 缝 / 声明查表计步 / 执行必入账 / 失败吃步 / 冻结牙 ────
