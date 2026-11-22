@@ -56,6 +56,7 @@ class FakeHandler:
         self.rollback_tampers = False  # 契约负例：回滚内改先验
         self.on_transition: Callable[[], Any] | None = None
         self.on_settle: Callable[[], Any] | None = None  # settle 内回调（交错测试）
+        self.on_state_observe: Callable[[], Any] | None = None  # observe 重推导内回调（交错测试）
 
     @property
     def actions(self) -> list[Action]:
@@ -72,6 +73,8 @@ class FakeHandler:
         if args:  # observe 缝：带当前 o——版本历史保留、先验敏感面重推导
             o = args[0]
             assert isinstance(o, Observation)
+            if self.on_state_observe is not None:
+                self.on_state_observe()
             return Biz(v=o.biz.v, graded=graded)
         return Biz(v=0, graded=graded)  # 开局 S₀
 
@@ -414,6 +417,55 @@ class TestObserveSeam:
         assert o.validation.steps == 1  # 盘读（B 的提交不被覆盖回退）
 
 
+# ── observe：⑧ 双缝之二——先验更新重推导写观测派生面 ─────────────────────────
+
+
+class TestObserveSeam:
+    def _log_len(self, ss) -> int:
+        return len((ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines())
+
+    def test_observe_updates_prior_rederives_biz_projection(self, tmp_path):
+        """⑧ observe 缝：state(prior, o) 重推导——先验敏感面（graded）随新 prior
+        更新、版本历史（v）保留；写观测派生面（盘上 o 更新）。"""
+        h = FakeHandler()
+        ss = _start(tmp_path, h, prior=Prior(severity={"missing": "low"}))
+        ss.apply("bump")
+        o = ss.observe(Prior(target="y", severity={"missing": "high", "outlier": "mid"}))
+        assert o.prior is not None and o.prior.severity == {"missing": "high", "outlier": "mid"}
+        assert o.biz.v == 1 and o.biz.graded == {"missing": "g:high", "outlier": "g:mid"}  # 历史保留+面重推导
+        assert h.calls[1][0] == "state" and h.calls[1][2] is not None  # 双缝入参形态：state(prior, o)——o 入参
+        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
+        assert disk["biz"]["graded"] == {"missing": "g:high", "outlier": "g:mid"}  # 派生面写盘
+
+    def test_observe_zero_transfer_boundary(self, tmp_path):
+        """③ 零转移边界：observe 决策日志零追加、不吃步（步数恒盘读）。"""
+        ss = _start(tmp_path)
+        ss.apply("bump")
+        o = ss.observe(Prior(severity={"missing": "high"}))
+        assert self._log_len(ss) == 1 and o.validation.steps == 1
+
+    def test_observe_without_prior_is_pure_read_zero_write(self, tmp_path):
+        """纯读（prior 缺省 = 无更新语义）：零写零重推导——终态会话照常可观测
+        （re-orientation 锚点，观测不是动作）。"""
+        ss = _start(tmp_path, prior=Prior(target="y"))
+        ss.apply("bump")
+        before = (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8")
+        o = ss.observe()
+        assert o.prior is not None and o.prior.target == "y" and o.biz.v == 1
+        assert (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8") == before
+        # 终态照常可观测
+        ss.finish()
+        assert ss.observe().validation.finished is True
+
+    def test_observe_terminal_flags_and_steps_from_disk(self, tmp_path):
+        """③ 终态旗/步数恒盘读：并行提交的终态与步数不被 observe 内存态覆盖。"""
+        ss = _start(tmp_path, max_steps=1)
+        ss_b = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
+        ss_b.apply("bump")  # 分支 B 完整提交（steps 0→1）
+        o = ss.observe(Prior(severity={"missing": "high"}))
+        assert o.validation.steps == 1  # 盘读（B 的提交不被覆盖回退）
+
+
 # ── rollback / finish（结算）/ abandon ──────────────────────────────────────
 
 
@@ -558,3 +610,15 @@ class TestInterleavedFinishSingleCommit:
         recs = [json.loads(x) for x in (ss_a.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
         assert [r["action"] for r in recs].count("finish") == 1  # 双 commit 由锁内重读杜绝
         assert POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler()).is_terminal
+
+
+class TestObserveMergesParallelCommitInsideLock:
+    def test_observe_merges_parallel_commit_inside_lock(self, tmp_path):
+        """observe 锁纪律：state() 重推导期间的并行提交（锁外慢面）在锁内重读
+        合并——步数/终态旗不被投影回退。"""
+        h = FakeHandler()
+        ss = _start(tmp_path, h, max_steps=3)
+        ss_b = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
+        h.on_state_observe = lambda: ss_b.apply("bump")  # 重推导窗口内 B 完整提交（steps 0→1）
+        o = ss.observe(Prior(severity={"missing": "high"}))
+        assert o.validation.steps == 1  # B 的提交不被覆盖回退

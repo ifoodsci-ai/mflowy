@@ -581,6 +581,25 @@ class POMDPSession[S, P]:
         _DecisionLog(self._dir / DECISION_LOG_FILE).append(record)
         self._write_observation(o)
 
+    def observe(self, prior: P | None = None, *args: Any, **kwargs: Any) -> Observation[S, P]:
+        """观测（服务面 = 壳，⑧ 双缝之二）：``prior`` 给定 = 先验更新缝——
+        ``state(prior, o)`` 重推导写观测派生面（③ 零转移边界不破：决策日志零
+        追加、不吃步、终态旗/步数恒盘读）；缺省 = 纯读（零写零重推导）——终态
+        会话照常可观测（re-orientation 锚点，观测不是动作）。"""
+        handler = self._require_handler("observe")
+        if prior is None:
+            return self._load_observation()
+        o = self._load_observation()
+        o.prior = prior
+        o.biz = handler.state(o.prior, o, *args, **kwargs)  # 慢面在锁外（并行度保持）
+        with self.commit_lock():
+            disk = self._load_observation()  # 锁内重读盘上事实再合并——终态旗/步数不被并行提交覆盖回退
+            o.validation.finished = disk.validation.finished
+            o.validation.abandoned = disk.validation.abandoned
+            o.validation.steps = disk.validation.steps
+            self._write_observation(o)
+        return self._load_observation()
+
     def rollback(self, *args: Any, **kwargs: Any) -> Observation[S, P]:
         """回滚（服务面 = 壳）：``Handler.rollback`` 定位/恢复 + rollback 记录
         （不删行；不吃步——回滚非转移预算面）；commit 缝同 apply（r 代 stamp）。"""
