@@ -12,6 +12,11 @@
 **倒置基座（#226 2026-11-19 裁定集，#245）**：``Handler[S, P]`` 无状态领域接口 +
 ``POMDPSession[S, P]`` 泛型壳（``session`` 模块）——框架结构性地中介每一次转移
 （守卫/记账/提交不再依赖域侧纪律），域只填转移/奖励/回滚/结算语义。
+
+**契内 commit 缝（#260 裁定集——并行分支 biz 一致性）**：Handler 入参自裸可变 o
+收窄为 ``ObservationManager`` 能力视图（read/lock 两面，``POMDPSession`` 透传
+self），提交经 ``lock()`` 产出的 ``set(o′)``——单次锁获取贯穿域合并与框架记账，
+「两次锁之间他分支提交」的 biz 回退窗口结构性消除；``StepResult[S]`` 退役。
 ``POMDPSessionHandle`` 服务面为过渡保留（生产消费方 = data/model 两域实体），随
 #246/#247 两域搬迁退役。
 """
@@ -19,6 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
@@ -35,18 +41,6 @@ class Action(BaseModel):
 
     name: str
     counts_step: bool = True
-
-
-class StepResult[S: BaseModel](BaseModel):
-    """转移返回值（apply/rollback 共用）：``biz`` 转移后状态本体（digest 不可重投影
-    → 必带）；``reward`` 由框架代 stamp 进决策日志（补 r 合同化——域「先置 r 再
-    append」纪律消失）；``record`` = 决策日志记录体（工件引用 = 值过路）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    biz: S
-    reward: StrictFloat | StrictInt | None
-    record: Mapping[str, Any]
 
 
 def _rejection_needs_reason(model: Any) -> Any:
@@ -118,6 +112,52 @@ class Observation[S, P](BaseModel):
     validation: ObservationValidation
 
 
+class SetObservationCallback[S: BaseModel, P: BaseModel](Protocol):
+    """``ObservationManager.lock()`` 产出的提交缝（#260 裁定集 1）：
+    ``set(o′, *, reward=None, record=None)``——单一显式 commit 点，全载荷随调用给齐。
+
+    - ``o′``：提交后的观测本体——prior/biz 取自 o′；validation 是引擎事实（自盘上
+      现值出发由壳写 steps/reward、终态旗盘读——域改写不生效）
+    - ``reward``：回合奖励——壳 stamp 进 ``o′.validation.reward`` 与决策日志
+      ``r`` 键（域「先置 reward」纪律不复活）；None = 无奖励面
+    - ``record``：决策日志记录体开放槽——归因载荷（rationale/evidence 类）经此
+      携带，不增设命名 kwargs；撞框架代管键 action/params/r 即 fail-loud
+
+    分派随操作模式：apply/rollback 恒提交（执行必入账——noop 凭 reward=0 入账）；
+    observe 更新缝仅 o′ 有变才提交，且不吃 reward/record（零转移）。
+    """
+
+    def __call__(
+        self,
+        o: Observation[S, P],
+        /,
+        *,
+        reward: float | int | None = None,
+        record: Mapping[str, Any] | None = None,
+    ) -> None: ...
+
+
+class ObservationManager[S: BaseModel, P: BaseModel](Protocol):
+    """Observation 能力视图（#260 裁定集 5——Handler 入参自裸可变 o 收窄）：
+    ``POMDPSession`` 透传 self 实现，域可用能力受约束为两面。
+
+    - ``read()``：锁外快照读——慢面（本地/远程计算）的输入源；推导只吃 prior +
+      不可变工件指针，不读并行可变 biz 键（他分支会推进的游标——锚旧值的推导面
+      语义陈旧，域侧不变量）
+    - ``lock()``：``with mgr.lock() as (o, set)``——o = 锁内盘上事实重读（盘上
+      fresh 合并的基底），set = 提交缝；单次锁获取贯穿域合并与框架记账（审计 +
+      steps + 原子写）——「两次锁之间他分支提交」窗口结构性消除
+
+    能力约束 = 类型面（pyright 结构检查）+ 运行期缝位守卫：无活跃操作上下文时
+    ``lock()`` fail-loud（settle 拿到能力视图也开不出提交缝——结算只读）；同一
+    session 实例同一操作内嵌套二次 lock 亦 fail-loud（跨实例嵌套可用）。
+    """
+
+    def read(self) -> Observation[S, P]: ...
+
+    def lock(self) -> AbstractContextManager[tuple[Observation[S, P], SetObservationCallback[S, P]]]: ...
+
+
 class FinishVerdict(BaseModel):
     """结算裁决：引擎对 π finish 请求的响应；拒收必附 reason（拒收后可续局）。
 
@@ -137,26 +177,37 @@ class FinishVerdict(BaseModel):
 
 
 class Handler[S: BaseModel, P: BaseModel](Protocol):
-    """POMDP 领域接口（#226 2026-11-19 倒置裁定集，#245）：无状态、显式输入输出的
-    转移语义面，注入 ``POMDPSession[S, P]``（``session`` 模块）——框架中介每一次
-    转移（守卫/记账/提交不依赖域侧纪律），调用方统一通过壳操作。
+    """POMDP 领域接口（#226 2026-11-19 倒置裁定集，#245；#260 缝收敛）：无状态、
+    显式输入输出的转移语义面，入参 ``ObservationManager``（壳透传 self——能力视图
+    取代裸可变 o）——框架中介每一次转移（守卫/记账/提交不依赖域侧纪律），调用方
+    统一通过壳操作。
 
-    统一「具名核心 + ``*args: Any`` 域尾巴」（同 Handle 形态）；``state()`` 是唯一
-    S 产出口且双缝使用：开局 ``state(prior)`` 推导 S₀、observe 先验更新
-    ``state(prior, o)`` 重推导写观测派生面（③ 零转移边界不破、⑧ 机械落点）。
+    统一「具名核心 + ``*args: Any`` 域尾巴」（同 Handle 形态）。提交单缝：
+    ``transition``/``rollback`` 返回 None，状态更新经 ``mgr.lock()`` 产出的
+    ``set(o′)``（``StepResult[S]`` 退役）——转移体 = read（锁外快照）→ 慢推导
+    （只吃 prior + 不可变工件指针）→ lock（盘上 fresh 合并）→ set；正常返回而
+    全程未 set = 「转移未提交」fail-loud（执行必入账）。``state()`` 双缝：开局
+    ``state(prior)`` 推导并返回 S₀（裸 prior——新目录零并行，无能力视图）、observe
+    先验更新 ``state(prior, mgr)`` 重推导经 set 写观测派生面（③ 零转移边界不破、
+    ⑧ 机械落点；入参 prior 由壳 stage 进 o′，返回值不消费）。
     ``actions`` 声明即词表（计步查表与 o.actions 投影同源，撞名由壳 fail-loud）。
-    ``settle`` 须对已终态会话幂等可重查询（finish 只读重入 = 结算查询面再调——
-    幂等重导出）。协议外方法（model 域 statistics/taylor_report/report_skeleton
-    等）留实现类非协议面。doubles 活参考 = ``tests/test_pomdp_handler.py`` 的
-    FakeHandler。
+    ``settle`` 只读能力（无提交缝），须对已终态会话幂等可重查询（finish 只读
+    重入 = 结算查询面再调——幂等重导出）。协议外方法（model 域 statistics/
+    taylor_report/report_skeleton 等）留实现类非协议面。doubles 活参考 =
+    ``tests/test_pomdp_handler.py`` 的 FakeHandler。
     """
 
-    def state(self, prior: P, *args: Any, **kwargs: Any) -> S: ...
+    def state(self, prior: P, *args: Any, **kwargs: Any) -> S | None: ...
     def transition(
-        self, o: Observation[S, P], action: str, params: Mapping[str, Any] | None, *args: Any, **kwargs: Any
-    ) -> StepResult[S]: ...
-    def rollback(self, o: Observation[S, P], *args: Any, **kwargs: Any) -> StepResult[S]: ...
-    def settle(self, o: Observation[S, P], *args: Any, **kwargs: Any) -> Settlement: ...
+        self,
+        mgr: ObservationManager[S, P],
+        action: str,
+        params: Mapping[str, Any] | None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None: ...
+    def rollback(self, mgr: ObservationManager[S, P], *args: Any, **kwargs: Any) -> None: ...
+    def settle(self, mgr: ObservationManager[S, P], *args: Any, **kwargs: Any) -> Settlement: ...
 
     @property
     def actions(self) -> list[Action]: ...

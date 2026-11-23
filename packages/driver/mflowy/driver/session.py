@@ -1,14 +1,18 @@
-"""会话基座机制：POMDPSession（会话壳，#89 + #226 基座重构 + #245 倒置泛型）+ SessionStore（存量会话 GC 面）。
+"""会话基座机制：POMDPSession（会话壳，#89 + #226 基座重构 + #245 倒置泛型 + #260 缝收敛）+ SessionStore（存量会话 GC 面）。
 
 driver=机制、域=策略——两种操作面共用一套盘上机制与守卫：
 
-- **Handler 模式（#226 2026-11-19 倒置裁定集，#245）**：``POMDPSession[S, P]``
-  参数化构造注入 ``Handler[S, P]``，壳结构性地中介每一次转移——服务面 = 壳
-  （``load_or_start``/``observe``/``apply``/``rollback``/``finish``/``abandon``），
-  域只填转移/奖励/回滚/结算语义；计步 = ``Handler.actions`` 声明查表
-  （counts_step 谓词与 actions_projector 两裸 callable 在此模式退役）；commit 缝 =
-  转移返回 → ``log.append``（r 代 stamp——域「先置 reward 再 append」纪律消失）
-  → 原子写。
+- **Handler 模式（#226 2026-11-19 倒置裁定集，#245；#260 裁定集）**：
+  ``POMDPSession[S, P]`` 参数化构造注入 ``Handler[S, P]``，壳结构性地中介每一次
+  转移——服务面 = 壳（``load_or_start``/``observe``/``apply``/``rollback``/
+  ``finish``/``abandon``），域只填转移/奖励/回滚/结算语义；计步 =
+  ``Handler.actions`` 声明查表（counts_step 谓词与 actions_projector 两裸 callable
+  在此模式退役）。壳即 ``ObservationManager``（透传 self）——commit 缝 =
+  ``lock()`` 内域调 ``set(o′)``：守卫全先于日志追加（终态门复检 → 冻结牙 → 代管
+  键冲突 / reward 数值面）→ ``log.append``（壳上下文 stamp action/params/r）→
+  原子写，单次锁获取贯穿域合并与框架记账（「两次锁
+  之间他分支提交」的 biz 回退/审计混入窗口结构性消除）。慢面（read → 锁外推导）
+  不持锁，并行度保持。
 - **legacy ctx 面（过渡保留）**：六个操作上下文（``start_ctx`` 等）由域实体
   （``pomdp.POMDPSessionHandle`` 实现）内部驱动，随 #246/#247 两域搬迁退役。
 
@@ -40,9 +44,10 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, NoReturn
 
 from mflowy.utils.file import write_text_atomic
 from pydantic import BaseModel
@@ -54,7 +59,7 @@ from .pomdp import (
     Handler,
     Observation,
     ObservationValidation,
-    StepResult,
+    SetObservationCallback,
 )
 
 OBSERVATION_FILE = "observation.json"
@@ -112,6 +117,12 @@ def _canonical(prior: Mapping[str, Any] | BaseModel | None) -> str | None:
     if isinstance(prior, BaseModel):
         return prior.model_dump_json()
     return json.dumps(prior, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _snapshot(o: Observation[Any, Any]) -> tuple[str | None, str | None]:
+    """变更检测快照（#260 裁定集 3）：prior + biz 的 canonical 形态——validation 是
+    引擎事实、actions 是声明投影，均不入变更集。"""
+    return _canonical(o.prior), _canonical(o.biz)
 
 
 def _action_vocab(handler: Handler[Any, Any]) -> dict[str, Action]:
@@ -242,6 +253,32 @@ class _RewardStampLog:
         return self._inner[i]
 
 
+@dataclass
+class _Operation[P: BaseModel]:
+    """一次壳操作（apply / rollback / observe 更新缝）的提交上下文：壳自持
+    action / params（受理即知——日志条目自此单源 stamp，o 契约零新增字段，#260
+    裁定集 2）+ 模式分派 + 状态位。"""
+
+    mode: Literal["apply", "rollback", "observe"]
+    action: str
+    params: Mapping[str, Any] | None
+    counted: bool = False
+    prior_before: str | None = None  # 进操作时先验快照（动作面冻结牙参照，裁定集 7）
+    staged_prior: P | None = None  # observe 入参 prior（壳独占 prior 写——set 时 stage 进 o′，裁定集 8）
+    committed: bool = False  # set 缝已提交（动作 = 日志已追加；observe = 观测已写）
+    lock_open: bool = False  # 同实例嵌套 lock 检测（裁定集 12 ⑤）
+
+
+@dataclass
+class _LockContext[P: BaseModel]:
+    """单次 ``lock()`` 上下文：锁内所发 o 的变更检测基线 + set 调用面。"""
+
+    op: _Operation[P]
+    baseline: tuple[str | None, str | None]
+    set_calls: int = 0
+    closed: bool = False
+
+
 class SessionMemo(MutableMapping[str, Any]):
     """盘上 memo（#226 ③）：会话路径锚定的观测派生缓存。
 
@@ -277,7 +314,7 @@ class SessionMemo(MutableMapping[str, Any]):
 
 
 class POMDPSession[S: BaseModel, P: BaseModel]:
-    """POMDPSession 会话壳（#89 统一机制 + #226 基座重构 + #245 倒置泛型）：
+    """POMDPSession 会话壳（#89 统一机制 + #226 基座重构 + #245 倒置泛型 + #260 缝收敛）：
     所有业务共用，域只填转移语义。
 
     **Handler 模式（#245，doubles 活参考 = ``tests/test_pomdp_handler.py``）**：
@@ -287,15 +324,26 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
     ``POMDPSession(root, ...)`` + ``counts_step``/``actions_projector`` 两裸
     callable（随 #246/#247 两域搬迁退役）；两模互斥 fail-loud。
 
+    **契内 commit 缝（#260）**：壳即 ``ObservationManager``（``read()``/``lock()``
+    两能力面，透传 self 给 Handler）。转移体 = 域 ``read()``（锁外慢面）→
+    ``lock()``（单次锁获取：盘上 fresh 重读 → 域合并 → ``set(o′)``）——set 缝内
+    壳做终态门复检 / 冻结牙 / 日志追加（action/params/r 壳上下文 stamp）/ steps
+    键控合并 / 原子写。分派：apply/rollback 恒提交 + 入账 + 计步动作 +1；observe
+    更新缝仅 o′ 有变才提交（先验 staging 先于检测——先验更新恒计为变更），零
+    日志零计步；finish/abandon 壳侧缝（锁内盘上重读，biz 恒盘上现值）。缝位守卫
+    （终态复检/冻结牙/键冲突/严格性五件）拒绝恒免费零日志；域自抛异常未 set =
+    失败吃步（计步动作）。
+
     新开 = mint id + 建目录 + 空决策日志；开局观测由 ``start_ctx``（legacy）或
     ``load_or_start(prior=..., max_steps=...)``（Handler 模式，``state(prior)``
     推导 S₀）提交。重水化 = ``open(observation_json)``：memo 水化（③）。
     生命周期缝 = ``load_or_start``（#226 ②/#242——给 observation_json 加载、
     不给新建）。
 
-    步数口径（#226 ② 单源）：壳在 apply 的 commit 缝计步——Handler 模式按
+    步数口径（#226 ② 单源）：壳在 set 缝计步——Handler 模式按
     ``Action.counts_step`` 声明查表、legacy 按 ``counts_step(action)`` 谓词；
-    预算门 = 计步动作 ∧ steps ≥ max_steps。o_actions 投影（#226 ④）：写点刷新
+    预算门 = 预门 only（计步动作 ∧ steps ≥ max_steps——set 提交 steps = 盘上 + 1
+    可超 max，上界 = max + 并行分支数）。o_actions 投影（#226 ④）：写点刷新
     纯词清单（不带吃步标记——防 π 策略性作弊）。
     """
 
@@ -356,6 +404,7 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         self._counts_step = counts_step
         self._actions_projector = actions_projector
         self._handler = handler
+        self._init_commit_state()
         minted = f"{prefix}{uuid.uuid4().hex[:12]}"
         self._root.mkdir(parents=True, exist_ok=True)
         self._dir = self._root / minted
@@ -403,6 +452,7 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         ss._counts_step = counts_step
         ss._actions_projector = actions_projector
         ss._handler = handler
+        ss._init_commit_state()
         ss._id = ss._dir.name
         ss._memo = SessionMemo(ss._dir / MEMO_FILE)  # 随磁盘 o 一起水化
         ss._load_observation()  # typed 装载校验 + recent_decisions 组装
@@ -484,14 +534,131 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         return o.validation.finished or o.validation.abandoned
 
     @property
-    def observation(self) -> Observation:
-        """只读观测视图（preview/终局计算等零副作用读；可变面走操作上下文）。"""
-        return self._load_observation()
+    def observation(self) -> Observation[S, P]:
+        """只读观测视图（preview/终局计算等零副作用读；可变面走操作上下文）——
+        与 ``read()`` 同实现（Handler 入参面的具名能力）。"""
+        return self.read()
 
     @property
     def decision_log(self) -> _DecisionLog:
         """只读决策日志（append 即 raise——读历史用）。"""
         return _DecisionLog(self._dir / DECISION_LOG_FILE, readonly=True)
+
+    def _init_commit_state(self) -> None:
+        """契内提交缝的实例态（构造/open 两入口共用——open 绕过 ``__init__``）：
+        操作上下文栈（嵌套同实例操作各持各的）+ 最近一次缝位守卫拒绝。"""
+        self._ops: list[_Operation[P] | None] = []
+        self._rejected: BaseException | None = None
+
+    def _reject(self, exc: BaseException) -> NoReturn:
+        """缝位守卫拒绝：标记后抛出——动作帧据此识别「守卫拒绝恒免费」（零日志
+        零提交），区别于域自抛异常（失败吃步）。"""
+        self._rejected = exc
+        raise exc
+
+    # ── ObservationManager 能力面（壳透传 self，#260 裁定集 5）────────────────
+
+    def read(self) -> Observation[S, P]:
+        """锁外快照读——慢面（本地/远程计算）的输入源；读不加锁（tmp+rename
+        原子写保证读者见完整新旧文件）。"""
+        return self._load_observation()
+
+    @contextmanager
+    def lock(self) -> Iterator[tuple[Observation[S, P], SetObservationCallback[S, P]]]:
+        """提交锁上下文：产出 ``(o, set)``——o = 锁内盘上事实重读（域在其上做
+        fresh 合并后 ``set(o′)``）。单次锁获取贯穿域合并与框架记账（#260 裁定集
+        2）；退出点检查 ①（改 o 未 set = 变更未提交）。无活跃操作上下文 /
+        同操作内嵌套二次 lock 均 fail-loud（裁定集 12 ⑤）。"""
+        op = self._ops[-1] if self._ops else None
+        if op is None:
+            raise RuntimeError(
+                "lock() 须在活跃提交操作内调用（transition/rollback/observe 更新缝）——只读操作面（settle）无提交缝"
+            )
+        if op.lock_open:
+            self._reject(RuntimeError("同一操作内嵌套二次 lock()——单锁单 commit（跨实例嵌套另开会话实例）"))
+        op.lock_open = True
+        dir_lock = _SessionLock.for_dir(self._dir)
+        dir_lock.acquire()
+        try:
+            o = self._load_observation()
+            ctx = _LockContext[P](op=op, baseline=_snapshot(o))
+
+            def set_(
+                o_new: Observation[S, P],
+                *,
+                reward: float | int | None = None,
+                record: Mapping[str, Any] | None = None,
+            ) -> None:
+                self._commit_at_set(ctx, o_new, reward=reward, record=record)
+
+            yield o, set_
+            if not op.committed and _snapshot(o) != ctx.baseline:
+                self._reject(RuntimeError("变更未提交：锁内 o 已改但未调 set(o′)（不提交须不改 o）"))
+            ctx.closed = True
+        finally:
+            op.lock_open = False
+            dir_lock.release()
+
+    def _commit_at_set(
+        self,
+        ctx: _LockContext[P],
+        o_new: Observation[S, P],
+        *,
+        reward: float | int | None,
+        record: Mapping[str, Any] | None,
+    ) -> None:
+        """set(o′) 契内 commit 缝（#260 裁定集 1/3/4——锁内调用）：全守卫先于
+        append（拒绝恒免费零半提交）。apply/rollback 恒提交 + 入账 + 计步；
+        observe 仅 o′ 有变才提交（零日志零计步）。"""
+        op = ctx.op
+        if ctx.closed:
+            raise RuntimeError("set 须在 lock() 上下文内调用（锁已释放——回调不得带出 with 体）")
+        if op.committed or ctx.set_calls:
+            self._reject(RuntimeError("单锁单 commit：同一操作内二次 set（首次提交已成立）"))
+        ctx.set_calls += 1
+        record = dict(record) if record else {}
+        if op.mode == "observe" and (reward is not None or record):
+            self._reject(ValueError("observe 模式 set 不吃 reward/record（零转移：不入账不计步）"))
+        disk = self._load_observation()
+        validation = disk.validation.model_copy(deep=True)  # 引擎事实恒盘上现值（域改写不生效）
+        if op.mode == "observe":
+            o_new.prior = op.staged_prior  # 壳独占 prior 写：staging 先于变更检测（裁定集 8）
+            if _snapshot(o_new) == ctx.baseline:
+                return  # 无变化零提交
+            o_new.validation = validation
+            self._write_observation(o_new)
+            op.committed = True
+            return
+        if validation.finished or validation.abandoned:
+            self._reject(RuntimeError(f"会话已终态（收局/弃局）：转移不可提交进终态会话（{self._id}）"))
+        self._assert_prior_frozen_at_set(o_new, op, disk)
+        stamp = {"action": op.action, "params": op.params, "r": reward}
+        if clash := sorted(set(record) & set(stamp)):
+            self._reject(
+                ValueError(f"决策日志键 {clash} 框架代 stamp（action/params/r 壳上下文单源）——record 不得携带")
+            )
+        validation.reward = reward  # 壳单源 stamp（strict 数值面——bool/str 当场拒收）
+        validation.steps = disk.validation.steps + (1 if op.counted else 0)  # 盘上 + 1，可超 max
+        o_new.validation = validation
+        _DecisionLog(self._dir / DECISION_LOG_FILE).append({**stamp, **record})  # 追加即 commit 点
+        op.committed = True
+        self._write_observation(o_new)
+
+    def _assert_prior_frozen_at_set(self, o_new: Observation[S, P], op: _Operation[P], disk: Observation[S, P]) -> None:
+        """⑧ 动作面先验冻结牙（#245 同一颗牙，#260 迁居 set 缝位）：o′.prior
+        canonical vs 进操作时快照。"""
+        if _canonical(o_new.prior) == op.prior_before:
+            return
+        if _canonical(disk.prior) != op.prior_before:
+            self._reject(
+                ValueError(
+                    f"先验在操作期间被并行更新（observe 缝）——转移基于旧先验推导，拒绝提交"
+                    f"（乐观并发：基于新先验重试）：{self._id}"
+                )
+            )
+        self._reject(
+            ValueError(f"prior 在动作面冻结（init/更新走 load_or_start/observe 缝，改卡重开走新会话）：{self._id}")
+        )
 
     # ── Handler 模式六操作（服务面 = 壳，#226 2026-11-19 倒置裁定集）──────────
 
@@ -506,12 +673,14 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
 
     def _start(self, prior: P, *, max_steps: int) -> Observation[S, P]:
         """开局 commit（Handler 模式）：``state(prior)`` 推导 S₀（唯一 S 产出口、
-        先验初始化唯一缝——无 o 入参，区别于 observe 更新缝）→ 原子写（工件
-        先行 = 域侧纪律，state 内物化）。"""
+        先验初始化唯一缝——裸 prior 无能力视图，区别于 observe 更新缝）→ 原子写
+        （工件先行 = 域侧纪律，state 内物化）。"""
         handler = self._require_handler("load_or_start")
         if (self._dir / OBSERVATION_FILE).exists():
             raise FileExistsError(f"会话已开局: {self._id}")
         biz = handler.state(prior)
+        if biz is None:
+            raise TypeError("开局缝 state(prior) 须返回 S₀（提交经 set(o′) 的是 observe 更新缝形态）")
         o = self._obs_cls()(prior=prior, biz=biz, validation=ObservationValidation(max_steps=max_steps))
         self._write_observation(o)
         return o
@@ -528,127 +697,120 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
     def apply(
         self, action: str, params: Mapping[str, Any] | None = None, *args: Any, **kwargs: Any
     ) -> Observation[S, P]:
-        """执行动作（服务面 = 壳）：声明查表 → 终态门/预算门 → ``transition`` →
-        commit 缝（转移返回 → ``log.append``（r 代 stamp）→ 原子写）。
+        """执行动作（服务面 = 壳）：声明查表 → 终态门/预算门（预门）→ ``transition``
+        （域经 ``lock()`` + ``set(o′)`` 契内提交）。
 
-        失败吃步（#225 裁定 3）：计步动作转移失败 = steps 提交 + 失败决策条目
-        （r=None、错误入 note）后 re-raise；免费动作失败与门拒绝（终态/预算/
-        冻结牙/stamp 冲突）恒免费零日志。
+        失败吃步（#225 裁定 3）：计步动作转移抛且未 set = steps 提交 + 失败决策
+        条目（r=None、错误入 note）后 re-raise；set 后抛不追加第二条（该 commit
+        已成立）；免费动作失败与缝位守卫拒绝（终态复检/冻结牙/键冲突/严格性）
+        恒免费零日志。
         """
         handler = self._require_handler("apply")
         spec = self._action_spec(handler, action)
         o = self._gate_mutable()
         if spec.counts_step and o.validation.steps >= o.validation.max_steps:
             raise RuntimeError(f"预算耗尽（max_steps={o.validation.max_steps}）：请 rollback 或 finish")
-        prior_before = _canonical(o.prior)
-        committed = len(_DecisionLog(self._dir / DECISION_LOG_FILE))
+        op = _Operation[P](
+            mode="apply", action=action, params=params, counted=spec.counts_step, prior_before=_canonical(o.prior)
+        )
+        self._ops.append(op)
         try:
-            result = handler.transition(o, action, params, *args, **kwargs)
-        except Exception as exc:
-            if spec.counts_step:
-                with self.commit_lock():
-                    log = _DecisionLog(self._dir / DECISION_LOG_FILE)
-                    if len(log) == committed:  # 转移未 commit：失败条目即该尝试的审计面（吃步）
-                        disk = self._load_observation()  # 盘上事实推进（转移半改内存态不落盘）
-                        disk.validation.steps += 1
-                        disk.validation.reward = None
-                        log.append(
-                            {
-                                "action": action,
-                                "failed": True,
-                                "r": None,
-                                "steps": disk.validation.steps,
-                                "budget_left": disk.validation.max_steps - disk.validation.steps,
-                                "note": f"{type(exc).__name__}: {exc}",
-                            }
-                        )
-                        self._write_observation(disk)
-                    # else: 转移内已重入 commit（该次尝试已入账）——不追加第二条失败条目
-            raise
-        with self.commit_lock():
-            self._commit_step(o, action, result, prior_before, counted=spec.counts_step)
+            try:
+                handler.transition(self, action, params, *args, **kwargs)
+                if not op.committed:
+                    self._reject(
+                        RuntimeError(f"转移未提交——执行必入账（transition 须在 lock() 内调 set(o′)）：{action!r}")
+                    )
+            except Exception as exc:
+                if self._rejected is exc or op.committed or not op.counted:
+                    raise  # 守卫拒绝恒免费 / set 后抛不追加第二条 / 免费动作失败恒免费
+                self._fail_eat_step(op, exc)
+                raise
+        finally:
+            self._ops.pop()
         return self._load_observation()
 
-    def _commit_step(
-        self,
-        o: Observation[S, P],
-        action: str,
-        result: StepResult[S],
-        prior_before: str | None,
-        *,
-        counted: bool,
-    ) -> None:
-        """转移 commit 缝（#226 2026-11-19 补充铁律）：转移返回 → ``log.append``
-        （r 代 stamp——框架单源，域「先置 reward 再 append」纪律消失）→ 原子写；
-        steps 键控合并（盘上事实 + counted——并行分支可交换）。锁内调用。"""
-        record = dict(result.record)
-        for key, value in (("action", action), ("r", result.reward)):
-            if key in record:
-                raise ValueError(f"决策日志键 {key!r} 框架代 stamp（#245 r 代 stamp 单源）——StepResult.record 不得携带")
-            record[key] = value
-        disk_steps = self._load_observation().validation.steps
-        self._assert_prior_frozen(o, prior_before)  # 守卫拒绝在 append 前——恒免费零半提交
-        o.biz = result.biz
-        o.validation.reward = result.reward
-        o.validation.steps = disk_steps + (1 if counted else 0)
-        _DecisionLog(self._dir / DECISION_LOG_FILE).append(record)
-        self._write_observation(o)
+    def _fail_eat_step(self, op: _Operation[P], exc: Exception) -> None:
+        """失败吃步入账（计步动作、未 set）：盘上事实推进 steps + 失败条目——
+        一次尝试一条审计记录（params 自操作上下文，#260 裁定集 4）。"""
+        with self.commit_lock():
+            disk = self._load_observation()  # 盘上事实推进（转移半改内存态不落盘）
+            disk.validation.steps += 1
+            disk.validation.reward = None
+            _DecisionLog(self._dir / DECISION_LOG_FILE).append(
+                {
+                    "action": op.action,
+                    "params": op.params,
+                    "failed": True,
+                    "r": None,
+                    "steps": disk.validation.steps,
+                    "budget_left": disk.validation.max_steps - disk.validation.steps,  # 可为负（steps 可超 max）
+                    "note": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            self._write_observation(disk)
 
     def observe(self, prior: P | None = None, *args: Any, **kwargs: Any) -> Observation[S, P]:
         """观测（服务面 = 壳，⑧ 双缝之二）：``prior`` 给定 = 先验更新缝——
-        ``state(prior, o)`` 重推导写观测派生面（③ 零转移边界不破：决策日志零
-        追加、不吃步、终态旗/步数恒盘读）；缺省 = 纯读（零写零重推导）——终态
-        会话照常可观测（re-orientation 锚点，观测不是动作）。"""
+        ``state(prior, mgr)`` 重推导，域经 ``lock()`` + ``set(o′)`` 写观测派生面
+        （③ 零转移边界不破：决策日志零追加、不吃步、终态旗/步数恒盘读；入参
+        prior 由壳在 set 时 stage——先验更新恒计为变更）；缺省 = 纯读（零写零
+        重推导）——终态会话照常可观测（re-orientation 锚点，观测不是动作）。"""
         handler = self._require_handler("observe")
         if prior is None:
             if args or kwargs:
                 raise ValueError(
                     "observe 纯读（prior 缺省）不吃域尾巴——args/kwargs 只随先验更新缝走 "
-                    "state(prior, o)（参数来源冲突，红线 1：不静默丢弃）"
+                    "state(prior, mgr)（参数来源冲突，红线 1：不静默丢弃）"
                 )
             return self._load_observation()
-        o = self._load_observation()
-        o.prior = prior
-        o.biz = handler.state(o.prior, o, *args, **kwargs)  # 慢面在锁外（并行度保持）
-        with self.commit_lock():
-            disk = self._load_observation()  # 锁内重读盘上事实再合并——终态旗/步数不被并行提交覆盖回退
-            o.validation.finished = disk.validation.finished
-            o.validation.abandoned = disk.validation.abandoned
-            o.validation.steps = disk.validation.steps
-            self._write_observation(o)
+        op = _Operation[P](mode="observe", action="observe", params=None, staged_prior=prior)
+        self._ops.append(op)
+        try:
+            handler.state(prior, self, *args, **kwargs)  # 慢面在锁外（并行度保持）
+        finally:
+            self._ops.pop()
         return self._load_observation()
 
     def rollback(self, *args: Any, **kwargs: Any) -> Observation[S, P]:
         """回滚（服务面 = 壳）：``Handler.rollback`` 定位/恢复 + rollback 记录
-        （不删行；不吃步——回滚非转移预算面）；commit 缝同 apply（r 代 stamp）。"""
+        （不删行；不吃步——回滚非转移预算面）；提交缝同 apply（恒提交、r 代 stamp）。"""
         handler = self._require_handler("rollback")
         o = self._gate_mutable()
-        prior_before = _canonical(o.prior)
-        result = handler.rollback(o, *args, **kwargs)
-        with self.commit_lock():
-            self._commit_step(o, "rollback", result, prior_before, counted=False)
+        op = _Operation[P](mode="rollback", action="rollback", params=None, prior_before=_canonical(o.prior))
+        self._ops.append(op)
+        try:
+            handler.rollback(self, *args, **kwargs)
+            if not op.committed:
+                self._reject(RuntimeError("回滚未提交——执行必入账（rollback 须在 lock() 内调 set(o′)）"))
+        finally:
+            self._ops.pop()
         return self._load_observation()
 
     def finish(self, *args: Any, **kwargs: Any) -> FinishVerdict:
-        """收局（服务面 = 壳）：``Handler.settle`` 裁事实——拒收（accepted=False
-        必附 reason）= verdict 透传、会话保留可续局（零提交）；受收 = finish 记录
-        + 终态投影；已收局重入 = settle 结算查询面（只读，零写零追加——幂等重
-        导出）；已弃局 raise（改协议重开走新会话）。"""
+        """收局（服务面 = 壳）：``Handler.settle`` 只读裁事实——拒收（accepted=False
+        必附 reason）= verdict 透传、会话保留可续局（零提交）；受收 = 壳侧缝
+        提交（锁内盘上重读 → 盖 finished 旗 → 追加 finish 条目 → 写盘——biz 恒
+        盘上现值，settle 窗口内的并行提交不回退）；已收局重入 = settle 结算查询面
+        （只读，零写零追加——幂等重导出）；已弃局 raise（改协议重开走新会话）。"""
         handler = self._require_handler("finish")
         o = self._load_observation()
         if o.validation.abandoned:
             raise RuntimeError(f"会话已弃局：改协议重开走新会话（{self._id}）")
-        s = handler.settle(o, *args, **kwargs)  # 慢面在锁外（并行度保持）
-        if s.accepted and not o.validation.finished:
+        self._ops.append(None)  # settle 只读能力面：无活跃提交上下文（lock() fail-loud）
+        try:
+            s = handler.settle(self, *args, **kwargs)  # 慢面在锁外（并行度保持）
+        finally:
+            self._ops.pop()
+        if s.accepted:
             with self.commit_lock():
-                disk = self._load_observation()  # 锁内重读：并行分支已终态则不重复 commit（键控合并）
+                disk = self._load_observation()
                 if disk.validation.abandoned:
                     raise RuntimeError(f"会话已弃局：改协议重开走新会话（{self._id}）")
                 if not disk.validation.finished:
-                    o.validation.finished = True
-                    o.validation.steps = disk.validation.steps  # 步数盘读合并（settle 期间的并行提交不回退）
+                    disk.validation.finished = True
                     _DecisionLog(self._dir / DECISION_LOG_FILE).append({"action": "finish"})
-                    self._write_observation(o)
+                    self._write_observation(disk)
         return FinishVerdict(
             accepted=s.accepted,
             terminal_utility=s.terminal_utility,

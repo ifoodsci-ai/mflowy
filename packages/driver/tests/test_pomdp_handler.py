@@ -1,13 +1,15 @@
-"""POMDPSession[S, P] Handler 模式契约测试（#226 2026-11-19 倒置裁定集，#245 doubles-only）。
+"""POMDPSession[S, P] Handler 模式契约测试（#226 2026-11-19 倒置裁定集，#245 doubles-only；
+#260 裁定集——ObservationManager 能力视图 + set(o′) 契内 commit 缝）。
 
 以 FakeHandler 假域钉壳契约（生产域搬迁归 #246/#247——data 先行作契约探针；
 legacy ctx 面与 POMDPSessionHandle 过渡保留，其钉测见 test_pomdp_session.py /
-test_pomdp.py）：转移/回滚/结算、``actions`` 声明查表计步（counts_step 谓词与
-actions_projector 两个裸 callable 退役）、未知动作 fail-loud 带候选、执行必入账
-（no-op = reward 0 的真实决策记录——无 veto）、先验冻结牙、⑧ state() 双缝（开局
-S₀ + observe 先验更新重推导写观测派生面）、commit 缝 = 转移返回 → log.append
-（r 代 stamp——域「先置 r 再 append」纪律消失）→ 原子写、失败吃步、键控合并、
-框架盘面不变量（observation.json + decision.log 之外零盘面、零 mlflow import）。
+test_pomdp.py）：转移/回滚/结算经 ``lock()`` + ``set(o′)`` 契内提交（StepResult
+退役）、``actions`` 声明查表计步、未知动作 fail-loud 带候选、执行必入账（no-op =
+reward 0 的真实决策记录）、先验冻结牙（缝位 = set）、⑧ state() 双缝（开局 S₀ +
+observe 先验更新重推导写观测派生面）、分派表（动作入账计步 / observe 零日志零
+计步 / finish·abandon 壳侧缝）、缝位守卫（终态复检 + 严格性五件，拒绝恒免费）、
+失败吃步、并行分支交错（biz 不回退、审计不混入）、框架盘面不变量
+（observation.json + decision.log 之外零盘面、零 mlflow import）。
 """
 
 import json
@@ -15,7 +17,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import pytest
-from mflowy.driver.pomdp import Action, Observation, Settlement, StepResult
+from mflowy.driver.pomdp import Action, ObservationManager, Settlement
 from mflowy.driver.session import DECISION_LOG_FILE, OBSERVATION_FILE, POMDPSession
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,11 +25,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Biz(BaseModel):
-    """假域状态 S：版本计数 + 先验敏感分级面（observe 重推导对象）。"""
+    """假域状态 S：版本游标 v（并行可变键——域侧不变量反例素材：慢面不拿它做推导）
+    + 先验敏感分级面 graded（observe 重推导对象）+ 分支不相交双键 left/right
+    （b1/b2 各写一键——机械合并前提，#260 裁定集 16）。"""
 
     model_config = ConfigDict(extra="forbid")
     v: int = 0
     graded: dict[str, str] = Field(default_factory=dict)
+    left: int = 0
+    right: int = 0
 
 
 class Prior(BaseModel):
@@ -39,24 +45,28 @@ class Prior(BaseModel):
 
 
 class FakeHandler:
-    """doubles 假域：四动作词表（noop/bump/tamper 计步、peek 免费）；state() 双缝——
-    开局 state(prior) 推导 S₀、observe state(prior, o) 保留版本历史重推导分级面。
+    """doubles 假域（#260 裁定集 17 两段式）：read → 锁外慢推导（immutable 输入）→
+    lock → 盘上 fresh 合并 → set。四动作词表（noop/bump/tamper 计步、peek 免费）；
+    bump 的 params = {"side": "left"|"right"}——各分支只写自己的键，v 在锁内自盘上
+    fresh 值推进（慢面读到的 v 仅入 record，不进合并面）。state() 双缝：开局
+    state(prior) 推导 S₀、observe state(prior, mgr) 重推导分级面、非派生键盘上直通。
 
-    行为开关：``fail_actions``（transition 抛——失败吃步）、``settle_reason``
-    （结算拒收——拒收后可续局）、``stamp_collision``（record 携 "r"——框架代
-    stamp 单源负例）、``on_transition``（转移内回调——键控合并交错测试）。
-    tamper 动作 = 契约负例（转移内改先验——冻结牙触发面）。
+    行为开关：``fail_actions``（转移慢面抛——失败吃步）、``settle_reason``
+    （结算拒收——拒收后可续局）、``record_collision``（record 携框架代管键——
+    单源负例）、``rollback_tampers``（回滚内改先验——冻结牙负例）、
+    ``on_transition_slow``/``on_settle``/``on_state_observe``（慢面内回调——
+    交错测试）。
     """
 
     def __init__(self) -> None:
         self.calls: list[tuple] = []  # 调用轨迹（state 双缝入参形态断言面）
         self.fail_actions: set[str] = set()
         self.settle_reason: str | None = None
-        self.stamp_collision = False
-        self.rollback_tampers = False  # 契约负例：回滚内改先验
-        self.on_transition: Callable[[], Any] | None = None
-        self.on_settle: Callable[[], Any] | None = None  # settle 内回调（交错测试）
-        self.on_state_observe: Callable[[], Any] | None = None  # observe 重推导内回调（交错测试）
+        self.record_collision: str | None = None
+        self.rollback_tampers = False
+        self.on_transition_slow: Callable[[], Any] | None = None
+        self.on_settle: Callable[[], Any] | None = None
+        self.on_state_observe: Callable[[], Any] | None = None
 
     @property
     def actions(self) -> list[Action]:
@@ -67,41 +77,69 @@ class FakeHandler:
             Action(name="peek", counts_step=False),
         ]
 
-    def state(self, prior: Prior, *args: Any, **kwargs: Any) -> Biz:
+    def state(self, prior: Prior, *args: Any, **kwargs: Any) -> Biz | None:
         self.calls.append(("state", prior.model_copy(deep=True), args[0] if args else None))
         graded = {k: f"g:{v}" for k, v in prior.severity.items()}
-        if args:  # observe 缝：带当前 o——版本历史保留、先验敏感面重推导
-            o = args[0]
-            assert isinstance(o, Observation)
-            if self.on_state_observe is not None:
-                self.on_state_observe()
-            return Biz(v=o.biz.v, graded=graded)
-        return Biz(v=0, graded=graded)  # 开局 S₀
+        if not args:
+            return Biz(v=0, graded=graded)  # 开局缝：S₀（裸 prior，无能力视图）
+        mgr: ObservationManager[Biz, Prior] = args[0]  # observe 更新缝：state(prior, mgr)
+        mgr.read()
+        if self.on_state_observe is not None:
+            self.on_state_observe()
+        with mgr.lock() as (o, set):
+            # 派生键（graded）重推导；非派生键（v/left/right）取锁内盘上现值直通
+            o.biz = Biz(v=o.biz.v, graded=graded, left=o.biz.left, right=o.biz.right)
+            set(o)
+        return None  # 提交经 set——返回值不消费
 
     def transition(
-        self, o: Observation[Biz, Prior], action: str, params: Mapping[str, Any] | None, *args: Any, **kwargs: Any
-    ) -> StepResult[Biz]:
+        self,
+        mgr: ObservationManager[Biz, Prior],
+        action: str,
+        params: Mapping[str, Any] | None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         if action in self.fail_actions:
             raise RuntimeError(f"动作过激: {action}")
-        if self.on_transition is not None:
-            self.on_transition()
+        o = mgr.read()  # 锁外快照读——慢面输入源（只吃 prior 与不可变量）
+        seen_v = o.biz.v  # 慢面锚到的旧游标：仅入 record（审计素材），不进合并面
+        if self.on_transition_slow is not None:
+            self.on_transition_slow()
         if action == "noop":  # 执行必入账：no-op = reward 0 的真实决策记录
-            return StepResult[Biz](biz=o.biz.model_copy(), reward=0, record={})
-        if action == "peek":  # 免费动作：不吃步、仍入账（r=None）
-            return StepResult[Biz](biz=o.biz.model_copy(), reward=None, record={"peek": True})
-        if action == "tamper":  # 契约负例：转移内改先验（⑧ 动作面冻结）
-            o.prior = Prior(target="rogue")
-            return StepResult[Biz](biz=o.biz.model_copy(), reward=0, record={})
-        assert action == "bump"
-        record: dict = {"r": 9.9} if self.stamp_collision else {"v": o.biz.v + 1}
-        return StepResult[Biz](biz=Biz(v=o.biz.v + 1, graded=o.biz.graded), reward=0.5, record=record)
+            with mgr.lock() as (o, set):
+                set(o, reward=0)
+        elif action == "peek":  # 免费动作：不吃步、仍入账（r=None）
+            with mgr.lock() as (o, set):
+                set(o, reward=None, record={"peek": True})
+        elif action == "tamper":  # 契约负例：锁内改先验（⑧ 动作面冻结）
+            with mgr.lock() as (o, set):
+                o.prior = Prior(target="rogue")
+                set(o, reward=0)
+        else:
+            assert action == "bump"
+            side = (params or {}).get("side", "left")
+            record: dict[str, Any] = {"side": side, "seen_v": seen_v}
+            if self.record_collision is not None:
+                record[self.record_collision] = "rogue"
+            with mgr.lock() as (o, set):  # 盘上 fresh 合并：只写本分支键，v 自 fresh 值推进
+                o.biz = Biz(
+                    v=o.biz.v + 1,
+                    graded=o.biz.graded,
+                    left=o.biz.left + (1 if side == "left" else 0),
+                    right=o.biz.right + (1 if side == "right" else 0),
+                )
+                set(o, reward=0.5, record=record)
 
-    def rollback(self, o: Observation[Biz, Prior], *args: Any, **kwargs: Any) -> StepResult[Biz]:
-        if self.rollback_tampers:  # 契约负例：回滚内改先验（⑧ 动作面冻结）
-            o.prior = Prior(target="rogue")
-        return StepResult[Biz](biz=Biz(v=0, graded=o.biz.graded), reward=-0.1, record={"to_v": 0})
+    def rollback(self, mgr: ObservationManager[Biz, Prior], *args: Any, **kwargs: Any) -> None:
+        with mgr.lock() as (o, set):
+            if self.rollback_tampers:  # 契约负例：回滚内改先验（⑧ 动作面冻结）
+                o.prior = Prior(target="rogue")
+            o.biz = Biz(v=o.biz.v, graded=o.biz.graded)  # 指针回拨：分支键清零
+            set(o, reward=-0.1, record={"to_v": 0})
 
-    def settle(self, o: Observation[Biz, Prior], *args: Any, **kwargs: Any) -> Settlement:
+    def settle(self, mgr: ObservationManager[Biz, Prior], *args: Any, **kwargs: Any) -> Settlement:
+        o = mgr.read()
         if self.on_settle is not None:
             self.on_settle()
         if self.settle_reason is not None:
@@ -116,6 +154,15 @@ def _start(
     return POMDPSession[Biz, Prior].load_or_start(
         root=root, handler=handler or FakeHandler(), prior=prior or Prior(), max_steps=max_steps
     )
+
+
+def _reopen(ss: POMDPSession[Biz, Prior]) -> POMDPSession[Biz, Prior]:
+    """盘上事实重水化（独立实例——不走被测实例的内存面）。"""
+    return POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
+
+
+def _log_lines(ss) -> list[dict]:
+    return [json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
 
 
 # ── 构造面：参数化别名 / 双模互斥 fail-loud 矩阵 ────────────────────────────
@@ -186,20 +233,20 @@ class TestConstructionFailLoud:
             POMDPSession[Biz, Prior].load_or_start(root=tmp_path, handler=FakeHandler(), prior=Prior())
 
 
-# ── 开局：state() 缝（⑧ 双缝之一——S₀ 推导）─────────────────────────────────
+# ── 开局：state() 缝（⑧ 双缝之一——S₀ 推导，裸 prior 无能力视图）───────────
 
 
 class TestStartSeam:
     def test_start_derives_s0_via_state_and_commits_typed(self, tmp_path):
-        """开局 commit：state(prior) 唯一 S 产出口（无 o 入参——区别于 observe 缝）；
+        """开局 commit：state(prior) 唯一 S 产出口（无 mgr 入参——区别于 observe 缝）；
         盘上 schema = 域模型 schema；actions = 声明 names 投影；steps=0/reward=None。"""
         h = FakeHandler()
         prior = Prior(target="z", severity={"missing": "high"})
         ss = _start(tmp_path, h, prior=prior)
-        assert h.calls == [("state", prior, None)]  # 开局缝入参形态：state(prior)——o 不入参
+        assert h.calls == [("state", prior, None)]  # 开局缝入参形态：state(prior)——mgr 不入参
         disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
         assert disk["prior"] == {"target": "z", "severity": {"missing": "high"}}
-        assert disk["biz"] == {"v": 0, "graded": {"missing": "g:high"}}  # S₀ = 先验敏感初值
+        assert disk["biz"] == {"v": 0, "graded": {"missing": "g:high"}, "left": 0, "right": 0}  # S₀
         assert "actions" not in disk  # ④ names 投影 load 时组装（不落盘——真源 = Handler.actions 声明）
         assert ss.observation.actions == ["noop", "bump", "tamper", "peek"]  # 内存面 = 声明投影（纯词、不带吃步标记）
         assert disk["validation"]["steps"] == 0 and disk["validation"]["max_steps"] == 3
@@ -233,21 +280,19 @@ class TestStartSeam:
             POMDPSession[Biz, Prior].open(ss.observation_json, handler=_RenamedHandler()).apply("bump")
 
 
-# ── apply：转移 commit 缝 / 声明查表计步 / 执行必入账 / 失败吃步 / 冻结牙 ────
+# ── apply：契内 commit 缝 / 声明查表计步 / 执行必入账 / 失败吃步 / 冻结牙 ──────
 
 
 class TestApplyTransition:
-    def _log_lines(self, ss) -> list[dict]:
-        return [json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
-
-    def test_transition_commits_with_r_stamped_by_framework(self, tmp_path):
-        """commit 缝 = 转移返回 → log.append（r 代 stamp）→ 原子写：biz = StepResult.biz
-        （S′ typed）；reward 面同步；record 域体 + 框架 stamp 的 action/r。"""
+    def test_transition_commits_via_set_inside_lock(self, tmp_path):
+        """commit 缝 = 域在 lock() 内 set(o′) → 壳 log.append（action/params/r 自操作
+        上下文 stamp + record）→ 原子写：biz 取自 o′、reward 面同步、计步动作 +1。"""
         ss = _start(tmp_path, prior=Prior(severity={"missing": "high"}))
-        o = ss.apply("bump")
-        assert isinstance(o.biz, Biz) and o.biz.v == 1 and o.biz.graded == {"missing": "g:high"}
+        o = ss.apply("bump", {"side": "left"})
+        assert isinstance(o.biz, Biz) and o.biz.v == 1 and o.biz.left == 1
+        assert o.biz.graded == {"missing": "g:high"}
         assert o.validation.steps == 1 and o.validation.reward == 0.5
-        assert self._log_lines(ss) == [{"v": 1, "action": "bump", "r": 0.5}]
+        assert _log_lines(ss) == [{"side": "left", "seen_v": 0, "action": "bump", "params": {"side": "left"}, "r": 0.5}]
 
     def test_step_accounting_by_declaration_lookup(self, tmp_path):
         """③ 声明查表计步：noop/bump/tamper 计步、peek 免费（Action.counts_step）；
@@ -261,6 +306,7 @@ class TestApplyTransition:
         assert ss.observation.validation.steps == 2
         with pytest.raises(RuntimeError, match="预算耗尽"):
             ss.apply("bump")
+        assert len(_log_lines(ss)) == 4  # 两条 peek + 两条 bump——预门拒绝恒免费零日志（门拒绝在转移前）
         assert ss.apply("peek").validation.steps == 2  # 免费动作过预算门
 
     def test_unknown_action_fails_loud_with_candidates(self, tmp_path):
@@ -291,21 +337,24 @@ class TestApplyTransition:
         o = ss.apply("noop")
         assert o.biz.v == 0  # 状态未变
         assert o.validation.steps == 1 and o.validation.reward == 0  # 但吃了步、入了账
-        assert self._log_lines(ss) == [{"action": "noop", "r": 0}]
+        assert _log_lines(ss) == [{"action": "noop", "params": None, "r": 0}]
 
     def test_failed_transition_eats_step_and_logs_failure(self, tmp_path):
-        """失败吃步（#225 裁定 3）：计数动作转移失败 = steps 提交 + 失败决策条目
-        （r=None、错误入 note）后 re-raise；盘上状态不推进（转移半改不落盘）。"""
+        """失败吃步（#225 裁定 3）：计数动作转移抛且未 set = steps 提交 + 失败决策
+        条目（action/params 入条目、r=None、错误入 note）后 re-raise；盘上状态不推进
+        （转移半改不落盘）。"""
         h = FakeHandler()
         h.fail_actions = {"bump"}
         ss = _start(tmp_path, h)
         with pytest.raises(RuntimeError, match="动作过激"):
-            ss.apply("bump")
-        o = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler()).observation
+            ss.apply("bump", {"side": "right"})
+        o = _reopen(ss).observation
         assert o.validation.steps == 1 and o.validation.reward is None and o.biz.v == 0
-        rec = self._log_lines(ss)[0]
-        assert rec["action"] == "bump" and rec["failed"] is True and rec["r"] is None
-        assert rec["steps"] == 1 and "RuntimeError: 动作过激" in rec["note"]
+        rec = _log_lines(ss)[0]
+        assert rec["action"] == "bump" and rec["params"] == {"side": "right"} and rec["failed"] is True
+        assert rec["r"] is None and rec["steps"] == 1 and rec["budget_left"] == 2
+        assert "RuntimeError: 动作过激" in rec["note"]
+        assert set(rec) == {"action", "params", "failed", "r", "steps", "budget_left", "note"}  # 失败条目键集
 
     def test_free_action_failure_stays_free(self, tmp_path):
         """免费动作失败零日志零计步（确定性拒绝无重试环风险——门/免费面恒免费）。"""
@@ -323,12 +372,12 @@ class TestApplyTransition:
         ss.abandon(reason="改协议")
         with pytest.raises(RuntimeError, match="已终态"):
             ss.apply("bump")
-        assert self._log_lines(ss) == [{"action": "abandon", "reason": "改协议"}]
+        assert _log_lines(ss) == [{"action": "abandon", "reason": "改协议"}]
         assert ss.observation.validation.steps == 0
 
     def test_prior_frozen_in_transition_guard_is_free(self, tmp_path):
-        """⑧ 动作面先验冻结牙：转移内改 prior（tamper）= 契约违规 fail-loud；守卫
-        拒绝恒免费——零日志零计步、盘上先验不变。"""
+        """⑧ 动作面先验冻结牙（缝位 = set）：锁内改 prior 后 set（tamper）= 契约
+        违规 fail-loud；守卫拒绝恒免费——零日志零计步、盘上先验不变。"""
         ss = _start(tmp_path, prior=Prior(target="y"))
         with pytest.raises(ValueError, match="冻结"):
             ss.apply("tamper")
@@ -337,29 +386,28 @@ class TestApplyTransition:
         assert o.prior is not None and o.prior.target == "y" and o.validation.steps == 0
 
     def test_record_stamp_keys_are_framework_owned(self, tmp_path):
-        """r 代 stamp 单源：StepResult.record 携 "action"/"r" 键 = 框架代管键
-        冲突 fail-loud（宁拒一次合法输入，绝不静默改写语义）。"""
-        h = FakeHandler()
-        h.stamp_collision = True
-        ss = _start(tmp_path, h)
-        with pytest.raises(ValueError, match="框架代 stamp"):
-            ss.apply("bump")
-        assert (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8") == ""
+        """壳上下文 stamp 单源：record 携 action/params/r 框架代管键 = 冲突
+        fail-loud（宁拒一次合法输入，绝不静默改写语义）、恒免费零日志。"""
+        for key in ("r", "action", "params"):
+            h = FakeHandler()
+            h.record_collision = key
+            ss = _start(tmp_path / key, h)
+            with pytest.raises(ValueError, match="框架代 stamp"):
+                ss.apply("bump")
+            assert (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8") == ""
+            assert ss.observation.validation.steps == 0
 
     def test_interleaved_branch_steps_merge_from_disk(self, tmp_path):
-        """键控合并：分支 A 转移内嵌套分支 B 完整提交——A 的 commit 从盘上事实
-        （B 的 steps）+ counted 推进，非内存整写覆盖（分支间可交换）。"""
+        """键控合并：分支 A 慢面期间分支 B 完整提交——A 的 set 自盘上事实推进
+        （B 的 steps/v 保留），非陈旧整写覆盖（分支间可交换）。"""
         h_a = FakeHandler()
         ss_a = _start(tmp_path, h_a)
-        ss_b = POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler())
-        h_a.on_transition = lambda: ss_b.apply("bump")
-        o = ss_a.apply("bump")
-        assert o.validation.steps == 2  # 盘上 1（B 嵌套提交）+ 1（A）
-        assert len(self._log_lines(ss_a)) == 2  # 两分支决策日志均在
-        assert (
-            POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler()).observation.validation.steps
-            == 2
-        )
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.apply("bump", {"side": "right"})
+        o = ss_a.apply("bump", {"side": "left"})
+        assert o.validation.steps == 2  # 盘上 1（B 已提交）+ 1（A）
+        assert (o.biz.v, o.biz.left, o.biz.right) == (2, 1, 1)  # 双方推进均在——零回退
+        assert _reopen(ss_a).observation.validation.steps == 2
 
 
 # ── 框架盘面不变量（#226 2026-11-19 补充铁律）───────────────────────────────
@@ -404,19 +452,16 @@ class TestFrameworkBoardInvariants:
 
 
 class TestObserveSeam:
-    def _log_len(self, ss) -> int:
-        return len((ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines())
-
     def test_observe_updates_prior_rederives_biz_projection(self, tmp_path):
-        """⑧ observe 缝：state(prior, o) 重推导——先验敏感面（graded）随新 prior
-        更新、版本历史（v）保留；写观测派生面（盘上 o 更新）。"""
+        """⑧ observe 缝：state(prior, mgr) 重推导——先验敏感面（graded）随新 prior
+        更新、非派生面（v/left/right）盘上直通；入参 prior 由壳 stage 落盘。"""
         h = FakeHandler()
         ss = _start(tmp_path, h, prior=Prior(severity={"missing": "low"}))
-        ss.apply("bump")
+        ss.apply("bump", {"side": "left"})
         o = ss.observe(Prior(target="y", severity={"missing": "high", "outlier": "mid"}))
         assert o.prior is not None and o.prior.severity == {"missing": "high", "outlier": "mid"}
-        assert o.biz.v == 1 and o.biz.graded == {"missing": "g:high", "outlier": "g:mid"}  # 历史保留+面重推导
-        assert h.calls[1][0] == "state" and h.calls[1][2] is not None  # 双缝入参形态：state(prior, o)——o 入参
+        assert (o.biz.v, o.biz.left) == (1, 1) and o.biz.graded == {"missing": "g:high", "outlier": "g:mid"}
+        assert h.calls[1][0] == "state" and h.calls[1][2] is ss  # 双缝入参形态：state(prior, mgr)——壳透传 self
         disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
         assert disk["biz"]["graded"] == {"missing": "g:high", "outlier": "g:mid"}  # 派生面写盘
 
@@ -425,7 +470,7 @@ class TestObserveSeam:
         ss = _start(tmp_path)
         ss.apply("bump")
         o = ss.observe(Prior(severity={"missing": "high"}))
-        assert self._log_len(ss) == 1 and o.validation.steps == 1
+        assert len(_log_lines(ss)) == 1 and o.validation.steps == 1
 
     def test_observe_without_prior_is_pure_read_zero_write(self, tmp_path):
         """纯读（prior 缺省 = 无更新语义）：零写零重推导——终态会话照常可观测
@@ -452,7 +497,7 @@ class TestObserveSeam:
     def test_observe_terminal_flags_and_steps_from_disk(self, tmp_path):
         """③ 终态旗/步数恒盘读：并行提交的终态与步数不被 observe 内存态覆盖。"""
         ss = _start(tmp_path, max_steps=1)
-        ss_b = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
+        ss_b = _reopen(ss)
         ss_b.apply("bump")  # 分支 B 完整提交（steps 0→1）
         o = ss.observe(Prior(severity={"missing": "high"}))
         assert o.validation.steps == 1  # 盘读（B 的提交不被覆盖回退）
@@ -462,19 +507,16 @@ class TestObserveSeam:
 
 
 class TestRollbackFinishAbandon:
-    def _log_lines(self, ss) -> list[dict]:
-        return [json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
-
     def test_rollback_appends_record_never_truncates(self, tmp_path):
-        """回滚 commit：StepResult.biz 指针回拨 + rollback 记录（不删行、不吃步——
-        回滚非转移预算面）；r 代 stamp 同 apply。"""
+        """回滚 commit：指针回拨 + rollback 记录（不删行、不吃步——回滚非转移
+        预算面）；action/r 自操作上下文 stamp、params 缺省 None。"""
         ss = _start(tmp_path)
-        ss.apply("bump")
+        ss.apply("bump", {"side": "left"})
         o = ss.rollback()
-        assert o.biz.v == 0 and o.validation.steps == 1 and o.validation.reward == -0.1
-        recs = self._log_lines(ss)
+        assert (o.biz.v, o.biz.left) == (1, 0) and o.validation.steps == 1 and o.validation.reward == -0.1
+        recs = _log_lines(ss)
         assert [r["action"] for r in recs] == ["bump", "rollback"]  # 不删行
-        assert recs[1] == {"to_v": 0, "action": "rollback", "r": -0.1}
+        assert recs[1] == {"to_v": 0, "action": "rollback", "params": None, "r": -0.1}
 
     def test_rollback_prior_frozen_guard_is_free(self, tmp_path):
         """⑧ 冻结牙覆盖回滚面：rollback 内改 prior = 契约违规 fail-loud、恒免费
@@ -487,11 +529,12 @@ class TestRollbackFinishAbandon:
             ss.rollback()
         o = ss.observation
         assert o.prior is not None and o.prior.target == "y"
-        assert [r["action"] for r in self._log_lines(ss)] == ["bump"]  # 零追加
+        assert [r["action"] for r in _log_lines(ss)] == ["bump"]  # 零追加
 
     def test_finish_settles_and_marks_terminal(self, tmp_path):
-        """结算：settle 受收 → finish 记录 + 终态投影 + FinishVerdict（decision_log
-        壳单源组装——含 finish 条目）；终态后动作面为空。"""
+        """结算：settle 只读受收 → 壳侧缝提交 finish 记录 + 终态投影 +
+        FinishVerdict（decision_log 壳单源组装——含 finish 条目）；终态后动作面
+        为空。"""
         ss = _start(tmp_path)
         ss.apply("bump")
         v = ss.finish()
@@ -499,7 +542,7 @@ class TestRollbackFinishAbandon:
         assert v.deliverables == {"plan": "p.yaml"} and v.reason is None
         assert [r["action"] for r in v.decision_log] == ["bump", "finish"]
         assert ss.is_terminal is True
-        assert self._log_lines(ss)[-1] == {"action": "finish"}  # 终局非转移——r 面不携带
+        assert _log_lines(ss)[-1] == {"action": "finish"}  # 终局非转移——r 面不携带（条目保持裸）
         with pytest.raises(RuntimeError, match="已终态"):
             ss.apply("bump")
 
@@ -511,7 +554,7 @@ class TestRollbackFinishAbandon:
         v = ss.finish()
         assert v.accepted is False and v.reason == "skill 未过 θ 门"
         assert ss.is_terminal is False
-        assert self._log_lines(ss) == []  # 零提交
+        assert _log_lines(ss) == []  # 零提交
         assert ss.apply("bump").validation.steps == 1  # 续局可用
         h.settle_reason = None
         assert ss.finish().accepted is True
@@ -524,7 +567,7 @@ class TestRollbackFinishAbandon:
         v1 = ss.finish()
         obs_before = (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8")
         log_before = (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8")
-        v2 = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler()).finish()
+        v2 = _reopen(ss).finish()
         assert v2.accepted is True and v2.terminal_utility == v1.terminal_utility
         assert v2.decision_log == v1.decision_log
         assert (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8") == obs_before
@@ -566,49 +609,27 @@ class TestLegacyFaceFailLoud:
             POMDPSession.load_or_start(observation_json=ss.observation_json, max_steps=3)
 
 
-class TestFailedTransitionReentrantCommit:
-    def test_failed_transition_after_reentrant_commit_no_second_entry(self, tmp_path):
-        """失败吃步 × 重入 commit：转移内重入完成提交后 raise——该次尝试已入账，
-        不追加第二条失败条目（一次尝试一条审计记录）。"""
-        h = FakeHandler()
-        ss = _start(tmp_path, h)
-        ss_b = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
-
-        def _bump_then_raise() -> None:
-            ss_b.apply("bump")
-            raise RuntimeError("收尾崩")
-
-        h.on_transition = _bump_then_raise
-        with pytest.raises(RuntimeError, match="收尾崩"):
-            ss.apply("bump")
-        recs = [json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
-        assert [r["action"] for r in recs] == ["bump"]  # 重入那条即审计面——零失败条目
-        o = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler()).observation
-        assert o.validation.steps == 1  # 重入提交的计步保留（不双计）
-
-
 class TestInterleavedFinishSingleCommit:
     def test_interleaved_finish_single_commit(self, tmp_path):
         """finish 双 commit 守卫：settle 窗口内并行分支已收局——锁内重读后不
         重复 append finish 条目（键控合并；一次尝试一条记录）。"""
         h_a = FakeHandler()
         ss_a = _start(tmp_path, h_a)
-        ss_b = POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler())
+        ss_b = _reopen(ss_a)
         h_a.on_settle = lambda: ss_b.finish()  # settle 窗口内 B 完整收局
         v = ss_a.finish()
         assert v.accepted is True
-        recs = [json.loads(x) for x in (ss_a.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
-        assert [r["action"] for r in recs].count("finish") == 1  # 双 commit 由锁内重读杜绝
-        assert POMDPSession[Biz, Prior].open(ss_a.observation_json, handler=FakeHandler()).is_terminal
+        assert [r["action"] for r in _log_lines(ss_a)].count("finish") == 1  # 双 commit 由锁内重读杜绝
+        assert _reopen(ss_a).is_terminal
 
 
-class TestObserveMergesParallelCommitInsideLock:
+class TestObserveMergesParallelCommit:
     def test_observe_merges_parallel_commit_inside_lock(self, tmp_path):
-        """observe 锁纪律：state() 重推导期间的并行提交（锁外慢面）在锁内重读
-        合并——步数/终态旗不被投影回退。"""
+        """observe 锁纪律：state() 重推导期间的并行提交（锁外慢面）在域锁内 fresh
+        合并——步数/非派生键不被投影回退。"""
         h = FakeHandler()
         ss = _start(tmp_path, h, max_steps=3)
-        ss_b = POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
-        h.on_state_observe = lambda: ss_b.apply("bump")  # 重推导窗口内 B 完整提交（steps 0→1）
+        ss_b = _reopen(ss)
+        h.on_state_observe = lambda: ss_b.apply("bump", {"side": "right"})  # 重推导窗口内 B 完整提交
         o = ss.observe(Prior(severity={"missing": "high"}))
-        assert o.validation.steps == 1  # B 的提交不被覆盖回退
+        assert o.validation.steps == 1 and (o.biz.v, o.biz.right) == (1, 1)  # B 的提交原样保留

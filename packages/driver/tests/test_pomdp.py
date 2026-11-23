@@ -4,12 +4,16 @@ seam 即 interface，测试即消费方（先例：test_reflect.py）——只�
 样本即独立真源：issue #29 类型表 + #89 会话基座设计 + #117/#120 换血（propose
 出局、observe 入局）+ #226 基座重构（① Observation 四件/session_id 出观测；
 ② load_or_start 生命周期；⑧ 先验生命周期契约）+ #226 2026-11-19 倒置裁定集
-（Handler[S,P] / Action / StepResult[S] / Settlement / Observation[S,P] 泛型），
-非实现回填。
+（Handler[S,P] / Action / Settlement / Observation[S,P] 泛型）+ #260 裁定集
+（ObservationManager 能力视图 / SetObservationCallback——set(o′) 契内 commit 缝；
+StepResult[S] 退役），非实现回填。
 """
 
 import importlib
 import inspect
+import typing
+from contextlib import AbstractContextManager
+from typing import Any, TypeVar
 
 import pytest
 from mflowy.driver.pomdp import (
@@ -18,20 +22,34 @@ from mflowy.driver.pomdp import (
     FinishVerdict,
     Handler,
     Observation,
+    ObservationManager,
     ObservationValidation,
     POMDPSessionHandle,
+    SetObservationCallback,
     Settlement,
-    StepResult,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError
+
+
+def _type_params(protocol: type) -> tuple[TypeVar, TypeVar]:
+    """协议的两个 PEP 695 类型参（S, P）——收窄为 TypeVar 以构造类型别名。"""
+    return typing.cast("tuple[TypeVar, TypeVar]", protocol.__type_params__)
+
+
+def _hints(protocol: type, member: str) -> dict[str, Any]:
+    """协议方法注解求值（类型参经 localns 注入）——按独立构造的类型对象比对，不回抄
+    源码字符串。"""
+    s_type, p_type = _type_params(protocol)
+    return typing.get_type_hints(getattr(protocol, member), localns={"S": s_type, "P": p_type})
 
 
 class TestExports:
     def test_contract_surface(self):
         """会话 SDK 契约面：两投影模型 + validation 子模型 + TOP_K + Handle 齐备
         （机制住 session 模块）；菜单候选模型 Activation 随规则引擎退役（#120）；
-        倒置契约四件（#245：Action/StepResult/Settlement/Handler）入面——Handle
-        过渡保留至 #246/#247 两域搬迁。"""
+        倒置契约面（#245：Action/Settlement/Handler；#260：ObservationManager/
+        SetObservationCallback——set(o′) 缝）入面——Handle 过渡保留至 #246/#247
+        两域搬迁；StepResult[S] 随 #260 退役（转移返回值形态被 set 缝取代，防回潮）。"""
         import mflowy.driver.pomdp as m
 
         for name in (
@@ -41,12 +59,14 @@ class TestExports:
             "TOP_K_DECISIONS",
             "POMDPSessionHandle",
             "Action",
-            "StepResult",
             "Settlement",
             "Handler",
+            "ObservationManager",
+            "SetObservationCallback",
         ):
             assert hasattr(m, name), name
         assert not hasattr(m, "Activation")
+        assert not hasattr(m, "StepResult")
 
     def test_rule_sdk_retired(self):
         """规则引擎 SDK 整模块退役（#120）——菜面两域全灭，零存活消费者，防回潮。"""
@@ -212,20 +232,44 @@ class TestActionModel:
             Action.model_validate({"counts_step": True})  # name 必填
 
 
-class TestStepResultModel:
-    def test_typed_biz_and_faces(self):
-        """转移返回值：biz 必带（digest 不可重投影）/ reward 必填可空 None（框架代
-        stamp 进 log）/ record = 决策日志记录体（工件引用值过路）。"""
-        r = StepResult[_FakeBiz].model_validate({"biz": {"v": 2}, "reward": 0.5, "record": {"v": 2}})
-        assert isinstance(r.biz, _FakeBiz) and r.biz.v == 2 and r.reward == 0.5 and r.record == {"v": 2}
-        bare = StepResult[_FakeBiz].model_validate({"biz": {"v": 0}, "reward": None, "record": {}})
-        assert bare.reward is None  # no-op 形态：reward 0/None 由域定，框架照记
-        with pytest.raises(ValidationError):
-            StepResult[_FakeBiz].model_validate({"biz": {"v": 0}, "record": {}})  # reward 必填（可空不可缺）
-        with pytest.raises(ValidationError):
-            StepResult[_FakeBiz].model_validate({"biz": {"v": 0}, "record": {}, "bonus": 1})  # 封闭
-        with pytest.raises(ValidationError):
-            StepResult[_FakeBiz].model_validate({"record": {}})  # biz 必带
+class TestSetObservationCallbackProtocol:
+    def test_single_commit_point_full_payload(self):
+        """set(o′) 缝 = 单一显式 commit 点、全载荷（#260 裁定集 1）：o′ 位次专属核心，
+        reward/record 关键字专属、缺省 None（归因走 record 开放槽——不增设命名
+        kwargs）；无返回值。"""
+        call = inspect.signature(SetObservationCallback.__call__)
+        params = list(call.parameters)
+        assert params == ["self", "o", "reward", "record"]
+        assert call.parameters["o"].kind is inspect.Parameter.POSITIONAL_ONLY
+        assert [call.parameters[k].kind for k in ("reward", "record")] == [
+            inspect.Parameter.KEYWORD_ONLY,
+            inspect.Parameter.KEYWORD_ONLY,
+        ]
+        assert call.parameters["reward"].default is None and call.parameters["record"].default is None
+        assert call.return_annotation in (None, "None")
+
+
+class TestObservationManagerProtocol:
+    def test_two_capability_faces(self):
+        """ObservationManager = read/lock 两能力面（#260 裁定集 5）：read 锁外快照读；
+        lock 产出 (o, set) 二元组的上下文（o = 锁内盘上事实重读，set = 提交缝）。"""
+        assert sorted(n for n in vars(ObservationManager) if not n.startswith("_")) == ["lock", "read"]
+        S, P = _type_params(ObservationManager)
+        assert _hints(ObservationManager, "read")["return"] == Observation[S, P]
+        lock_ret = _hints(ObservationManager, "lock")["return"]
+        assert typing.get_origin(lock_ret) is AbstractContextManager
+        ((yielded,),) = typing.get_args(lock_ret)
+        assert typing.get_origin(yielded) is tuple
+        o_type, set_type = typing.get_args(yielded)  # (o, set) 二元组
+        assert o_type == Observation[S, P]  # pydantic 参数化子类按 (origin, args) 缓存——同参即同类
+        assert typing.get_origin(set_type) is SetObservationCallback and typing.get_args(set_type) == (S, P)
+
+    def test_session_structurally_implements_manager(self):
+        """ObservationManager = POMDPSession 透传 self：壳即能力视图（read/lock 两面
+        在位——类型面结构检查由 pyright 承担，此处钉运行期面存在）。"""
+        from mflowy.driver.session import POMDPSession
+
+        assert callable(POMDPSession.read) and callable(POMDPSession.lock)
 
 
 class TestSettlementModel:
@@ -254,17 +298,23 @@ class TestSettlementModel:
 class TestHandlerProtocol:
     def test_four_members_with_domain_tail(self):
         """Handler[S,P] 无状态领域接口：state（唯一 S 产出口，prior 必填）/ transition /
-        rollback / settle + actions 声明——统一「具名核心 + *args 域尾巴」。"""
+        rollback / settle + actions 声明——统一「具名核心 + *args 域尾巴」；位次沿
+        #245、o → mgr（#260 裁定集 6）：transition/rollback 提交经 set(o′)（返回
+        None），settle 只读能力；state 双缝 = 开局 state(prior) 裸 prior / observe
+        更新 state(prior, mgr)（mgr 进域尾巴位）。"""
         for member in ("state", "transition", "rollback", "settle", "actions"):
             assert hasattr(Handler, member), member
-        state = inspect.signature(Handler.state)
-        assert list(state.parameters)[:2] == ["self", "prior"]  # prior 必填——唯一 S 产出口
-        transition = inspect.signature(Handler.transition)
-        assert list(transition.parameters)[:4] == ["self", "o", "action", "params"]
-        rollback = inspect.signature(Handler.rollback)
-        assert list(rollback.parameters)[:2] == ["self", "o"]
-        settle = inspect.signature(Handler.settle)
-        assert list(settle.parameters)[:2] == ["self", "o"]
+        assert list(inspect.signature(Handler.state).parameters)[:2] == ["self", "prior"]  # prior 具名核心
+        assert list(inspect.signature(Handler.transition).parameters)[:4] == ["self", "mgr", "action", "params"]
+        S, P = _type_params(Handler)
+        assert _hints(Handler, "state")["return"] == S | None  # 开局缝返回 S₀；observe 缝返回 None
+        for member in ("transition", "rollback", "settle"):
+            assert list(inspect.signature(getattr(Handler, member)).parameters)[1] == "mgr"  # 位次沿 #245
+            mgr_type = _hints(Handler, member)["mgr"]
+            assert typing.get_origin(mgr_type) is ObservationManager and typing.get_args(mgr_type) == (S, P)
+        assert _hints(Handler, "transition")["return"] is type(None)  # 提交经 set(o′)
+        assert _hints(Handler, "rollback")["return"] is type(None)
+        assert _hints(Handler, "settle")["return"] is Settlement
         assert isinstance(inspect.getattr_static(Handler, "actions"), property)  # 声明面 = property
 
 
