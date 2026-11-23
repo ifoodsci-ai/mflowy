@@ -62,9 +62,14 @@ class FakeHandler:
     契约负例开关（严格性 / 缝位，#260 裁定集 12）：``violation`` 作用于 bump——
     ``exit_without_set``（① 改 o 未 set 退出锁）/ ``double_set``（② 单锁二次 set）/
     ``no_set``（④ 开锁未改、正常返回）/ ``nested_lock``（⑤ 同实例嵌套 lock）/
-    ``set_then_raise``（set 后抛）/ ``stale_set``（set 回调带出 with 体）；
+    ``set_then_raise``（set 后抛）/ ``stale_set``（set 回调带出 with 体）/
+    ``swallow_then_stale_set``（吞掉 ① 拒绝后拿旧回调提交）/
+    ``swallow_clash_then_retry``（吞掉代管键拒绝后同锁二次 set）/
+    ``two_locks_two_sets``（同操作两把锁各一次 set）/
+    ``commit_then_mutate_in_second_lock``（首锁提交后第二把锁改 o 未 set）；
     ``observe_set_kwargs``（③ observe 模式 set 的载荷——缺省空）；
-    ``observe_exits_clean``（observe 缝开锁未改未 set——净退出）；
+    ``observe_exits_clean``（observe 缝开锁未改未 set 即返回）；
+    ``observe_swallows_rejection``（observe 缝吞掉 ③ 拒绝后返回）；
     ``settle_opens_lock``（settle 内开锁——只读能力面无提交缝）；
     ``rollback_skips_set``（rollback 未 set）；``tampers_validation``（域改
     validation——引擎事实壳取盘上现值，域改写不生效）；``rederive_tag``（分级面
@@ -81,17 +86,21 @@ class FakeHandler:
         self.violation: str | None = None
         self.observe_set_kwargs: dict[str, Any] = {}
         self.observe_exits_clean = False
+        self.observe_swallows_rejection = False
+        self.observe_double_set = False  # observe 缝无变化零提交后同锁二次 set
         self.settle_opens_lock = False
         self.rollback_skips_set = False
         self.tampers_validation = False
         self.rederive_tag = ""  # 分级面尾标——模拟重推导读到新工件（派生面变而先验未变）
         self.stale_merge = False  # 域侧反例：拿慢面陈旧快照做合并基底（机械合并前提的反面素材）
         self.mutates_params = False  # 转移内改写入参 params（剥元数据键）——审计快照的鉴别面
+        self.stale_prior = False  # 域侧反例：拿锁外旧读数的 prior 构造 o′（陈旧 o′ 提交）
         self.on_transition_slow: Callable[[], Any] | None = None
         self.on_in_lock: Callable[[], Any] | None = None
         self.on_settle: Callable[[], Any] | None = None
         self.on_state_observe: Callable[[], Any] | None = None
         self.rollback_raises = False  # 回滚体自抛（未 set）——回滚面恒免费的鉴别面
+        self.bad_reward: Any = None  # set 带非数值 reward（bool/str 冒充）——严格数值面的鉴别面
 
     @property
     def actions(self) -> list[Action]:
@@ -113,13 +122,21 @@ class FakeHandler:
             self.on_state_observe()
         with mgr.lock() as (o, set):
             if self.observe_exits_clean:
-                return None  # 净退出：未改 o、未 set
+                return None  # 开了锁、没改、没 set 即返回
+            if self.observe_swallows_rejection:
+                try:
+                    set(o, **self.observe_set_kwargs)
+                except ValueError:
+                    pass  # 吞掉 ③ 的拒绝后正常返回
+                return None
             if self.tampers_validation:  # 契约负例：引擎事实域改不生效
                 o.validation.steps = 99
                 o.validation.finished = True
             # 派生键（graded）重推导；非派生键（v/left/right）取锁内盘上现值直通
             o.biz = Biz(v=o.biz.v, graded=graded, left=o.biz.left, right=o.biz.right)
             set(o, **self.observe_set_kwargs)
+            if self.observe_double_set:
+                set(o, **self.observe_set_kwargs)  # 无变化零提交后的二次 set
         return None  # 提交经 set——返回值不消费
 
     def transition(
@@ -161,12 +178,46 @@ class FakeHandler:
                 with mgr.lock():  # ④：开了锁、没改、没 set
                     pass
                 return
+            if self.violation == "two_locks_two_sets":
+                with mgr.lock() as (o, set):
+                    o.biz = Biz(v=o.biz.v + 1)
+                    set(o, reward=reward)
+                with mgr.lock() as (o, set):  # 不嵌套的第二次锁——同操作二次提交
+                    o.biz = Biz(v=o.biz.v + 1)
+                    set(o, reward=reward)
+                return
+            if self.violation == "swallow_clash_then_retry":
+                with mgr.lock() as (o, set):
+                    o.biz = Biz(v=o.biz.v + 1)
+                    try:
+                        set(o, reward=reward, record={"r": 1})  # 代管键冲突——被拒（零提交）
+                    except ValueError:
+                        pass  # 吞掉拒绝后重试
+                    set(o, reward=reward, record=record)  # 同锁内二次 set——首次被拒亦拒
+                return
+            if self.violation == "commit_then_mutate_in_second_lock":
+                with mgr.lock() as (o, set):
+                    o.biz = Biz(v=o.biz.v + 1)
+                    set(o, reward=reward)
+                with mgr.lock() as (o, set):  # 同操作的第二把锁：改 o 未 set 即退出
+                    o.biz = Biz(v=o.biz.v + 1)
+                return
+            if self.violation == "swallow_then_stale_set":
+                try:
+                    with mgr.lock() as (o, set):
+                        o.biz = Biz(v=o.biz.v + 1)  # 改了没 set → ① 锁退出点拒绝
+                except RuntimeError:
+                    pass  # 吞掉 ①
+                set(o, reward=reward)  # 锁已释放——旧回调不得再提交
+                return
             with mgr.lock() as (o, set):  # 盘上 fresh 合并：只写本分支键，v 自 fresh 值推进
                 if self.on_in_lock is not None:
                     self.on_in_lock()
                 if self.violation == "nested_lock":
                     with mgr.lock():
                         pass
+                if self.stale_prior:
+                    o.prior = snap.prior  # o′ 携锁外旧读数的 prior
                 if self.tampers_validation:  # 契约负例：引擎事实域改不生效
                     o.validation.steps = 99
                     o.validation.finished = True
@@ -178,7 +229,7 @@ class FakeHandler:
                     right=base.biz.right + (1 if side == "right" else 0),
                 )
                 if self.violation != "exit_without_set":
-                    set(o, reward=reward, record=record)
+                    set(o, reward=self.bad_reward if self.bad_reward is not None else reward, record=record)
                 if self.violation == "double_set":
                     set(o, reward=reward, record=record)
             if self.violation == "set_then_raise":
@@ -754,6 +805,17 @@ class TestObservationManagerFaces:
             ss.finish()
         assert ss.is_terminal is False and _log_lines(ss) == []
 
+    def test_settle_lock_rejection_inside_nested_transition_is_free(self, tmp_path):
+        """缝位守卫拒绝恒免费（嵌套面）：计步转移内嵌套同实例 finish、其 settle 开锁被拒
+        ——原音透传且零日志零计步（不因嵌套在动作帧内而吃步）。"""
+        h = FakeHandler()
+        h.settle_opens_lock = True
+        ss = _start(tmp_path, h)
+        h.on_transition_slow = ss.finish  # 转移慢面内嵌套 finish（同实例）
+        with pytest.raises(RuntimeError, match="活跃提交操作"):
+            ss.apply("bump")
+        assert _log_lines(ss) == [] and ss.observation.validation.steps == 0
+
 
 class TestStrictnessSeams:
     """严格性五件全 fail-loud（#260 裁定集 12）——缝位守卫拒绝恒免费：零日志、
@@ -781,6 +843,17 @@ class TestStrictnessSeams:
         assert o.validation.steps == 1 and (o.biz.v, o.biz.left) == (1, 1)
         assert [r["action"] for r in _log_lines(ss)] == ["bump"]
 
+    def test_second_lock_in_same_operation_cannot_commit_twice(self, tmp_path):
+        """单次尝试至多一次提交（跨锁上下文亦然）：首锁已提交后，同操作再开一把锁
+        （不嵌套）二次 set → 拒绝；首锁的提交已成立（一条审计、一步）。"""
+        h = FakeHandler()
+        h.violation = "two_locks_two_sets"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="单锁单 commit"):
+            ss.apply("bump")
+        o = _reopen(ss).observation
+        assert [r["action"] for r in _log_lines(ss)] == ["bump"] and o.validation.steps == 1 and o.biz.v == 1
+
     @pytest.mark.parametrize("payload", [{"reward": 1.0}, {"record": {"why": "regrade"}}])
     def test_3_observe_set_with_reward_or_record_rejected(self, tmp_path, payload):
         """③ observe 模式 set 带 reward/record → fail（零转移：不入账不计步——
@@ -793,6 +866,29 @@ class TestStrictnessSeams:
             ss.observe(Prior(target="z"))
         assert _log_lines(ss) == []
         assert (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8") == before
+
+    def test_second_set_rejected_even_after_rejected_first(self, tmp_path):
+        """② 按字面：单锁内二次 set 即拒——首次 set 被守卫拒绝（零提交）后域吞掉拒绝、在
+        同锁内重试，同样拒绝（一次尝试至多一次 set 调用——修正载荷后重新 apply）；拒绝
+        恒免费：零日志零计步、转移不落盘。"""
+        h = FakeHandler()
+        h.violation = "swallow_clash_then_retry"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="二次 set"):
+            ss.apply("bump")
+        o = _reopen(ss).observation
+        assert _log_lines(ss) == [] and o.validation.steps == 0 and o.biz.v == 0
+
+    def test_modified_o_without_set_rejected_in_later_lock_of_same_operation(self, tmp_path):
+        """① 按锁判：同操作的首锁已提交后，第二把锁内改 o 未 set 即退出——同样「变更未提交」
+        （首锁的提交已成立，第二把锁的改写不落盘）。"""
+        h = FakeHandler()
+        h.violation = "commit_then_mutate_in_second_lock"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="变更未提交"):
+            ss.apply("bump")
+        o = _reopen(ss).observation
+        assert [r["action"] for r in _log_lines(ss)] == ["bump"] and o.validation.steps == 1 and o.biz.v == 1
 
     def test_4_transition_returning_without_set_rejected(self, tmp_path):
         """④ transition 正常返回但全程未调 set（开锁与否不论）→「转移未提交——
@@ -842,6 +938,18 @@ class TestStrictnessSeams:
             ss.apply("bump")
         o = _reopen(ss).observation
         assert [r["action"] for r in _log_lines(ss)] == ["bump"] and o.validation.steps == 1
+
+    def test_set_callback_after_swallowed_lock_exit_rejection_rejected(self, tmp_path):
+        """set 回调有效性 = 锁上下文在开（不依赖退出路径）：域吞掉 ① 的拒绝后拿旧
+        回调提交——锁已释放，fail-loud 且转移不落盘（无锁提交不可达）。"""
+        h = FakeHandler()
+        h.violation = "swallow_then_stale_set"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match=r"lock\(\) 上下文内"):
+            ss.apply("bump")
+        o = _reopen(ss).observation
+        assert _log_lines(ss) == [] and o.validation.steps == 0  # 缝位守卫拒绝恒免费
+        assert o.biz.v == 0  # 转移未落盘
 
 
 class TestTerminalGateSetRecheck:
@@ -952,15 +1060,41 @@ class TestObserveDispatch:
         o = _reopen(ss).observation
         assert o.prior == Prior(target="z", severity={"missing": "low"}) and o.biz.graded == {"missing": "g:low"}
 
-    def test_clean_exit_without_set_zero_commit(self, tmp_path):
-        """净退出零提交（裁定集 12 ① 正面）：observe 缝开锁未改 o、未 set——零写零日志。"""
+    def test_observe_seam_returning_without_set_rejected(self, tmp_path):
+        """observe 更新缝必 set（④ 的观测侧对偶——先验更新不得静默丢弃）：域正常
+        返回而未调 set →「先验更新未提交」fail-loud；守卫拒绝恒免费——零写零日志，
+        先验与派生面保持原状。"""
         h = FakeHandler()
         h.observe_exits_clean = True
+        ss = _start(tmp_path, h, prior=Prior(severity={"missing": "low"}))
+        h.rederive_tag = "!"
+        with _pinned_ino(ss) as ino:
+            with pytest.raises(RuntimeError, match="先验更新未提交"):
+                ss.observe(Prior(severity={"missing": "high"}))
+            assert _ino(ss) == ino and _log_lines(ss) == []
+        o = _reopen(ss).observation
+        assert o.prior == Prior(severity={"missing": "low"}) and o.biz.graded == {"missing": "g:low"}
+
+    def test_observe_seam_must_get_a_set_accepted(self, tmp_path):
+        """「必 set」判据 = 有一次 set 被受理：域吞掉 ③ 的拒绝后正常返回——同样
+        「先验更新未提交」fail-loud（唯一一次 set 被拒 = 先验仍未落盘）。"""
+        h = FakeHandler()
+        h.observe_swallows_rejection = True
+        h.observe_set_kwargs = {"reward": 1.0}
+        ss = _start(tmp_path, h, prior=Prior(target="y"))
+        with pytest.raises(RuntimeError, match="先验更新未提交"):
+            ss.observe(Prior(target="z"))
+        assert _reopen(ss).observation.prior == Prior(target="y") and _log_lines(ss) == []
+
+    def test_second_set_after_no_change_set_rejected(self, tmp_path):
+        """无变化零提交的 set 仍是「已受理」：同锁内二次 set 拒绝（零写零日志）。"""
+        h = FakeHandler()
+        h.observe_double_set = True
         prior = Prior(severity={"missing": "low"})
         ss = _start(tmp_path, h, prior=prior)
-        h.rederive_tag = "!"  # 若重推导则分级面会变——净退出不重推导
         with _pinned_ino(ss) as ino:
-            assert ss.observe(prior).biz.graded == {"missing": "g:low"}  # 未重推导
+            with pytest.raises(RuntimeError, match="单锁单 commit"):
+                ss.observe(prior)
             assert _ino(ss) == ino and _log_lines(ss) == []
 
     def test_transition_domain_validation_write_ignored(self, tmp_path):
@@ -1032,6 +1166,21 @@ class TestInterleavedTransitions:
         o = _reopen(ss_a).observation
         assert o.prior is not None and o.prior.target == "z" and o.validation.steps == 0
         assert ss_a.apply("bump").validation.steps == 1  # 基于新先验重试可用
+
+    def test_stale_o_cannot_regress_parallel_prior_update(self, tmp_path):
+        """observe 缝 = 唯一合法改卡点（裁定集 7/8）：转移慢面期间他分支 observe 改卡，
+        域若拿锁外旧读数构造 o′（o′.prior ≡ 进操作快照——冻结牙的 o′ 比对放过）提交——
+        盘上先验已变即拒，旧 prior 不被写回（先验不回退、恒免费）。"""
+        h_a = FakeHandler()
+        h_a.stale_prior = True
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.observe(Prior(target="z"))
+        with pytest.raises(ValueError, match="并行更新"):
+            ss_a.apply("bump")
+        assert _log_lines(ss_a) == []
+        o = _reopen(ss_a).observation
+        assert o.prior is not None and o.prior.target == "z" and o.validation.steps == 0
 
     def test_steps_merge_from_disk_not_from_lock_entry_snapshot(self, tmp_path):
         """键控合并取盘上事实（非锁入场所发 o）：取锁后、set 前另有实例嵌套提交
@@ -1176,3 +1325,18 @@ class TestLockHeldAcrossMergeAndCommit:
                 child.kill()
                 child.wait(timeout=10)
 
+
+class TestPayloadGuards:
+    """set 载荷守卫：reward 严格数值面（bool/str 不冒充奖励）——与代管键冲突同规，缝位
+    守卫拒绝恒免费零日志（#245「stamp 冲突恒免费」先例的同类项；#260 裁定集未单列）。"""
+
+    @pytest.mark.parametrize("bad", [True, "0.5"])
+    def test_non_numeric_reward_rejected_free(self, tmp_path, bad):
+        """bool/str 不冒充奖励：set 带非数值 reward = fail-loud 且恒免费（域载荷违规
+        不是 π 的预算消费）。"""
+        h = FakeHandler()
+        h.bad_reward = bad
+        ss = _start(tmp_path, h)
+        with pytest.raises(ValueError, match="reward"):
+            ss.apply("bump")
+        assert _log_lines(ss) == [] and ss.observation.validation.steps == 0

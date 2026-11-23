@@ -124,7 +124,8 @@ class SetObservationCallback[S: BaseModel, P: BaseModel](Protocol):
       携带，不增设命名 kwargs；撞框架代管键 action/params/r 即 fail-loud
 
     分派随操作模式：apply/rollback 恒提交（执行必入账——noop 凭 reward=0 入账）；
-    observe 更新缝仅 o′ 有变才提交，且不吃 reward/record（零转移）。
+    observe 更新缝仅 o′ 有变才提交，且不吃 reward/record（零转移）。一次尝试至多
+    一次 set 调用——首次被拒亦不重试（修正载荷后重新 apply）。
     """
 
     def __call__(
@@ -189,7 +190,8 @@ class Handler[S: BaseModel, P: BaseModel](Protocol):
     全程未 set = 「转移未提交」fail-loud（执行必入账）。``state()`` 双缝：开局
     ``state(prior)`` 推导并返回 S₀（裸 prior——新目录零并行，无能力视图）、observe
     先验更新 ``state(prior, mgr)`` 重推导经 set 写观测派生面（③ 零转移边界不破、
-    ⑧ 机械落点；入参 prior 由壳 stage 进 o′，返回值不消费）。
+    ⑧ 机械落点；入参 prior 由壳 stage 进 o′，返回 None 不消费；正常返回而未 set =
+    「先验更新未提交」fail-loud）。
     ``actions`` 声明即词表（计步查表与 o.actions 投影同源，撞名由壳 fail-loud）。
     ``settle`` 只读能力（无提交缝），须对已终态会话幂等可重查询（finish 只读
     重入 = 结算查询面再调——幂等重导出）。协议外方法（model 域 statistics/
