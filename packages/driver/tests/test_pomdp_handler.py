@@ -118,12 +118,12 @@ class FakeHandler:
         *args: Any,
         **kwargs: Any,
     ) -> None:
-        if action in self.fail_actions:
-            raise RuntimeError(f"动作过激: {action}")
-        o = mgr.read()  # 锁外快照读——慢面输入源（只吃 prior 与不可变量）
-        seen_v = o.biz.v  # 慢面锚到的旧游标：仅入 record（审计素材），不进合并面
+        snap = mgr.read()  # 锁外快照读——慢面输入源（只吃 prior 与不可变量）
+        seen_v = snap.biz.v  # 慢面锚到的旧游标：仅入 record（审计素材），不进合并面
         if self.on_transition_slow is not None:
             self.on_transition_slow()
+        if action in self.fail_actions:
+            raise RuntimeError(f"动作过激: {action}")  # 慢面抛（交错钩子之后）——失败吃步
         if action == "noop":  # 执行必入账：no-op = reward 0 的真实决策记录
             if self.violation == "no_set":
                 return  # ④ 变体：全程未开锁、未 set
@@ -814,6 +814,40 @@ class TestTerminalGateSetRecheck:
         o = _reopen(ss_a).observation
         assert (o.validation.finished, o.validation.abandoned) == (terminal == "finish", terminal == "abandon")
         assert o.validation.steps == 0 and (o.biz.v, o.biz.left) == (0, 0)
+
+
+class TestFailurePaths:
+    """失败路径（#260 裁定集 13）：转移抛且未 set = 失败吃步入账；set 后抛不追加
+    第二条（该 commit 已成立）——判据 = 本操作是否 set，非决策日志长度。"""
+
+    def test_set_then_raise_keeps_commit_without_second_entry(self, tmp_path):
+        """set 后抛：该 commit 已成立——不追加失败条目、不重复计步（一次尝试一条审计）。"""
+        h = FakeHandler()
+        h.violation = "set_then_raise"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="收尾崩"):
+            ss.apply("bump", {"side": "left"})
+        recs = _log_lines(ss)
+        assert [r["action"] for r in recs] == ["bump"] and "failed" not in recs[0]
+        o = _reopen(ss).observation
+        assert o.validation.steps == 1 and (o.biz.v, o.biz.left) == (1, 1)
+
+    def test_parallel_branch_commit_does_not_swallow_local_failure_audit(self, tmp_path):
+        """审计不混入：A 慢面期间 B 提交、随后 A 抛且未 set——B 的条目是 B 的审计，
+        A 另入自己的失败条目（不因日志已增长而免记）。"""
+        h_a = FakeHandler()
+        h_a.fail_actions = {"bump"}
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.apply("bump", {"side": "right"})
+        with pytest.raises(RuntimeError, match="动作过激"):
+            ss_a.apply("bump", {"side": "left"})
+        recs = _log_lines(ss_a)
+        assert [r["action"] for r in recs] == ["bump", "bump"]
+        assert recs[0]["params"] == {"side": "right"} and "failed" not in recs[0]  # B 的条目
+        assert recs[1]["failed"] is True and recs[1]["params"] == {"side": "left"}  # A 的失败条目
+        o = _reopen(ss_a).observation
+        assert o.validation.steps == 2 and (o.biz.v, o.biz.left, o.biz.right) == (1, 0, 1)  # A 未落盘
 
 
 # ── 并行分支交错（#260 裁定集 15–17 doubles 矩阵）───────────────────────────
