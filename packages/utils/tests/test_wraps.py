@@ -1,11 +1,9 @@
-"""src/utils/wraps.py：synchronized / synchronized_once / silence 装饰器契约。"""
+"""src/utils/wraps.py：synchronized / synchronized_once 装饰器契约（silence 已随 #257 删除）。"""
 
-import asyncio
 import threading
 import time
-from unittest.mock import Mock
 
-from mflowy.utils.wraps import silence, synchronized, synchronized_once
+from mflowy.utils.wraps import synchronized, synchronized_once
 
 
 def test_synchronized_mutual_exclusion():
@@ -76,53 +74,3 @@ def test_synchronized_once_concurrent_single_execution():
 
     assert len(calls) == 1, f"执行了 {len(calls)} 次，应恰好 1 次"
     assert results == ["v"] * 8
-
-
-def test_silence_swallows_and_reports_exception():
-    """异常被吞并交给 except_func；finally_func 无论成败都执行。"""
-    mock_except = Mock()
-    mock_finally = Mock()
-    e = ValueError("x")
-
-    @silence(mock_except, mock_finally)
-    def boom():
-        raise e
-
-    assert boom() is None
-    mock_except.assert_called_once_with(e)
-    mock_finally.assert_called_once_with()
-
-    mock_except_async = Mock()
-    mock_finally_async = Mock()
-
-    @silence(mock_except_async, mock_finally_async)
-    async def boom_async():
-        raise e
-
-    assert asyncio.run(boom_async()) is None
-    mock_except_async.assert_called_with(e)
-    mock_finally_async.assert_called_once_with()
-
-
-def test_silence_passthrough_on_success():
-    """无异常时返回值原样透传；finally_func 无论成败都执行，except_func 不触发。"""
-    mock_except = Mock()
-    mock_finally = Mock()
-
-    @silence(mock_except, mock_finally)
-    def ok():
-        return 42
-
-    assert ok() == 42
-    mock_except.assert_not_called()
-    mock_finally.assert_called_once()
-
-    mock_finally_async = Mock()
-
-    @silence(mock_except, mock_finally_async)
-    async def ok_async():
-        return 42
-
-    assert asyncio.run(ok_async()) == 42
-    mock_except.assert_not_called()
-    mock_finally_async.assert_called_once()

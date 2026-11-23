@@ -12,16 +12,18 @@ from mflowy.model.model.step_options import (
 )
 
 
-def _mock_model_run(module: str):
-    """裸 run_id 解析桩：get_run 返回 mflowy.node = model__<module>（node_key 形）。"""
+def _mock_model_run(module: str, run_id: str = "98ab2870"):
+    """裸 run_id 解析桩：tracking 缝播种 node_tags[run_id] = model__<module>（#258 读面）。"""
     from contextlib import contextmanager
-    from types import SimpleNamespace
 
-    run = SimpleNamespace(data=SimpleNamespace(tags={"mflowy.node": f"model__{module}"}))
+    from mflowy.utils.mlflow import FakeTracking, use_tracking
 
     @contextmanager
     def _ctx():
-        with patch("mlflow.get_run", return_value=run):
+        fake = FakeTracking()
+        fake.runs[run_id] = "FINISHED"
+        fake.node_tags[run_id] = f"model__{module}"
+        with use_tracking(fake):
             yield
 
     return _ctx()
@@ -41,18 +43,25 @@ class TestParseModelArg:
         assert _parse_model_arg("   ") == ("", "")
 
     def test_bare_run_id_resolves_module_from_mlflow_tag(self):
-        """裸 run_id：经 mlflow.get_run 读 mflowy.node tag 解析 module（新契约）。"""
-        from types import SimpleNamespace
-
-        run = SimpleNamespace(data=SimpleNamespace(tags={"mflowy.node": "model__XGB"}))
-        with patch("mlflow.get_run", return_value=run):
+        """裸 run_id：经 tracking 缝 run_node_tag 读 mflowy.node tag 解析 module（新契约）。"""
+        with _mock_model_run("XGB"):
             assert _parse_model_arg("98ab2870") == ("XGB", "98ab2870")
 
     def test_bare_run_id_non_model_run_raises(self):
-        from types import SimpleNamespace
+        fake_node = "plot.taylor"
+        from contextlib import contextmanager
 
-        run = SimpleNamespace(data=SimpleNamespace(tags={"mflowy.node": "plot.taylor"}))
-        with patch("mlflow.get_run", return_value=run):
+        from mflowy.utils.mlflow import FakeTracking, use_tracking
+
+        @contextmanager
+        def _ctx():
+            fake = FakeTracking()
+            fake.runs["98ab2870"] = "FINISHED"
+            fake.node_tags["98ab2870"] = fake_node
+            with use_tracking(fake):
+                yield
+
+        with _ctx():
             with pytest.raises(ValueError, match="不是 model 族"):
                 _parse_model_arg("98ab2870")
 
@@ -62,11 +71,26 @@ class TestParseModelArg:
             _parse_model_arg("XGB=abc123")
 
     def test_module_only_form_fails_loud_as_run_id(self):
-        """裸 module 名形态退役：按 run_id 解析，查不到 run 即 fail-loud。"""
+        """裸 module 名形态退役：按 run_id 解析，底层读失败原样传播（fail-loud）。"""
+        from contextlib import contextmanager
+
+        from mflowy.utils.mlflow import FakeTracking, use_tracking
         from mlflow.exceptions import MlflowException
 
+        @contextmanager
+        def _raising():
+            fake = FakeTracking()
+            fake.runs["XGB"] = "FINISHED"  # 已知 run——读面抛错经缝原样传播
+
+            def _boom(run_id: str) -> str:
+                raise MlflowException("no run")
+
+            fake.run_node_tag = _boom
+            with use_tracking(fake):
+                yield
+
         with (
-            patch("mlflow.get_run", side_effect=MlflowException("no run")),
+            _raising(),
             pytest.raises(MlflowException),
         ):
             _parse_model_arg("XGB")
@@ -115,7 +139,7 @@ class TestPruneModelStep:
     def test_single_module_mode_disables_others(self, tmp_path):
         f = tmp_path / "t.yaml"
         f.write_text(_models_yaml("XGB", "LGBM"))
-        with _mock_model_run("XGB"):
+        with _mock_model_run("XGB", run_id="run_xgb"):
             builder = Builder(str(f), prune_model_step("exp1", model="run_xgb"))
         by_name = {c.node_name: c for c in _model_confs(builder)}
         assert by_name["loader"].params == {"run_id": "run_xgb"}
@@ -126,7 +150,7 @@ class TestPruneModelStep:
         f = tmp_path / "t.yaml"
         f.write_text(_models_yaml("XGB"))
         with (
-            _mock_model_run("XGB"),
+            _mock_model_run("XGB", run_id="abc"),
             patch("mflowy.model.model.step_options.search_experiment_model_run_ids") as mock_search,
         ):
             builder = Builder(str(f), prune_model_step("exp1", model="abc"))
@@ -160,7 +184,7 @@ class TestPruneModelStep:
             '- model__MLP:\n    name: "MLP"\n'
             '- model__XGB:\n    name: "XGB"\n'
         )
-        with _mock_model_run("XGB"):
+        with _mock_model_run("XGB", run_id="run_xgb"):
             dag = Builder(
                 str(f), prune_model_step("exp1", model="run_xgb"), structural_rules=(prune_x_transformer_step,)
             ).build()

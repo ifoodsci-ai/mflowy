@@ -74,6 +74,10 @@ class Tracking(Protocol):
         """实验级 tag 写入（如 mflowy.graph 结构图——本实验最新结构覆写）。"""
         ...
 
+    def run_node_tag(self, run_id: str) -> str:
+        """读面：run 的 ``mflowy.node`` tag（缺省空串——裸 run_id 解析消费，#258 补齐）。"""
+        ...
+
     def describe_run(self, run_id: str, text: str) -> None:
         """run 描述写入（mlflow.note.content tag）——account 期 ≡ NodeResult.output。"""
         ...
@@ -149,6 +153,12 @@ class MlflowTracking:
 
         mlflow.MlflowClient().set_tag(run_id, "mlflow.note.content", clip_tag_value(text))
 
+    def run_node_tag(self, run_id: str) -> str:
+        setup()  # 读前对齐 tracking URI（幂等；与 search_experiment_model_run_ids 同约定）
+        import mlflow
+
+        return mlflow.get_run(run_id).data.tags.get("mflowy.node", "")
+
     @property
     def active_run_id(self) -> str | None:
         import mlflow
@@ -173,6 +183,7 @@ class FakeTracking:
         self.runs: dict[str, str] = {}
         self.artifacts: dict[str, list[str]] = {}  # run_id → 工件清单（测试播种断言面）
         self.descriptions: dict[str, str] = {}  # run_id → 描述（describe_run 断言面）
+        self.node_tags: dict[str, str] = {}  # run_id → mflowy.node tag（run_node_tag 播种面，#258）
         self.active_run_id: str | None = None  # 当前窗口内 run（窗外 None）——窗口断言面
         self._active_stack: list[str] = []  # 嵌套窗口栈（对齐 mlflow fluent 栈语义）
         self._seq = count(1)
@@ -224,6 +235,11 @@ class FakeTracking:
         if run_id not in self.runs:  # 未知 run 同 run_status：KeyError 不吞
             raise KeyError(run_id)
         self.descriptions[run_id] = text
+
+    def run_node_tag(self, run_id: str) -> str:
+        if run_id not in self.runs:  # 未知 run 同 run_status：KeyError 不吞（读面对齐族规）
+            raise KeyError(run_id)
+        return self.node_tags.get(run_id, "")  # 已知 run 缺 tag → 空串（对齐 mlflow .get 分支）
 
 
 # mlflow tag 值长度上限（backend 约束，取 mlflow 活常量防版本漂移）——

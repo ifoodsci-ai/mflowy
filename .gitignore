@@ -18,10 +18,11 @@ lightning_logs
 .coverage
 coverage.xml
 
-# 本地 MCP 客户端配置（含机器绝对路径）；提交 .mcp.json.example 模板
+# 本地遗留的 MCP 客户端配置（含机器绝对路径；.mcp.json.example 模板已随 #243 退役删除）
 .mcp.json
 .env
 dist/
+.ipynb_checkpoints/
 
 .mlruns/
 mlruns/
@@ -39,7 +40,7 @@ docs/research/*
 !docs/research/2026-10-28-model-proposing-convergence-design.md
 !docs/research/2026-11-11-e2e-remote-runbook.md
 examples/2026-10-11-challenge-02-errors-integrity*
-.kaggle/ps-s6e10/SPEC.md
+.kaggle/
 .zcode-survey/01-starch-extrusion.xlsx
 .mimosa
 # 临时草稿区（agent 调研/拷问侦察笔记，误入 af5ac99f 后补 ignore）

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from mflowy.driver.builder import BuilderOption
 from mflowy.driver.config import NodeConf, node_key
-from mflowy.utils.mlflow import search_experiment_model_run_ids, setup
+from mflowy.utils.mlflow import search_experiment_model_run_ids
 
 if TYPE_CHECKING:
     from mflowy.driver.context import Context
@@ -23,7 +23,7 @@ def _parse_model_arg(model: str | None) -> tuple[str, str]:
     """解析 model 参数为 (module, run_id)。
 
     - None / 空白：自动模式（返回 ("", "")，配合 experiment_id 全量查询）
-    - 裸 run_id：经 ``mlflow.get_run`` 读 ``mflowy.node`` tag（node_key 形）解析 module
+    - 裸 run_id：经 tracking 缝 ``run_node_tag`` 读 ``mflowy.node`` tag（node_key 形）解析 module
       （``model__XGB`` → ``XGB``）；非 model 族 run 抛 ValueError
 
     旧 ``module=run_id`` 与裸 module 名形态已随 flavor 前缀退役——
@@ -34,11 +34,11 @@ def _parse_model_arg(model: str | None) -> tuple[str, str]:
     rid = model.strip()
     if "=" in rid:
         raise ValueError(f"model 参数必须是裸 run_id（module=run_id 格式已废弃），got: {model!r}")
-    setup()  # get_run 前对齐 tracking URI（幂等；与 search_experiment_model_run_ids 同约定）
-    import mlflow
+    # 读面走 tracking 缝（run_node_tag，#258——原直用 mlflow.get_run 迫使测试 patch 真身）
     from mflowy.driver.config import split_node_key
+    from mflowy.utils.mlflow import active_tracking
 
-    node = mlflow.get_run(rid).data.tags.get("mflowy.node", "")
+    node = active_tracking().run_node_tag(rid)
     ns, module = split_node_key(node) if node else ("", "")
     module = module if ns == "model" else ""
     if not module:
