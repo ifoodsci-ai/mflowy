@@ -150,7 +150,7 @@ def _check_signature(
             t = args.pop(name, None)
             if t is None:
                 raise TypeError(f"函数 `{signature}` 存在多余的输入参数 {name}")
-            if t.__name__ != arg.annotation.attr:  # type: ignore
+            if t.__name__ != arg.annotation.attr:  # type: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]  # 注解 AST 名义联合窄化为 ast.Attribute（缺省 None 由上游「参数必带签名」校验面排除）
                 raise TypeError(f"函数 `{signature}` 存在的输入参数 {name} 的签名不匹配 {_format_node_arg_type(arg)}")
         if args:
             raise TypeError(f"函数 `{signature}` 缺少输入参数签名 {_format_args(args)}")
@@ -172,7 +172,7 @@ def _format_node_arg(arg: ast.arg):
 
 def _format_node_arg_type(arg: ast.arg):
     assert arg.annotation
-    return f"{arg.annotation.value.id}.{arg.annotation.attr}"  # type: ignore
+    return f"{arg.annotation.value.id}.{arg.annotation.attr}"  # type: ignore[reportAttributeAccessIssue]  # ast 名义联合窄化（模块.属性 形由签名校验面保证）
 
 
 def _format_args(args: dict[str, type]):

@@ -77,7 +77,7 @@ def x_y(
 
     evidence_df: pd.DataFrame | None = None
     if not task:
-        task, evidence_df = TASKTYPE.from_y(y, with_evidence=True)  # type: ignore
+        task, evidence_df = TASKTYPE.from_y(y, with_evidence=True)  # type: ignore[reportAssignmentType, reportArgumentType]  # from_y 双态返回（with_evidence 字面量分叉静态不可见——运行期恒 tuple）；y 列表面收敛面
         assert isinstance(evidence_df, pd.DataFrame)
     X = df.drop(columns=[target, *id_cols])
     print(

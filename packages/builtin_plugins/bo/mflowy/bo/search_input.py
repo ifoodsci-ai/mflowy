@@ -99,7 +99,7 @@ def _load_rules_validator(cross_rules_source: str) -> Callable[[pd.DataFrame], b
     validate_fn = exec_globals.get(func)
     if not callable(validate_fn):
         raise TypeError("validate 不是一个可调用对象")
-    return validate_fn  # type: ignore
+    return validate_fn  # type: ignore[reportReturnType]  # exec 动态提取——scan_security(returns=bool, args={df}) 已钉契约，静态不可见
 
 
 @node(log_search_input)
@@ -158,7 +158,7 @@ def search_input(
     )
 
     # 6. objective 闭包：search() 内部已调 suggest_params 拆 kwargs，返回 tuple 给多目标 study
-    def objective(trial, **params):  # type: ignore[no-untyped-def]
+    def objective(trial, **params):
         X_row = pd.DataFrame([params])
         if rules_fn is not None and not rules_fn(X_row):
             raise optuna.TrialPruned()

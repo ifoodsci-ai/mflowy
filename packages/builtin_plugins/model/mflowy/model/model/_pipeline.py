@@ -89,9 +89,9 @@ def _label_metrics(y_true: np.ndarray, y_pred_col: np.ndarray) -> Metric:
     return {
         MetricName.ACCURACY: float(accuracy_score(y_true, y_pred_col)),
         MetricName.BALANCED_ACCURACY: float(balanced_accuracy_score(y_true, y_pred_col)),
-        MetricName.PRECISION: float(precision_score(y_true, y_pred_col, average="weighted", zero_division=0)),  # type: ignore[reportArgumentType]
-        MetricName.RECALL: float(recall_score(y_true, y_pred_col, average="weighted", zero_division=0)),  # type: ignore[reportArgumentType]
-        MetricName.F1: float(f1_score(y_true, y_pred_col, average="weighted", zero_division=0)),  # type: ignore[reportArgumentType]
+        MetricName.PRECISION: float(precision_score(y_true, y_pred_col, average="weighted", zero_division=0)),  # type: ignore[reportArgumentType]  # sklearn 无 py.typed：zero_division 文档面收 int（0/1），推断只见默认 str
+        MetricName.RECALL: float(recall_score(y_true, y_pred_col, average="weighted", zero_division=0)),  # type: ignore[reportArgumentType]  # sklearn 无 py.typed：zero_division 文档面收 int（0/1），推断只见默认 str
+        MetricName.F1: float(f1_score(y_true, y_pred_col, average="weighted", zero_division=0)),  # type: ignore[reportArgumentType]  # sklearn 无 py.typed：zero_division 文档面收 int（0/1），推断只见默认 str
         MetricName.MCC: float(matthews_corrcoef(y_true, y_pred_col)),
         MetricName.KAPPA: float(cohen_kappa_score(y_true, y_pred_col)),
     }
@@ -191,7 +191,7 @@ def evaluate(
             if wants_proba:
                 if y_proba is None:
                     raise ValueError("分类任务的 evaluate 需要 y_proba（pipe.predict_proba 输出）")
-                proba_part = _proba_metrics(y_true, _slice_proba(y_proba, i))  # type: ignore[arg-type]
+                proba_part = _proba_metrics(y_true, _slice_proba(y_proba, i))
                 m.update(proba_part)
         out[col] = {k: v for k, v in m.items() if subset is None or k in subset}
     return out
