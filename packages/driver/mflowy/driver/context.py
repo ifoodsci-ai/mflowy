@@ -150,7 +150,7 @@ class NodeResult:
     output: str
 
     # 结构化返回值通道：value 不进 dataclass 字段——asdict/pydantic 序列化天然
-    # 排除（防 DataFrame/ModelLoader 炸 MCP 通道），同进程应用层经 .value 读取。
+    # 排除（防 DataFrame/ModelLoader 炸 CLI stdout 通道），同进程应用层经 .value 读取。
     # TYPE_CHECKING 带默认值仅为构造器类型面（pyright 合成 init 视为可选参），
     # 运行期 dataclass 不认该字段——value 恒由构造后赋值注入
     if TYPE_CHECKING:

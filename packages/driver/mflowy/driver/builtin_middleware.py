@@ -92,5 +92,5 @@ def mlflow_log(ctx: Context, next: Chain):
                 t.set_tag(ctx.LINEAGE_TAG_KEY, lineage)
     logger.debug(
         "(node 间隔空行)"
-    )  # 通道纪律（#55）：空行分隔属 CLI 观感——非 CLI 宿主（MCP 进程内调用）不可强制写 stdout
+    )  # 通道纪律（#55）：空行分隔属 CLI 观感——非 CLI 宿主（直接 import 进程内调用）不可强制写 stdout
     return result

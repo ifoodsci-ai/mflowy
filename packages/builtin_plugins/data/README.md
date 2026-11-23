@@ -27,9 +27,10 @@ plot EDA 图族（族内扁平，直住 `plot/`）。数据栈为硬依赖，装
 - 共享件：主题门面上住 `mflowy-utils[plot]`（`mflowy.utils.plot`——Agg 后端 + seaborn
   主题就绪 + 色板/字体常量；本包 `plot/__init__` 薄 re-export，模型域评估图同源复用）、
   `middlewares/`（数据面遥测 + df_columns 诊断）
-- 类型：`types.py`（TASKTYPE 任务类型——target 列的数据事实；DomainCard 领域建档卡——
-  #112 先验分级字段 pk/fk/known_id/composite/known_non_id/hinted/source 并入，never_drop
-  收缩为 target/protected/time）
+- 类型：`types.py`（TASKTYPE 任务类型——target 列的数据事实；先验分级模型 =
+  `CleanPrior`（#235——DomainCard dataclass 已退役，语义校验由 `CleanPrior.build`
+  承接）：#112 先验分级字段 pk/fk/known_id/composite/known_non_id/hinted/source 并入，
+  never_drop 收缩为 target/protected/time）
 - 路由：`routing.py`（ROUTING_HINTS——defect_type → 推荐 clean 算子集，state_digest
   常驻投影；提示非约束，π 可见面 = clean 词表全集）
 - 观测面：`data_observe` 对真态只读/观测派生面写盘（#226 ③，续局锚点）——候选规则与菜单随 #113 退役，缺陷→算子的

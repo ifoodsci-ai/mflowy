@@ -66,11 +66,12 @@ MY_MODEL.mdp_family = {
 值域错/未知键 → raise 并附本节指引——错误信息与文档同源）；破坏性变更受 CHANGELOG
 语义化版本约束。
 
-## 会话观察面（#35/#64）
+## 会话观察面（#35/#64 起；机器判读已随 #226 ⑥ 退役）
 
-  complexity_edge + 体征面 underfit_high_close / underfit_loss_plateau /
-  overfit_train_val_gap / overfit_val_loss_rise——train 折分与 θ* 曲线探针证据，
-  设计稿 2026-10-28）——run_hpo 后自动接线（findings 落账本 + 响应浮出），零步数
+- findings 单源 source=llm：π 基于 run 证据（`run_hpo`/`final_train_test` 收尾步
+  统计证据 + OOF 图集）推理后经 `report_findings` 落账本，`modeling_observe`
+  投影可见——引擎不产规则 findings（complexity_edge / underfit_* / overfit_*
+  体征面与 θ* 曲线探针随判读退役，设计稿 2026-10-28 为历史面）
 - `report.py`：OOF 图集（挂 run 下，run_id 寻址）/ 泰勒聚合（终训节点副产物
   fan-in——`taylor_byproducts` 边函数断言各模型 y_test 逐位同一）/ 报告素材
   （`modeling_report_skeleton`：表格从账本渲染 + 图片清单 + 叙事槽）；终局报告不在

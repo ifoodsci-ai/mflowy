@@ -32,7 +32,7 @@ bo-bench 消费）。
 
 # PILOT-AI4S 系统设计（先验继承闭环优化测试系统）
 
-> **状态**：草案 v1.0（目标态叙事）。本文是三子系统闭环的系统级设计基准（canon 随 bo 包分发，#184 迁自 `docs/pilot-loop.md`）：已实现部分以 `mflowy --help` 与模块注册表为准（防漂移，本文不复述），进行中决策见 [业务实现地图 #76](https://github.com/ifoodsci-ai/mflowy/issues/76)，对齐裁定记录见 [#171 附录 C](https://github.com/ifoodsci-ai/mflowy/issues/171#issuecomment-6767418379)。规划落地后在 [CHANGELOG.md](../../CHANGELOG.md) 记录并更新下表，不逐项改写正文。
+> **状态**：草案 v1.0（目标态叙事）。本文是三子系统闭环的系统级设计基准（canon 随 bo 包分发，#184 迁自 `docs/pilot-loop.md`）：已实现部分以 `mflowy --help` 与模块注册表为准（防漂移，本文不复述），进行中决策见 [业务实现地图 #76](https://github.com/ifoodsci-ai/mflowy/issues/76)，对齐裁定记录见 [#171 附录 C](https://github.com/ifoodsci-ai/mflowy/issues/171#issuecomment-6767418379)。规划落地后在 [CHANGELOG.md](../../../CHANGELOG.md) 记录并更新下表，不逐项改写正文。
 
 ## 落位现状对照（随实现推进更新本表，不改正文）
 

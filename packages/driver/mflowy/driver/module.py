@@ -92,7 +92,7 @@ class NodeInfo:
 def get_node_info(namespace: str, node_name: str) -> NodeInfo:
     """提取 node 的用户可配参数（JSON Schema）+ 参数边依赖（结构化 upstream）。
 
-    对式 (namespace, node_name) 是 MCP 工具面的外部契约（用户分开填两组）；
+    对式 (namespace, node_name) 是工具面的外部契约（用户分开填两组）；
     内部组 node_key 查目录——词表边界翻译。schema 取注册表 ``Node.param_schema``
     （装饰期自签名派生，#126——派生逻辑单源居 reflect 工具包，#138）。
     """
