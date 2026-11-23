@@ -67,7 +67,7 @@ def _compute_bins(strategy, thresholds, labels, data):
     elif strategy == "custom":
         if not thresholds:
             raise ValueError("自定义分箱必须提供thresholds参数")
-        lb = labels or [f"Class_{i}" for i in range(len(thresholds))]
+        lb = labels or [f"Class_{i}" for i in range(len(thresholds) + 1)]
         return [-np.inf, *thresholds, np.inf], lb
     else:
         raise ValueError(f"不支持的分箱策略: {strategy}")
