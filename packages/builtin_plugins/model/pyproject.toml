@@ -17,6 +17,12 @@ dependencies = [
     "numpy>=2.0.0",
     "pandas>=2.2,<3",
     "scipy>=1.17.0",
+    # plot 低势平滑 lowess（residual_scatter / shap dependence；#253：原经 data 传递侥幸）
+    "statsmodels>=0.14.0",
+    # 模板渲染 + job_provider 构建/解包 + session 链 YAML（#253：原经 driver/bo 传递侥幸）
+    "pyyaml>=6.0",
+    # session/工件打点直用（loader/cv.load/_pipeline 等 10 文件；#253：原经 utils 传递侥幸）
+    "mlflow~=3.15.2",
     # 瘦面直用（#218 债收尾，红线 6 清账——先例 bo #231）：x_y/cv.split/_split 与
     # session study 面在瘦装（纯远程形态）也 import sklearn/optuna——此前靠
     # mlflow（utils 传递）/bo（app 聚合链）随行属侥幸；显式声明零安装面变化

@@ -13,6 +13,10 @@ dependencies = [
     "mflowy-data",
     "mflowy-model",
     "mflowy-bo",
+    # CLI 旗标编译（pydantic 签名→旗标）与遥测/工具 Annotated 面（#253：原经 driver 传递侥幸）
+    "pydantic>=2.13.4",
+    # get_experiment/get_run 观测工具（惰性 MlflowClient；#253：原经 utils 传递侥幸）
+    "mlflow~=3.15.2",
     # 遥测设备指纹（machine-id，跨平台）
     "py-machineid>=1.0.0",
     # 遥测 OTLP 发送 + OAuth login（utils auth）/平台 client 共用 HTTP 面
