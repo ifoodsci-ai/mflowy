@@ -54,8 +54,17 @@ class FakeHandler:
     行为开关：``fail_actions``（转移慢面抛——失败吃步）、``settle_reason``
     （结算拒收——拒收后可续局）、``record_collision``（record 携框架代管键——
     单源负例）、``rollback_tampers``（回滚内改先验——冻结牙负例）、
-    ``on_transition_slow``/``on_settle``/``on_state_observe``（慢面内回调——
-    交错测试）。
+    ``on_transition_slow``/``on_in_lock``/``on_settle``/``on_state_observe``
+    （慢面内 / 锁内回调——交错测试）。
+
+    契约负例开关（严格性 / 缝位，#260 裁定集 12）：``violation`` 作用于 bump——
+    ``exit_without_set``（① 改 o 未 set 退出锁）/ ``double_set``（② 单锁二次 set）/
+    ``no_set``（④ 开锁未改、正常返回）/ ``nested_lock``（⑤ 同实例嵌套 lock）/
+    ``set_then_raise``（set 后抛）/ ``stale_set``（set 回调带出 with 体）；
+    ``observe_set_kwargs``（③ observe 模式 set 的载荷——缺省空）；
+    ``observe_exits_clean``（observe 缝开锁未改未 set——净退出）；
+    ``settle_opens_lock``（settle 内开锁——只读能力面无提交缝）；
+    ``rollback_skips_set``（rollback 未 set）。
     """
 
     def __init__(self) -> None:
@@ -64,9 +73,16 @@ class FakeHandler:
         self.settle_reason: str | None = None
         self.record_collision: str | None = None
         self.rollback_tampers = False
+        self.violation: str | None = None
+        self.observe_set_kwargs: dict[str, Any] = {}
+        self.observe_exits_clean = False
+        self.settle_opens_lock = False
+        self.rollback_skips_set = False
         self.on_transition_slow: Callable[[], Any] | None = None
+        self.on_in_lock: Callable[[], Any] | None = None
         self.on_settle: Callable[[], Any] | None = None
         self.on_state_observe: Callable[[], Any] | None = None
+        self.rollback_raises = False  # 回滚体自抛（未 set）——回滚面恒免费的鉴别面
 
     @property
     def actions(self) -> list[Action]:
@@ -87,9 +103,11 @@ class FakeHandler:
         if self.on_state_observe is not None:
             self.on_state_observe()
         with mgr.lock() as (o, set):
+            if self.observe_exits_clean:
+                return None  # 净退出：未改 o、未 set
             # 派生键（graded）重推导；非派生键（v/left/right）取锁内盘上现值直通
             o.biz = Biz(v=o.biz.v, graded=graded, left=o.biz.left, right=o.biz.right)
-            set(o)
+            set(o, **self.observe_set_kwargs)
         return None  # 提交经 set——返回值不消费
 
     def transition(
@@ -107,6 +125,8 @@ class FakeHandler:
         if self.on_transition_slow is not None:
             self.on_transition_slow()
         if action == "noop":  # 执行必入账：no-op = reward 0 的真实决策记录
+            if self.violation == "no_set":
+                return  # ④ 变体：全程未开锁、未 set
             with mgr.lock() as (o, set):
                 set(o, reward=0)
         elif action == "peek":  # 免费动作：不吃步、仍入账（r=None）
@@ -122,24 +142,46 @@ class FakeHandler:
             record: dict[str, Any] = {"side": side, "seen_v": seen_v}
             if self.record_collision is not None:
                 record[self.record_collision] = "rogue"
+            if self.violation == "no_set":
+                with mgr.lock():  # ④：开了锁、没改、没 set
+                    pass
+                return
             with mgr.lock() as (o, set):  # 盘上 fresh 合并：只写本分支键，v 自 fresh 值推进
+                if self.on_in_lock is not None:
+                    self.on_in_lock()
+                if self.violation == "nested_lock":
+                    with mgr.lock():
+                        pass
                 o.biz = Biz(
                     v=o.biz.v + 1,
                     graded=o.biz.graded,
                     left=o.biz.left + (1 if side == "left" else 0),
                     right=o.biz.right + (1 if side == "right" else 0),
                 )
-                set(o, reward=0.5, record=record)
+                if self.violation != "exit_without_set":
+                    set(o, reward=0.5, record=record)
+                if self.violation == "double_set":
+                    set(o, reward=0.5, record=record)
+            if self.violation == "set_then_raise":
+                raise RuntimeError("收尾崩")
+            if self.violation == "stale_set":
+                set(o, reward=0.5)  # 锁已释放——回调带出 with 体
 
     def rollback(self, mgr: ObservationManager[Biz, Prior], *args: Any, **kwargs: Any) -> None:
+        if self.rollback_raises:
+            raise RuntimeError("回滚过激")  # 域自抛且未 set
         with mgr.lock() as (o, set):
             if self.rollback_tampers:  # 契约负例：回滚内改先验（⑧ 动作面冻结）
                 o.prior = Prior(target="rogue")
             o.biz = Biz(v=o.biz.v, graded=o.biz.graded)  # 指针回拨：分支键清零
-            set(o, reward=-0.1, record={"to_v": 0})
+            if not self.rollback_skips_set:
+                set(o, reward=-0.1, record={"to_v": 0})
 
     def settle(self, mgr: ObservationManager[Biz, Prior], *args: Any, **kwargs: Any) -> Settlement:
         o = mgr.read()
+        if self.settle_opens_lock:  # 契约负例：结算只读——拿到能力视图也开不出提交缝
+            with mgr.lock():
+                pass
         if self.on_settle is not None:
             self.on_settle()
         if self.settle_reason is not None:
@@ -531,6 +573,17 @@ class TestRollbackFinishAbandon:
         assert o.prior is not None and o.prior.target == "y"
         assert [r["action"] for r in _log_lines(ss)] == ["bump"]  # 零追加
 
+    def test_rollback_failure_stays_free_zero_log(self, tmp_path):
+        """回滚非转移预算面：域自抛异常（未 set）原音透传——恒免费零日志，盘上不动。"""
+        h = FakeHandler()
+        h.rollback_raises = True
+        ss = _start(tmp_path, h)
+        ss.apply("bump")
+        board_before = ((ss.dir / OBSERVATION_FILE).read_bytes(), (ss.dir / DECISION_LOG_FILE).read_bytes())
+        with pytest.raises(RuntimeError, match="回滚过激"):
+            ss.rollback()
+        assert ((ss.dir / OBSERVATION_FILE).read_bytes(), (ss.dir / DECISION_LOG_FILE).read_bytes()) == board_before
+
     def test_finish_settles_and_marks_terminal(self, tmp_path):
         """结算：settle 只读受收 → 壳侧缝提交 finish 记录 + 终态投影 +
         FinishVerdict（decision_log 壳单源组装——含 finish 条目）；终态后动作面
@@ -623,13 +676,159 @@ class TestInterleavedFinishSingleCommit:
         assert _reopen(ss_a).is_terminal
 
 
+# ── 能力面与缝位守卫（#260 裁定集 5/12）──────────────────────────────────────
+
+
+class TestObservationManagerFaces:
+    def test_read_is_lockfree_snapshot(self, tmp_path):
+        """read() = 锁外快照读：取盘上事实（typed 装载 + 投影组装）。读不加锁的
+        互斥面见 TestLockHeldAcrossMergeAndCommit（跨进程）。"""
+        ss = _start(tmp_path)
+        ss.apply("bump", {"side": "left"})
+        o = ss.read()
+        assert isinstance(o.biz, Biz) and (o.biz.v, o.biz.left, o.validation.steps) == (1, 1, 1)
+
+    def test_lock_outside_operation_fails_loud(self, tmp_path):
+        """缝位守卫：无活跃操作上下文时 lock() fail-loud——提交缝只随
+        transition/rollback/observe 更新缝开启。"""
+        ss = _start(tmp_path)
+        with pytest.raises(RuntimeError, match="活跃提交操作"):
+            with ss.lock():
+                pass
+        assert _log_lines(ss) == []
+
+    def test_settle_cannot_open_commit_seam(self, tmp_path):
+        """settle 拿到能力视图（壳透传 self）也开不出提交缝——结算只读能力面。"""
+        h = FakeHandler()
+        h.settle_opens_lock = True
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="活跃提交操作"):
+            ss.finish()
+        assert ss.is_terminal is False and _log_lines(ss) == []
+
+
+class TestStrictnessSeams:
+    """严格性五件全 fail-loud（#260 裁定集 12）——缝位守卫拒绝恒免费：零日志、
+    零提交、零计步（#245「守卫拒绝在 append 前」原则延续）。"""
+
+    def test_1_modified_o_without_set_rejected_at_lock_exit(self, tmp_path):
+        """① 域改锁内 o 未调 set 即退出 lock →「变更未提交」（改写不落盘）。"""
+        h = FakeHandler()
+        h.violation = "exit_without_set"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="变更未提交"):
+            ss.apply("bump", {"side": "left"})
+        assert _log_lines(ss) == []
+        o = _reopen(ss).observation
+        assert o.validation.steps == 0 and (o.biz.v, o.biz.left) == (0, 0)
+
+    def test_2_second_set_in_single_lock_rejected_first_commit_stands(self, tmp_path):
+        """② 单锁内二次 set →「单锁单 commit」——首次提交已成立（一条审计、一步）。"""
+        h = FakeHandler()
+        h.violation = "double_set"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="单锁单 commit"):
+            ss.apply("bump", {"side": "left"})
+        o = _reopen(ss).observation
+        assert o.validation.steps == 1 and (o.biz.v, o.biz.left) == (1, 1)
+        assert [r["action"] for r in _log_lines(ss)] == ["bump"]
+
+    @pytest.mark.parametrize("payload", [{"reward": 1.0}, {"record": {"why": "regrade"}}])
+    def test_3_observe_set_with_reward_or_record_rejected(self, tmp_path, payload):
+        """③ observe 模式 set 带 reward/record → fail（零转移：不入账不计步——
+        归因面属动作）；拒绝恒免费——零日志、观测不落盘（先验未更新）。"""
+        h = FakeHandler()
+        h.observe_set_kwargs = payload
+        ss = _start(tmp_path, h, prior=Prior(target="y"))
+        before = (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8")
+        with pytest.raises(ValueError, match="observe 模式 set 不吃"):
+            ss.observe(Prior(target="z"))
+        assert _log_lines(ss) == []
+        assert (ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8") == before
+
+    def test_4_transition_returning_without_set_rejected(self, tmp_path):
+        """④ transition 正常返回但全程未调 set（开锁与否不论）→「转移未提交——
+        执行必入账」；守卫拒绝恒免费——零日志零计步。rollback 同规。"""
+        h = FakeHandler()
+        h.violation = "no_set"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="转移未提交"):
+            ss.apply("bump")  # 开了锁、没改、没 set
+        with pytest.raises(RuntimeError, match="转移未提交"):
+            ss.apply("noop")
+        assert _log_lines(ss) == [] and ss.observation.validation.steps == 0
+        h2 = FakeHandler()
+        h2.rollback_skips_set = True
+        ss2 = _start(tmp_path / "rb", h2)
+        with pytest.raises(RuntimeError, match="回滚未提交"):
+            ss2.rollback()
+        assert _log_lines(ss2) == []
+
+    def test_5_nested_lock_same_instance_rejected(self, tmp_path):
+        """⑤ 同一 session 实例同一操作内嵌套二次 lock → fail（单锁单 commit）。"""
+        h = FakeHandler()
+        h.violation = "nested_lock"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match="嵌套二次 lock"):
+            ss.apply("bump")
+        assert _log_lines(ss) == [] and ss.observation.validation.steps == 0
+
+    def test_5_cross_instance_nesting_stays_usable(self, tmp_path):
+        """⑤ 反面：跨实例嵌套可用——A 锁内驱动另一会话实例 B 完整提交（目录级锁
+        进程内可重入不动），不触嵌套守卫。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_in_lock = lambda: ss_b.apply("peek")
+        ss_a.apply("bump")
+        assert [r["action"] for r in _log_lines(ss_a)] == ["peek", "bump"]  # B 先提交、A 后提交
+        assert _reopen(ss_a).observation.validation.steps == 1  # peek 免费、bump 计步
+
+    def test_set_callback_carried_out_of_lock_rejected(self, tmp_path):
+        """set 回调不得带出 with 体：锁已释放后的 set fail-loud（锁内已成立的那次
+        提交不被重复）。"""
+        h = FakeHandler()
+        h.violation = "stale_set"
+        ss = _start(tmp_path, h)
+        with pytest.raises(RuntimeError, match=r"lock\(\) 上下文内"):
+            ss.apply("bump")
+        o = _reopen(ss).observation
+        assert [r["action"] for r in _log_lines(ss)] == ["bump"] and o.validation.steps == 1
+
+
+class TestTerminalGateSetRecheck:
+    """终态门 set 复检 = 强制拒绝（#260 裁定集 10）——转移不能提交进已收局/已弃局
+    会话（un-finish race 修复）；乐观并发输家 = 晚到提交者，浪费无解药。"""
+
+    @pytest.mark.parametrize("terminal", ["finish", "abandon"])
+    def test_late_set_into_terminal_session_rejected(self, tmp_path, terminal):
+        """转移慢面期间他分支收局/弃局——晚到 set 被拒：零日志零提交（既无动作
+        条目也无失败条目）、不计步，会话保持终态，转移不落盘。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = ss_b.finish if terminal == "finish" else ss_b.abandon
+        with pytest.raises(RuntimeError, match="已终态"):
+            ss_a.apply("bump", {"side": "left"})
+        assert [r["action"] for r in _log_lines(ss_a)] == [terminal]  # 仅终态条目
+        o = _reopen(ss_a).observation
+        assert (o.validation.finished, o.validation.abandoned) == (terminal == "finish", terminal == "abandon")
+        assert o.validation.steps == 0 and (o.biz.v, o.biz.left) == (0, 0)
+
+
+# ── 并行分支交错（#260 裁定集 15–17 doubles 矩阵）───────────────────────────
+
+
 class TestObserveMergesParallelCommit:
     def test_observe_merges_parallel_commit_inside_lock(self, tmp_path):
-        """observe 锁纪律：state() 重推导期间的并行提交（锁外慢面）在域锁内 fresh
-        合并——步数/非派生键不被投影回退。"""
+        """observe × transition 交错：state() 重推导期间（锁外慢面）B 完整提交——域
+        锁内 fresh 合并保留 transition 键（v/right），先验 staging 落盘，零日志
+        零计步。"""
         h = FakeHandler()
-        ss = _start(tmp_path, h, max_steps=3)
+        ss = _start(tmp_path, h, max_steps=3, prior=Prior(severity={"missing": "low"}))
         ss_b = _reopen(ss)
         h.on_state_observe = lambda: ss_b.apply("bump", {"side": "right"})  # 重推导窗口内 B 完整提交
-        o = ss.observe(Prior(severity={"missing": "high"}))
+        o = ss.observe(Prior(target="z", severity={"missing": "high"}))
         assert o.validation.steps == 1 and (o.biz.v, o.biz.right) == (1, 1)  # B 的提交原样保留
+        assert o.prior is not None and o.prior.target == "z" and o.biz.graded == {"missing": "g:high"}
+        assert [r["action"] for r in _log_lines(ss)] == ["bump"]  # observe 零追加
