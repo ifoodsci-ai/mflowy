@@ -40,7 +40,9 @@ def _corr(X_notna: pd.DataFrame, y: pd.Series, y_notna: pd.Series, corr):
         try:
             res = corr(valid_x, valid_y)
             return (res.statistic, res.pvalue)
-        except Exception:
+        except ValueError:
+            # scipy 退化输入族（版本间常量列/形状面表现差异）——合法 NaN 路径；
+            # 其余异常 = 程序 bug 传播（#256 收窄，原先吞 Exception 不可区分）
             return (np.nan, np.nan)
 
     return func

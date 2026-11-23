@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 债清理批次一（#249/#252/#253/#256）
+
+- **e2e 门禁收口（#249）**：`make e2e` 定位收窄为 CLI 冒烟面（e2e-info +
+  e2e-statistic + e2e-cli），diabetes 全链段退役（业务流程验证归 e2e-bench 六链
+  指标门与 e2e-remote 平台契约门）；e2e-bench 删已退役 inverse_optimization 段、
+  自证命令去 `[mcp]` extra；e2e-remote-tools S5 删已废「相对路径拒收」断言（cwd
+  解析语义单测锚在 `test_route_anchors.py`）；`_e2e_gen.py` 随尾段退役删除；
+  e2e-cli 工具计数动态化（41→40 真源自证）
+- **build-whl 先清理再构建（#252）**：`rm -f dist/*.whl` 前置——防旧 wheel 累积
+  被 Dockerfile 盲装烧进本地 k3s 测试镜像
+- **依赖声明清账（#253，红线 6）**：app +pydantic/mlflow、model
+  +statsmodels/pyyaml/mlflow、data +mlflow（原靠传递依赖侥幸，零安装面变化）
+- **font_group 参数退役 → 全局设置（#256）**：字体组改经
+  `MFLOWY_PLOT_FONT_GROUP` 环境变量或 `~/.mflowy/settings.json` 的 `env` 键
+  （键名对齐环境变量名；解析序 env > settings > 缺省 arial_heiti），单源
+  `mflowy.utils.plot.apply_font_group()`；未知值 fail-loud（原中间件私有参数
+  静默回退属红线 1 违例）
+- **fail-loud 边缘收窄（#256）**：target_trend 相关系数 `except Exception` →
+  `ValueError`（scipy 退化输入族，程序 bug 传播）；loss 曲线收窄为契约性无数据
+  （`NotImplementedError`/`ValueError`），程序 bug 传播；telemetry 设备密钥落盘
+  换 `write_text_atomic`（对齐 auth.py 秘密文件纪律）
+
 ### POMDP 倒置基座——Handler[S,P] 协议 / POMDPSession[S,P]·Observation[S,P] 泛型 / recent_decisions 不落盘（#245，doubles-only）
 
 #226 2026-11-19 倒置裁定集的 driver 侧落地（合同面真源 = 该裁定集评论）：框架

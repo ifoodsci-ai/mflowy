@@ -1,7 +1,9 @@
 """全局配置根 ``~/.mflowy/settings.json`` —— 键值面的单源读写件。
 
 消费方（#243）：遥测同意键 ``telemetry``（app 层）、执行模式键 ``job_provider``
-（model 域解析序 env > settings > local）。写操作保留无关键、tmp+rename 原子落盘
+（model 域解析序 env > settings > local）；``env`` 键 = 环境变量绑定配置的命名空间
+（键名对齐环境变量名，如 ``MFLOWY_PLOT_FONT_GROUP``，#256——解析序 env 变量 >
+settings > 缺省）。写操作保留无关键、tmp+rename 原子落盘
 （红线 3）；读操作对缺文件按未配置处理（返回 None）、对**坏文件**（在盘但不可读/
 坏 JSON/非对象）记 stderr warning 后同样按未配置——静默丢弃显式化（红线 1 折衷：
 读失败不炸调用方，但绝不无声）。

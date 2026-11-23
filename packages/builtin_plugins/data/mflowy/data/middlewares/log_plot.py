@@ -26,7 +26,7 @@ from mflowy.driver.context import Context
 from mflowy.driver.node import Chain
 from mflowy.utils import mlflow as mlflow_util
 from mflowy.utils.mlflow import log_figure
-from mflowy.utils.plot import DPI, FONT_GROUPS, SANS_SERIF
+from mflowy.utils.plot import DPI, apply_font_group
 
 from .df_columns import (
     InvalidTargetDtypeError,
@@ -50,9 +50,8 @@ def log_plot(ctx: Context, next: Chain):
     base = ctx.conf.node_name
     dpi = ctx.conf.params.get("dpi", DPI)
     file_type = ctx.conf.params.get("file_type", "png")
-    plt.rcParams["font.family"] = (
-        FONT_GROUPS[ctx.conf.params["font_group"]] if ctx.conf.params.get("font_group") in FONT_GROUPS else SANS_SERIF
-    )
+    # 字体组 = 全局设置（env 变量 / settings.json env 键，#256）——节点参数面退役
+    apply_font_group()
     try:
         result = next(ctx)
     except (
