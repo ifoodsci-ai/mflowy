@@ -27,7 +27,9 @@ def ordinal_encoder(
     categorical_cols = resolve_cols(categorical_cols, X, "category")
     encoder = OrdinalEncoder(
         handle_unknown=handle_unknown,
-        unknown_value=unknown_value,
+        # error 模式下 sklearn 要求 unknown_value=None（此前无条件传 -1 → 构造期必崩，
+        # 宣传的 handle_unknown="error" 实际不可用——#254 镜像测试钉出）
+        unknown_value=unknown_value if handle_unknown == "use_encoded_value" else None,
         encoded_missing_value=unknown_value,
     )
     return ("ordinal", encoder, categorical_cols)
