@@ -13,7 +13,9 @@ observe 先验更新重推导写观测派生面）、分派表（动作入账计
 """
 
 import json
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -64,7 +66,9 @@ class FakeHandler:
     ``observe_set_kwargs``（③ observe 模式 set 的载荷——缺省空）；
     ``observe_exits_clean``（observe 缝开锁未改未 set——净退出）；
     ``settle_opens_lock``（settle 内开锁——只读能力面无提交缝）；
-    ``rollback_skips_set``（rollback 未 set）。
+    ``rollback_skips_set``（rollback 未 set）；``tampers_validation``（域改
+    validation——引擎事实壳取盘上现值，域改写不生效）；``rederive_tag``（分级面
+    尾标——派生面变而先验未变的重推导素材）。
     """
 
     def __init__(self) -> None:
@@ -78,6 +82,8 @@ class FakeHandler:
         self.observe_exits_clean = False
         self.settle_opens_lock = False
         self.rollback_skips_set = False
+        self.tampers_validation = False
+        self.rederive_tag = ""  # 分级面尾标——模拟重推导读到新工件（派生面变而先验未变）
         self.on_transition_slow: Callable[[], Any] | None = None
         self.on_in_lock: Callable[[], Any] | None = None
         self.on_settle: Callable[[], Any] | None = None
@@ -95,7 +101,7 @@ class FakeHandler:
 
     def state(self, prior: Prior, *args: Any, **kwargs: Any) -> Biz | None:
         self.calls.append(("state", prior.model_copy(deep=True), args[0] if args else None))
-        graded = {k: f"g:{v}" for k, v in prior.severity.items()}
+        graded = {k: f"g:{v}{self.rederive_tag}" for k, v in prior.severity.items()}
         if not args:
             return Biz(v=0, graded=graded)  # 开局缝：S₀（裸 prior，无能力视图）
         mgr: ObservationManager[Biz, Prior] = args[0]  # observe 更新缝：state(prior, mgr)
@@ -105,6 +111,9 @@ class FakeHandler:
         with mgr.lock() as (o, set):
             if self.observe_exits_clean:
                 return None  # 净退出：未改 o、未 set
+            if self.tampers_validation:  # 契约负例：引擎事实域改不生效
+                o.validation.steps = 99
+                o.validation.finished = True
             # 派生键（graded）重推导；非派生键（v/left/right）取锁内盘上现值直通
             o.biz = Biz(v=o.biz.v, graded=graded, left=o.biz.left, right=o.biz.right)
             set(o, **self.observe_set_kwargs)
@@ -152,6 +161,9 @@ class FakeHandler:
                 if self.violation == "nested_lock":
                     with mgr.lock():
                         pass
+                if self.tampers_validation:  # 契约负例：引擎事实域改不生效
+                    o.validation.steps = 99
+                    o.validation.finished = True
                 o.biz = Biz(
                     v=o.biz.v + 1,
                     graded=o.biz.graded,
@@ -201,6 +213,19 @@ def _start(
 def _reopen(ss: POMDPSession[Biz, Prior]) -> POMDPSession[Biz, Prior]:
     """盘上事实重水化（独立实例——不走被测实例的内存面）。"""
     return POMDPSession[Biz, Prior].open(ss.observation_json, handler=FakeHandler())
+
+
+@contextmanager
+def _pinned_ino(ss: POMDPSession[Biz, Prior]) -> Iterator[int]:
+    """钉住 observation.json 现有 inode（持 fd 至退出）并产出之：观测落盘走 tmp+rename
+    原子写（红线 3），重写必换新 inode（旧 inode 被钉不可复用）——「零提交 = 零写」
+    由真实文件系统判别，不打桩壳内部。"""
+    with open(ss.dir / OBSERVATION_FILE, "rb") as held:
+        yield os.fstat(held.fileno()).st_ino
+
+
+def _ino(ss: POMDPSession[Biz, Prior]) -> int:
+    return os.stat(ss.dir / OBSERVATION_FILE).st_ino
 
 
 def _log_lines(ss) -> list[dict]:
@@ -866,3 +891,72 @@ class TestObserveMergesParallelCommit:
         assert o.validation.steps == 1 and (o.biz.v, o.biz.right) == (1, 1)  # B 的提交原样保留
         assert o.prior is not None and o.prior.target == "z" and o.biz.graded == {"missing": "g:high"}
         assert [r["action"] for r in _log_lines(ss)] == ["bump"]  # observe 零追加
+
+
+class TestObserveDispatch:
+    """observe 更新缝分派（#260 裁定集 3/8/9）：仅 o′ 有变才提交（零日志零计步）；
+    入参 prior 由壳 staging 且先于变更检测——先验更新恒计为变更；validation 零
+    语义改写（恒盘上现值）。"""
+
+    def test_prior_update_commits_even_when_derived_face_unchanged(self, tmp_path):
+        """先验更新即观测事件：派生面零变化（graded 同）也落盘——域 set 的 o′ 未带
+        prior，壳 staging 先于检测使本次 set 恒计为变更。"""
+        h = FakeHandler()
+        ss = _start(tmp_path, h, prior=Prior(target="y", severity={"missing": "low"}))
+        ss.apply("bump", {"side": "left"})
+        biz_before = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))["biz"]
+        o = ss.observe(Prior(target="z", severity={"missing": "low"}))  # 仅 target 变——graded 不变
+        assert o.prior is not None and o.prior.target == "z" and o.biz.graded == {"missing": "g:low"}
+        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
+        assert disk["prior"] == {"target": "z", "severity": {"missing": "low"}} and disk["biz"] == biz_before
+        assert len(_log_lines(ss)) == 1 and o.validation.steps == 1  # 零日志零计步
+
+    def test_no_change_set_zero_commit(self, tmp_path):
+        """set 无变化零提交（observe 模式）：先验逐字未变 + 派生面零变化 = 零写。
+        对照两路各有其一即写一次：派生面单独有变（先验未变——重推导读到了新工件）
+        / 先验单独有变（派生面未变）。"""
+        h = FakeHandler()
+        prior = Prior(target="y", severity={"missing": "low"})
+        ss = _start(tmp_path, h, prior=prior)
+        with _pinned_ino(ss) as ino:
+            ss.observe(prior)
+            assert _ino(ss) == ino  # 零提交 = 零写（observation.json 未被重写）
+            h.rederive_tag = "!"  # 派生面变、先验未变
+            ss.observe(prior)
+            assert _ino(ss) != ino and _reopen(ss).observation.biz.graded == {"missing": "g:low!"}
+        h.rederive_tag = ""  # 派生面复原、先验变（仅 target）
+        ss.observe(Prior(target="z", severity={"missing": "low"}))
+        o = _reopen(ss).observation
+        assert o.prior == Prior(target="z", severity={"missing": "low"}) and o.biz.graded == {"missing": "g:low"}
+
+    def test_clean_exit_without_set_zero_commit(self, tmp_path):
+        """净退出零提交（裁定集 12 ① 正面）：observe 缝开锁未改 o、未 set——零写零日志。"""
+        h = FakeHandler()
+        h.observe_exits_clean = True
+        prior = Prior(severity={"missing": "low"})
+        ss = _start(tmp_path, h, prior=prior)
+        h.rederive_tag = "!"  # 若重推导则分级面会变——净退出不重推导
+        with _pinned_ino(ss) as ino:
+            assert ss.observe(prior).biz.graded == {"missing": "g:low"}  # 未重推导
+            assert _ino(ss) == ino and _log_lines(ss) == []
+
+    def test_transition_domain_validation_write_ignored(self, tmp_path):
+        """validation 是引擎事实：转移锁内域改 steps/终态旗不生效——壳取盘上现值
+        （steps = 盘上 + 1、终态旗盘读）落盘。"""
+        h = FakeHandler()
+        h.tampers_validation = True
+        ss = _start(tmp_path, h)
+        ss.apply("bump", {"side": "left"})
+        o = _reopen(ss).observation
+        assert (o.validation.steps, o.validation.finished, o.validation.reward) == (1, False, 0.5)
+        assert o.biz.v == 1  # biz 取自 o′（域写生效）
+
+    def test_observe_domain_validation_write_ignored(self, tmp_path):
+        """validation 零语义改写（裁定集 9）：observe 缝域改 steps/终态旗不生效。"""
+        h = FakeHandler()
+        h.tampers_validation = True
+        ss = _start(tmp_path, h, prior=Prior(severity={"missing": "low"}))
+        ss.apply("bump", {"side": "left"})
+        o = ss.observe(Prior(severity={"missing": "high"}))
+        assert (o.validation.steps, o.validation.finished, o.validation.reward) == (1, False, 0.5)
+        assert o.biz.graded == {"missing": "g:high"}  # 派生键照常重推导
