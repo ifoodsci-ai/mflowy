@@ -121,7 +121,7 @@ def gc_report_key(dry_run: bool) -> str:
 
 class SessionStore:
     """会话 GC 面（存量兼容）：manifest.json 随 #89 溶解后仅回收语义仍有消费方
-    （mcp `sessions_gc`）——生命周期（终态/弃局/IO）已全部住 POMDPSession。
+    （CLI `sessions_gc` 工具）——生命周期（终态/弃局/IO）已全部住 POMDPSession。
 
     不读会话内容——损坏/不可读会话照样入删单；mtime 锚 observation.json
     （#89 新格式），回退 manifest.json（存量）、再回退目录自身 mtime。

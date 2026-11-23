@@ -30,7 +30,7 @@
 3. preset 断言（OTP web token 查 `GET /api/v1/job-presets`——该路对 web token 的可达性 #161 **未留档**，#161 驱动是以种子 id 直提 CreateJob；不通则以 S1 CreateJob 受理成功为替代证据并记录）：**hard** = cpu-standard 在列；**warn 级**（记录不阻断——种子钉版前过渡窗口）= workspace 1024Mi、image = `training-job:<V>`（版本钉，#187；种子未钉版时以 admin RPC 建版本钉 preset 对齐）。
 4. OTP 登录演练：`POST /api/v1/auth/send-verification-code/login` → dev Redis（容器 `mflowy-infra-redis-1`，密码取 `mflowy-platform/.env.redis`）`vcode:login:<email>` 取码 → `POST /api/v1/auth/login`。**连续登录间隔 ≥65s**（per-IP 1/min + per-(purpose,email) 冷却，#161 踩坑两次）。
 
-**驱动方式**：平台面 = `make e2e-remote`（`scripts/_e2e_remote_platform.sh`，改编自 #161 基座验收留档）；工具面 = MCP 通道小驱动脚本（stdio 连 `mflowy-mcp`，cwd 置于临时目录——通道纪律断言依赖真实 MCP 通道，随切片③④落仓）。载荷构造：CLI runner 单 JSON argv、name/desc 等客户端拼进 JSON（无 key=value 追加合并）。
+**驱动方式**：平台面 = `make e2e-remote`（`scripts/_e2e_remote_platform.sh`，改编自 #161 基座验收留档）；工具面 = CLI 真实通道小驱动脚本（`mflowy <tool> --kwargs-json`，subprocess、cwd 置于临时目录——通道纪律断言依赖真实 CLI 通道，#243 迁移后形态）。载荷构造：CLI runner 单 JSON argv、name/desc 等客户端拼进 JSON（无 key=value 追加合并）。
 
 每 PR 常规门（不在本 runbook 范围）：`make test` / `make typecheck` / `make lint`。
 
@@ -63,7 +63,7 @@
 - 同传 id 与 name → 参数来源冲突拒绝
 - 不传 id 也不传 name → fail-loud
 - 清单含目录 / basename 以 `.` 开头（dotfile）/ 清单内撞名 → fail-loud（dotfile 拒整次同步）
-- MCP 通道传相对路径 files → 拒收 fail-loud（runner 通道接受——通道纪律）
+- 相对路径 files 按执行 cwd 解析（#243 通道收敛——原 MCP 拒收面已随通道退役）
 
 ## S3 提交与受理（🟢 实现后即测；原 🔴 blockedBy #46 已解除——CLI scope 扩表部署实证 2026-11-11）
 
@@ -95,7 +95,7 @@
 - `get_run(tracking_uri="sqlite:///<target_dir>/{J1}/mlflow.db")` → 查到 J1 模型步 run，**取 run_id 供 S6**；返回工件路径已从 `file:///user-data/workspace/...` 改写为 `<target_dir>/{J1}/...` 本地路径（db 所在目录推导、单参式；不匹配前缀原样透传）
 - `get_experiment`/`get_run` 不传 tracking_uri → 机器默认库，既有行为回归不变
 
-**负向**：target_dir 不存在 → fail-loud；MCP 通道相对 target_dir → 拒收。
+**负向**：target_dir 不存在 → fail-loud（相对 target_dir 按执行 cwd 解析——#243 收敛，单测锚 `test_route_anchors.py`）。
 
 ## S6 续跑链：继承 × resume × 跨 Job 寻址（🟢 实现后即测；原 🔴 blockedBy #46 已解除）
 
@@ -118,7 +118,7 @@
 ## S8 横切负向（🟢 实现后即测）
 
 - 平台不可达：`MFLOWY_BASE_URL` 指向死端口 → `PlatformApiError`，message 含 base_url 与 NodePort 可达性提示
-- 遥测门（被动断言）：驱动全程收到任何 elicitation 请求即判失败（off 常设下零 elicitation；单测 `test_main_off_is_clean` 已钉，此处不重复编排）
+- 遥测门（被动断言）：`MFLOWY_TELEMETRY=off` 常设、驱动 stdout 零遥测噪声（elicitation 同意门机制已随 MCP SDK 退役 #243；off 纪律由遥测单测族钉）
 - 401 强刷单次重放 / 坏 zip 候选清单 / 128KiB 上限边界：单测覆盖项，E2E 不重复编排
 
 ## 汇总：PR 切片 → 必过阶段（建议，实际切片由实现侧定）
@@ -127,7 +127,7 @@
 | --- | --- | --- |
 | ① 镜像与依赖基座（Dockerfile 合入 + Makefile 镜像 tag 版本钉（`training-job:$(WHL_VERSION)`）+ httpx2/pydantic 进 model 默认依赖） | S0 S1 | 无 |
 | ② platform_client + 错误族（单测为主） | S0 S1 S8 | 无 |
-| ③ ensure_platform_experiment（mcp 两站注册） | S2 | 无（复测 upload-url scope） |
+| ③ ensure_platform_experiment（app 两站注册，#243 mcp→app） | S2 | 无（复测 upload-url scope） |
 | ④ RemoteJobProvider + `mflowy-job wrap` + JobOutcome 协议/compute 参数面 | S3 S4 S5 | 无（#46 已解除） |
 | ⑤ download 工具 + 观察面单参改造 | S5 S7 | 无 |
 | ⑥ resume_study_from 机制 + 系列收尾 | 全链 S1–S8 | 无（#46 已解除） |

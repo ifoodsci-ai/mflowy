@@ -16,7 +16,7 @@ from .path import task_dir
 logger = logging.getLogger(__name__)
 
 # 当前 workflow 的 experiment_id — ContextVar 随线程/请求隔离。
-# mlflow fluent 的 _active_experiment_id 是进程级全局，MCP server 并发分发
+# mlflow fluent 的 _active_experiment_id 是进程级全局，CLI 多进程/并发分发
 # 多 workflow 时会互相覆盖；start_run 必须显式携带本值。
 _experiment_id_var: ContextVar[str | None] = ContextVar("mflowy_experiment_id", default=None)
 _workflow_tags_var: ContextVar[dict[str, str] | None] = ContextVar("mflowy_workflow_tags", default=None)
@@ -282,7 +282,7 @@ def use_tracking(t: Tracking) -> Iterator[Tracking]:
 def default_tracking_uri() -> str:
     """固定默认 tracking 库（~/.mflowy/mlflow.db），与任务目录解耦。
 
-    MCP server 进程中 task_dir 随计算任务漂移（或未设置），默认值若
+    mflowy-job/CLI 子进程中 task_dir 随计算任务漂移（或未设置），默认值若
     挂靠 task_dir，查询工具要么报错、要么命中上一次任务的临时库；
     固定路径保证 workflow 侧（setup）与查询侧（mflowy.app.tools）同库。
     """

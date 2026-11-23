@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-extras --no-install-project
 COPY dist/ /tmp/wheels/
 # 项目本体从 wheel 安装（= 用户 uvx wheel 安装所得）；依赖已由 uv.lock 同步，--no-deps 跳过解析；
-# 五 wheel（mflowy 聚合 + 四子包）顺序无关
+# 七 wheel（mflowy 聚合 + 六子包）顺序无关
 RUN UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     uv pip install --python /app/.venv/bin/python --no-deps /tmp/wheels/*.whl
@@ -52,7 +52,7 @@ USER nobody
 # $HOME/.config/mlflow——指向 /tmp（per-pod 临时，不占 workspace 配额、不进 zip）。
 # 远程任务面（平台 Job 容器入口）：三挂载烧 ENV——task_dir 即 workspace
 # （emptyDir scratch），mlflow 走库内 sqlite（mlflow.db 与 .mlruns/ 同根，
-# zip 往返契约可推导）。本地/MCP 部署不受影响：ENV 缺省值语义不变，显式
+# zip 往返契约可推导）。本地/直接 import 部署不受影响：ENV 缺省值语义不变，显式
 # 覆盖（run -e）优先。workspace 为 emptyDir 0777，nobody 可写（k3s 实测）。
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

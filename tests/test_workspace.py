@@ -196,8 +196,8 @@ def test_active_docs_use_pomdp_not_mdp():
     """术语统一（0.2.0 MDP→POMDP）防回潮：活性治理文档零裸 "MDP" 残留。
 
     排除面各有其据：CHANGELOG（已发布历史条目——追加式纪律）、docs/research（历史
-    设计快照，文件名即 mdp）、benchmark_readiness_report（自declared 一次性评估
-    快照）、代码文件（.mdp_family 为代码锚点，标识符不随术语改名——
+    设计快照，文件名即 mdp；一次性评估报告快照已随 #251 退役出 git）、代码文件
+    （.mdp_family 为代码锚点，标识符不随术语改名——
     Handle 已随 #89 改名 POMDPSessionHandle）；CONTEXT.md 的 _Avoid_ 行例外——禁用别名表本就该点名旧称。"""
     import re
 

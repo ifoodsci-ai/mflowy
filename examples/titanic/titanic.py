@@ -1,6 +1,6 @@
 """Titanic 同 schema 合成数据生成器（#74 决议：合成常驻仓内，真数据公信力榜单出界）。
 
-schema 对齐 ``benchmark_readiness_report.md`` 第二节：891 行 × 11 特征列（含 Survived
+schema 对齐 Titanic 公开数据集第二节形态：891 行 × 11 特征列（含 Survived
 目标共 12 列）；缺失模式复刻（Age ~20% / Cabin ~77% / Embarked 2 条）；相关结构复刻
 （Survived 随 female/高舱位/低 SibSp 上升——妇女儿童优先）；Fare 随舱位单调。确定性
 种子 1912（可复现）。供脏表清洗→建模全链基准（``make e2e-bench`` titanic 链）与示例复现。

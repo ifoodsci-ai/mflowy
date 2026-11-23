@@ -86,7 +86,7 @@ jobs:
           # optuna 不在禁装清单：bo 随 app 硬依赖牵入（#210——mflowy-bo 硬依赖，by design）
           for mod in ("lightgbm", "xgboost", "catboost", "shap", "torch"):
               assert importlib.util.find_spec(mod) is None, f"瘦装环境不应装重栈 {mod}"
-          # bo 六工具随 server 完全面在场（ask 恒本地——optuna 属 server 面）
+          # bo 六工具随聚合安装完全在场（ask 恒本地——optuna 属 bo 包硬依赖）
           from mflowy.app.tools import get_node_info, list_nodes
           from mflowy.bo.tools import bo_ask, bo_tell
 

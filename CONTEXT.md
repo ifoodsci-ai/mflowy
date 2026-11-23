@@ -91,7 +91,7 @@ builtin_plugins 只作分组目录名与 entry points 组名使用）
 
 **工具注册（mflowy.tools）**:
 域包工具的 entry point 声明通道：工具 = 域包公开函数（Annotated 签名 + docstring 即
-schema），host（server/runner）发现并包装。镜像测试断言 entry points ≡ 工具模块公有函数。
+schema），host（CLI runner / 直接 import）发现并包装。镜像测试断言 entry points ≡ 工具模块公有函数。
 
 **会话（session）**:
 POMDP 的环境面载体：转移/观测/奖励/预算的**转移语义**在域包（域实现各自的

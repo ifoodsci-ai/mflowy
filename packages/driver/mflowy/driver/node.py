@@ -118,7 +118,7 @@ class _NodeEntry[R]:
     ):
         self.fn = fn
         self.middlewares = middlewares
-        self.param_schema = param_schema  # 公开契约投影（词表/MCP info）
+        self.param_schema = param_schema  # 公开契约投影（词表/工具 info）
         self._params_model = params_model  # 校验面（与 validate_call 同一套机器）
         self.ns = ns
         self._chain = chain

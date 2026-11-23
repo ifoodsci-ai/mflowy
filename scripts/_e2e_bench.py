@@ -13,8 +13,9 @@
   shap_values/prediction parquet 落 run 工件树，无指标下限；inverse_optimization 已随
   BO 落地退役 #179，BO 业务 e2e 暂缓——#249 裁定记档）
 
-判据 = 节点全绿 + 每任务指标下限（防「绿但退化」；下限 = benchmark_readiness_report.md
-实测折 + 工业三链实测折，见 THRESHOLDS 注释）。越限/未完成 → FAIL 行 + 非零退出。
+判据 = 节点全绿 + 每任务指标下限（防「绿但退化」；数值单源 = 脚本内 THRESHOLDS——
+首批三任务下限源自一次性评估报告的历史实测折（快照已随 #251 退役出 git），工业三链
+为入仓时实测折）。越限/未完成 → FAIL 行 + 非零退出。
 数据全部来自 examples/<task>/<task>.py 生成器（#74 决议），无网络、无仓外依赖；
 追踪默认落临时 file store（零仓库产物，M10），已设 MLFLOW_TRACKING_URI 则尊重。
 需 ``--extra local``（digits 链含 MLP，torch 随 [local] 真合并随行）。
