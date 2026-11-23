@@ -11,6 +11,8 @@ dependencies = [
     "mflowy-driver",
     # 图表主题门面（plot 子树共享 mflowy.utils.plot；本包自身仍声明 matplotlib/seaborn）
     "mflowy-utils[plot]",
+    # session 工件打点直用（#253：原经 utils 传递侥幸——红线 6 显式声明）
+    "mlflow~=3.15.2",
     # http_loader（load 步 HTTP 拉取）
     "requests>=2.31",
     # csv/xlsx/parquet 支持
