@@ -114,6 +114,21 @@ def _canonical(prior: Mapping[str, Any] | BaseModel | None) -> str | None:
     return json.dumps(prior, sort_keys=True, ensure_ascii=False, default=str)
 
 
+def _action_vocab(handler: Handler[Any, Any]) -> dict[str, Action]:
+    """③ 词表去重缝（#226 ③ 单源 + 红线 1）：``Handler.actions`` 声明 → 查表
+    字典；撞名 fail-loud 带撞名清单（静默后者覆盖前者 = 缺陷）——apply 查表与
+    o.actions 投影（load 组装/写点刷新）共用此缝。"""
+    vocab: dict[str, Action] = {}
+    dupes: set[str] = set()
+    for a in handler.actions:
+        if a.name in vocab:
+            dupes.add(a.name)
+        vocab[a.name] = a
+    if dupes:
+        raise ValueError(f"Handler.actions 声明撞名（查表歧义）: {sorted(dupes)}")
+    return vocab
+
+
 def gc_report_key(dry_run: bool) -> str:
     """gc 报告键随 dry_run 切换：would_delete（只列）/ deleted（已删）——键名单一来源。"""
     return "would_delete" if dry_run else "deleted"
@@ -503,8 +518,8 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
 
     def _action_spec(self, handler: Handler[S, P], action: str) -> Action:
         """③ 声明查表：未知动作 fail-loud 带候选清单（词表单源 = ``Handler.actions``，
-        o.actions 投影同源）。"""
-        declared = {a.name: a for a in handler.actions}
+        o.actions 投影同源——均经 ``_action_vocab`` 去重缝）。"""
+        declared = _action_vocab(handler)
         spec = declared.get(action)
         if spec is None:
             raise ValueError(f"未知动作 {action!r}——候选: {sorted(declared)}（声明查表，#226 ③）")
@@ -586,6 +601,11 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         会话照常可观测（re-orientation 锚点，观测不是动作）。"""
         handler = self._require_handler("observe")
         if prior is None:
+            if args or kwargs:
+                raise ValueError(
+                    "observe 纯读（prior 缺省）不吃域尾巴——args/kwargs 只随先验更新缝走 "
+                    "state(prior, o)（参数来源冲突，红线 1：不静默丢弃）"
+                )
             return self._load_observation()
         o = self._load_observation()
         o.prior = prior
@@ -836,7 +856,7 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
             payload.pop("actions", None)  # 存量残留宽容（Handler 模式已不落盘）
         o = self._obs_cls().model_validate(payload)
         if self._handler is not None:
-            o.actions = [a.name for a in self._handler.actions]
+            o.actions = list(_action_vocab(self._handler))
         o.validation.recent_decisions = list(_DecisionLog(self._dir / DECISION_LOG_FILE).tail(TOP_K_DECISIONS))
         return o
 
@@ -849,7 +869,7 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         ``actions_projector`` 钩子在座则刷新（均纯词清单、不带吃步标记）。"""
         exclude: dict[str, Any] = {"validation": {"recent_decisions"}}
         if self._handler is not None:
-            o.actions = [a.name for a in self._handler.actions]
+            o.actions = list(_action_vocab(self._handler))
             exclude["actions"] = True
         elif self._actions_projector is not None:
             o.actions = [str(a) for a in self._actions_projector()]
