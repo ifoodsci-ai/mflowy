@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **框架盘面不变量钉测**：Handler 模式壳只管 observation.json + decision.log 两件
   盘面（+ `.commit.lock` 机制件）——零工件触碰（工件先行降格域侧纪律）、零
   mlflow import
+- **收尾 fail-loud 收口（#245 终检）**：① `Handler.actions` 声明撞名在首个词表
+  触点（开局写点）fail-loud 带撞名清单——查表与 o.actions 投影共用 `_action_vocab`
+  去重缝，不后者静默覆盖前者；② observe 纯读（prior 缺省）不吃域尾巴——args/
+  kwargs 同传 = 参数来源冲突（不静默丢弃）；③ `Handler.settle` 终态幂等可重查询
+  （finish 只读重入 = 结算查询面）入协议面文档——#246/#247 域实现者的契约前提
 
 ### 建模会话计算面委派 JobProvider——run_hpo 全形态 provider 化与瘦装会话（#218）
 

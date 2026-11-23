@@ -174,6 +174,8 @@ class TestConstructionFailLoud:
             POMDPSession[Biz, Prior].load_or_start(observation_json=anchor, handler=FakeHandler(), max_steps=3)
         with pytest.raises(ValueError, match="参数来源冲突"):
             POMDPSession[Biz, Prior].load_or_start(observation_json=anchor, handler=FakeHandler(), root=tmp_path)
+        with pytest.raises(ValueError, match="参数来源冲突"):
+            POMDPSession[Biz, Prior].load_or_start(observation_json=anchor, handler=FakeHandler(), prefix="cs_")
 
     def test_load_or_start_new_requires_prior_and_max_steps(self, tmp_path):
         """Handler 模式新建：prior（state() 唯一 S 产出口必填）+ max_steps（预算门）
@@ -268,6 +270,19 @@ class TestApplyTransition:
         with pytest.raises(ValueError, match=r"候选.*bump.*noop.*peek.*tamper"):
             ss.apply("clean__drop")
         assert ss.observation.actions == ["noop", "bump", "tamper", "peek"]
+
+    def test_duplicate_action_names_fail_loud(self, tmp_path):
+        """红线 1（静默覆盖 = 缺陷）：``actions`` 声明撞名（同名两 Action）——查表
+        与词表投影共用 ``_action_vocab`` 去重缝，撞名在**首个词表触点**（开局写点）
+        fail-loud 带撞名清单（不后者静默覆盖前者）。"""
+
+        class _DupeHandler(FakeHandler):
+            @property
+            def actions(self) -> list[Action]:
+                return [Action(name="bump"), Action(name="peek", counts_step=False), Action(name="bump")]
+
+        with pytest.raises(ValueError, match=r"撞名.*bump"):
+            POMDPSession[Biz, Prior].load_or_start(root=tmp_path, handler=_DupeHandler(), prior=Prior(), max_steps=3)
 
     def test_execution_always_recorded_noop_is_reward_zero(self, tmp_path):
         """执行必入账（无 veto）：no-op = reward 0 的真实决策记录——状态未变仍
@@ -424,6 +439,15 @@ class TestObserveSeam:
         # 终态照常可观测
         ss.finish()
         assert ss.observe().validation.finished is True
+
+    def test_observe_pure_read_rejects_domain_tail(self, tmp_path):
+        """红线 1（静默丢弃 = 缺陷）：纯读路径不吃域尾巴——prior 缺省 + args/kwargs
+        同传 = 参数来源冲突 fail-loud（尾巴只随先验更新缝走 state）。"""
+        ss = _start(tmp_path)
+        with pytest.raises(ValueError, match="参数来源冲突"):
+            ss.observe(None, "extra")
+        with pytest.raises(ValueError, match="参数来源冲突"):
+            ss.observe(None, refresh=True)
 
     def test_observe_terminal_flags_and_steps_from_disk(self, tmp_path):
         """③ 终态旗/步数恒盘读：并行提交的终态与步数不被 observe 内存态覆盖。"""

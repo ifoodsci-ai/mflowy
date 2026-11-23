@@ -144,8 +144,11 @@ class Handler[S: BaseModel, P: BaseModel](Protocol):
     统一「具名核心 + ``*args: Any`` 域尾巴」（同 Handle 形态）；``state()`` 是唯一
     S 产出口且双缝使用：开局 ``state(prior)`` 推导 S₀、observe 先验更新
     ``state(prior, o)`` 重推导写观测派生面（③ 零转移边界不破、⑧ 机械落点）。
-    协议外方法（model 域 statistics/taylor_report/report_skeleton 等）留实现类
-    非协议面。doubles 活参考 = ``tests/test_pomdp_handler.py`` 的 FakeHandler。
+    ``actions`` 声明即词表（计步查表与 o.actions 投影同源，撞名由壳 fail-loud）。
+    ``settle`` 须对已终态会话幂等可重查询（finish 只读重入 = 结算查询面再调——
+    幂等重导出）。协议外方法（model 域 statistics/taylor_report/report_skeleton
+    等）留实现类非协议面。doubles 活参考 = ``tests/test_pomdp_handler.py`` 的
+    FakeHandler。
     """
 
     def state(self, prior: P, *args: Any, **kwargs: Any) -> S: ...
