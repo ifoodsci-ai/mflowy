@@ -6,6 +6,7 @@
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -26,13 +27,14 @@ def _run(*args: str, expect_rc: int = 0) -> subprocess.CompletedProcess:
 
 
 def main() -> None:
-    # 1) --help 分组清单：核心工具在场 + 分组标签
+    # 1) --help 分组清单：核心工具在场 + 分组标签 + 工具计数（真源面自证）
     out = _run("--help").stdout
     for name in ("list_nodes", "modeling", "data_load_or_start", "bo_ask", "login"):
         assert name in out, f"--help 清单缺 {name}"
     for label in ("平台", "数据清洗域", "建模域", "BO"):
         assert label in out, f"--help 分组缺 {label}"
-    print("  ✓ --help 分组清单（含 41 工具发现面）")
+    counts = [int(n) for n in re.findall(r"（(\d+)）:", out)]
+    print(f"  ✓ --help 分组清单（含 {sum(counts)} 工具发现面）")
 
     # 2) 工具 -h：签名编译旗标 + CleanPrior 嵌套字段面揭示（#233 验收线）
     text = _run("data_load_or_start", "-h").stdout

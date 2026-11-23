@@ -451,13 +451,8 @@ def run_s5(session: Channel, stage: Path, eid: str, j1: str) -> str | None:
         {"job_id": j1, "platform_experiment_id": eid, "target_dir": str(stage / "nope")},
         "target_dir",
     )
-    expect_error(
-        session,
-        "MCP 相对 target_dir",
-        "download_platform_job_artifacts",
-        {"job_id": j1, "platform_experiment_id": eid, "target_dir": "rel/dir"},
-        "绝对路径",
-    )
+    # 相对路径 cwd 解析语义不加 e2e 锚：单源函数已有单测锚（packages/app/tests/app/
+    # test_route_anchors.py），e2e 只保留「target_dir 不存在」负向（#249 裁定）
     return model_run_id
 
 

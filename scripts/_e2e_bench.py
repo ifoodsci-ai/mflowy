@@ -9,8 +9,9 @@
 - steel_defect：类不平衡质检分类（onehot → 三树族，f1）
 - soft_sensor ：传感器缺失脏表清洗（fill_median）→ onehot → XGB/RF 回归（mae）
 - 会话链  ：iris/RF 分类会话 start → select_model → run_hpo → final_train_test（B2 执行位）
-- 应用面  ：终训 run_id 寻址跑 explanation/predict/inverse_optimization（#167——判据 =
-  三工具可调 + shap_values/prediction/search_results parquet 落 run 工件树，无指标下限）
+- 应用面  ：终训 run_id 寻址跑 explanation/predict（判据 = 两工具可调 +
+  shap_values/prediction parquet 落 run 工件树，无指标下限；inverse_optimization 已随
+  BO 落地退役 #179，BO 业务 e2e 暂缓——#249 裁定记档）
 
 判据 = 节点全绿 + 每任务指标下限（防「绿但退化」；下限 = benchmark_readiness_report.md
 实测折 + 工业三链实测折，见 THRESHOLDS 注释）。越限/未完成 → FAIL 行 + 非零退出。
@@ -18,7 +19,7 @@
 追踪默认落临时 file store（零仓库产物，M10），已设 MLFLOW_TRACKING_URI 则尊重。
 需 ``--extra local``（digits 链含 MLP，torch 随 [local] 真合并随行）。
 
-越限自证（验收标准 2）：``BENCH_FLOOR_BUMP='iris|RF|99' uv run --extra mcp --extra local python scripts/_e2e_bench.py``
+越限自证（验收标准 2）：``BENCH_FLOOR_BUMP='iris|RF|99' uv run --extra local python scripts/_e2e_bench.py``
 ——人为抬下限应得 FAIL 行与非零退出。
 """
 
@@ -180,14 +181,7 @@ def application_face(provider, tmp: str, sid: str, sessions_root: str) -> None:
         _art_hit(r2, "prediction.parquet") is not None,
         f"application/predict prediction.parquet 落 run（model={run_id[:8]}）",
     )
-    # n_trials=50 控时长（#77 后 n_trials 真实生效——冒烟不需深搜）
-    r3 = asyncio.run(
-        provider.inverse_optimization(data=csv, model=run_id, direction={"target": "maximize"}, n_trials=50)
-    )
-    _report(
-        _art_hit(r3, "search_results.parquet") is not None,
-        "application/inverse_optimization search_results.parquet 落 run（n_trials=50）",
-    )
+    # inverse_optimization 已随 BO 落地退役（#179）——应用面收口为两工具（#249）
 
 
 def main() -> int:
