@@ -122,14 +122,14 @@ _Avoid_: 把「先验」当 DomainCard 专有词（0.2.0 语境——两域各�
 
 **会话基座（POMDPSession[S,P]）/ 领域接口（Handler[S,P]）/ 业务接口（POMDPSessionHandle）**:
 机制与策略的分层名：`POMDPSession[S, P]`（`driver/session.py`）= 统一机制，双操作面
-——**Handler 模式（#226 2026-11-19 倒置裁定集，#245 doubles-only）**：注入
-`Handler[S, P]`（state/transition/rollback/settle + actions 声明），服务面 = 壳
-（load_or_start/observe/apply/rollback/finish/abandon），框架中介每一次转移
-（声明查表计步、r 代 stamp、执行必入账——无 veto）；**legacy ctx 面（过渡保留）**：
-六个操作上下文（start/observe/apply/rollback/finish ctx + abandon 方法）由域实体
-（`POMDPSessionHandle` 实现）内部驱动，随 #246/#247 两域搬迁退役。observe = 水化 +
-投影，幂等零转移（终态会话照常可观测——续局/re-orientation 锚点）；state() 双缝 =
-开局 S₀ 推导 + observe 先验更新重推导（⑧）。
+——**Handler 模式（#226 2026-11-19 倒置裁定集，#245；#260 缝收敛）**：注入
+`Handler[S, P]`（state/transition/rollback/settle + actions 声明，入参 = 能力视图
+ObservationManager），服务面 = 壳（load_or_start/observe/apply/rollback/finish/abandon），
+框架中介每一次转移（提交经 set(o′) 缝、声明查表计步、执行必入账——无 veto）；
+**legacy ctx 面（过渡保留）**：六个操作上下文（start/observe/apply/rollback/finish ctx
++ abandon 方法）由域实体（`POMDPSessionHandle` 实现）内部驱动，随 #246/#247 两域搬迁
+退役。observe = 水化 + 投影，幂等零转移（终态会话照常可观测——续局/re-orientation
+锚点）；state() 双缝 = 开局 S₀ 推导（裸 prior）+ observe 先验更新重推导（⑧）。
 _Avoid_: propose 操作（#117 退役——引擎不出菜单，π 读观测 + 动作词表自构动作）；rule_engine_rwa（随壳迁移退役）；counts_step/actions_projector 裸 callable（Handler 模式退役面——声明查表单源，随 #246/#247 清场）
 
 **观测摘要（observation.json）/ 决策日志（decision.log）**:
@@ -138,7 +138,7 @@ _Avoid_: propose 操作（#117 退役——引擎不出菜单，π 读观测 + �
 整读改写、原子落盘、最后写（投影）；决策日志 = append-only
 JSONL 事实流，一行一条 (s,a,r,s′)，rollback/finish/abandon 是记录不是删行——
 **追加即 commit 点**（工件先行、观测最后；撕裂窗口随组装语义失去 open 牙齿——
-Handler 模式 commit 缝 = 转移返回 → log.append（r 代 stamp）→ 原子写）；交付工件文件名带版本（data = 日志派生 v{n}.parquet；model = 冻结世代 loader/plan `_v{n}`——freeze-once ⇒ 恒 v1，世代位显式留名）。
+Handler 模式 commit 缝 = 域 lock() 内 set(o′) → log.append（action/params/r 壳上下文 stamp）→ 原子写，#260）；交付工件文件名带版本（data = 日志派生 v{n}.parquet；model = 冻结世代 loader/plan `_v{n}`——freeze-once ⇒ 恒 v1，世代位显式留名）。
 域状态文件域自定（如 model 的 board.json：光标/账本/verdict 缓存——#247 并入 o.biz）。
 _Avoid_: manifest.json（0.2.0 随 #89 溶解——协议状态进观测摘要、历史进决策日志、域状态进域文件）
 
@@ -148,6 +148,26 @@ pydantic `extra="forbid"`（参数化后域层封闭延续——盘上 schema = 
 未参数化 = legacy Mapping 形，#246/#247 搬迁前过渡）；寻址不出观测（session_id/锚均禁入——
 #226 ①/#242：会话寻址锚 = observation_json 状态文件本体路径，bo study_db 同构）。
 _Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整过滤器，隐藏合法选项；π 可见面 = 动作词表全集）；should_stop 与停止建议（π 从观测自决收局，预算硬边界由守卫独立表达）；proposal 键与 Candidate（随 #89 拆分/退役）
+
+**能力视图（ObservationManager）**:
+Handler 入参的能力视图（#260 裁定集 5）：`POMDPSession` 透传 self 实现，域可用能力
+收窄为两面——`read()`（锁外快照读，慢面输入源：推导只吃 prior + 不可变工件指针，
+不读并行可变 biz 键）与 `lock()`（产出锁内盘上事实重读的 o + 提交缝 set；无活跃
+操作上下文时 fail-loud——结算只读）。
+_Avoid_: 裸可变 o 入参（#245 形态，#260 收窄）；把能力视图称作 session/ctx manager
+（后两者是 legacy 面的壳内部件；协议形参名 `mgr` 沿裁定集 6）
+
+**提交缝（set(o′) 缝）**:
+契内 commit 缝（#260 裁定集 1/3）：`set(o′, *, reward=None, record=None)`——单一显式
+commit 点、全载荷随调用给齐；单次锁获取贯穿域合并与框架记账（守卫全先于日志追加：
+终态门复检 → 冻结牙 → 代管键冲突 → reward 数值面 → 日志追加 → 原子写），「两次锁之间他分支提交」
+的 biz 回退 / 审计混入窗口结构性
+消除。分派：apply/rollback 恒提交（执行必入账）；observe 更新缝仅 o′ 有变才提交
+（零日志零计步，域必调 set——未 set 即返回 = 「先验更新未提交」）；finish 壳侧缝
+（无 set，锁内盘上重读）；abandon 无 set 壳侧（过渡保留面——其取锁前读盘窗口不在
+消除面）。日志条目的 action/params/r 自
+壳操作上下文 stamp，record 只携归因开放槽（撞代管键 fail-loud）。
+_Avoid_: StepResult（#245 转移返回值形态，#260 退役）；last_action（首评草案字段，#260 裁定集 2 退役——壳上下文单源 stamp 取代）；「转移返回值提交」
 
 ### 数据清洗子系统（Clean）
 

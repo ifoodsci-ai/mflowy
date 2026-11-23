@@ -31,7 +31,7 @@ uv run mflowy --help                # CLI 分组工具清单；<tool> -h 看全�
 
 ## DDD分层
 
-三层与七 distribution 对位（票面投影）：**应用层**（工具面与入口）← **领域层**（业务语义）← **驱动层**（基座与基础设施）——依赖方向不变量同源（单向向上、内核零域感知，机器面 = `tests/test_workspace.py`）。设计对位：领域居中、上层组合下层、基础设施零领域感知——POMDP 倒置（#245–#247，合同 = #226 2026-11-19 裁定集）即此对齐的兑现：`Handler[S,P]` 领域接口、`POMDPSession` 应用壳。
+三层与七 distribution 对位（票面投影）：**应用层**（工具面与入口）← **领域层**（业务语义）← **驱动层**（基座与基础设施）——依赖方向不变量同源（单向向上、内核零域感知，机器面 = `tests/test_workspace.py`）。设计对位：领域居中、上层组合下层、基础设施零领域感知——POMDP 倒置（#245–#247，合同 = #226 2026-11-19 裁定集 + #260 裁定集）即此对齐的兑现：`Handler[S,P]` 领域接口、`POMDPSession` 应用壳。
 
 uv workspace 七 distribution（PEP 420 namespace，版本锁步，`tests/test_workspace.py` 断言）。单一安装形态（#243）：mflowy-app 硬带三域包——装 mflowy 即全词表（CLI 即能力面）；唯一 extra `[local]`（model 包本地建模重栈，[deep] 真合并），`[mcp]` 已随 MCP server 退役删除、不设 [app] extra。
 
@@ -41,7 +41,7 @@ uv workspace 七 distribution（PEP 420 namespace，版本锁步，`tests/test_w
 | 领域 | data | `packages/builtin_plugins/data/mflowy/data/` | 清洗 POMDP 动作域（load/statistic/detect/clean/plot + CleanPrior 先验分级 + 缺陷封闭枚举/Finding 契约 + 路由提示表） |
 | 领域 | model | `packages/builtin_plugins/model/mflowy/model/` | 建模 POMDP 动作域（x_y/cv/x_transformer/model + plot——cv 族 = split 参数构建/load 引用加载；run_hpo/final_train_test 计算动作全形态经 provider（local 不直调）——submitted 机械住 `session_remote`：拉日志/zip 解包/查询/study 采用/本地镜像）+ JobProvider + diagnose/report 观察面 |
 | 领域 | bo | `packages/builtin_plugins/bo/mflowy/bo/` | 贝叶斯优化推荐工作流域（**非 POMDP 会话**，#177——agent 工具工作流 + study sqlite db）：六工具 + BOCard 契约 + 学习信号 + search_input 节点（自 model 真迁移，#175） |
-| 驱动 | driver | `packages/driver/mflowy/driver/` | YAML→DAG 编译调度、@node/@edge 插件 SDK、POMDP 会话基座（`pomdp` 契约——Observation[S,P] 泛型四件 o.prior/o.biz/o.actions/o.validation + `Handler[S,P]` 领域接口（#226 2026-11-19 倒置裁定集，#245 doubles-only：state/transition/rollback/settle + actions 声明，Action/StepResult[S]/Settlement 契约类型）+ Handle 六操作（过渡保留至 #246/#247 两域搬迁）；`POMDPSession[S,P]` 壳双模——Handler 模式服务面 = 壳（声明查表计步/commit 缝 = 转移返回→log.append r 代 stamp→原子写/recent_decisions·actions 均不落盘 load 组装（真源 = 日志尾/当前 Handler.actions 声明——词表恒新）/框架盘面两件+锁、零 mlflow）/legacy ctx 面经 counts_step 谓词与 actions_projector 钩子（单源计步/失败吃步（#225）/盘上 memo/补 r 机制/会话目录提交锁（并行分支键控合并，#218））） |
+| 驱动 | driver | `packages/driver/mflowy/driver/` | YAML→DAG 编译调度、@node/@edge 插件 SDK、POMDP 会话基座（`pomdp` 契约——Observation[S,P] 泛型四件 o.prior/o.biz/o.actions/o.validation + `Handler[S,P]` 领域接口（#226 2026-11-19 倒置裁定集，#245 doubles-only + #260 缝收敛：state/transition/rollback/settle + actions 声明，入参 = 能力视图 `ObservationManager[S,P]`（read/lock——壳透传 self），Action/Settlement/`SetObservationCallback` 契约类型——StepResult 退役）+ Handle 六操作（过渡保留至 #246/#247 两域搬迁）；`POMDPSession[S,P]` 壳双模——Handler 模式服务面 = 壳（声明查表计步/契内 commit 缝 = 域 lock() 内 set(o′)→终态门复检→冻结牙→代管键冲突→reward 数值面→log.append（action/params/r 壳上下文 stamp 单源）→原子写，单锁贯穿域合并与框架记账——并行分支 biz 回退/审计混入窗口结构性消除；分派 = apply/rollback 恒提交、observe 仅 o′ 有变才提交（先验 staging 先于检测，域必 set）、finish 壳侧缝（abandon 无 set 壳侧）；预算门 = 预门 only；缝位守卫（严格性五件 + observe 缝必 set）拒绝恒免费、域自抛未 set = 失败吃步/recent_decisions·actions 均不落盘 load 组装（真源 = 日志尾/当前 Handler.actions 声明——词表恒新）/框架盘面两件+锁、零 mlflow）/legacy ctx 面经 counts_step 谓词与 actions_projector 钩子（单源计步/失败吃步（#225）/盘上 memo/补 r 机制/会话目录提交锁（并行分支键控合并，#218））） |
 | 驱动 | utils | `packages/utils/mflowy/utils/` | mlflow seam、OAuth 2.1 客户端（login/token 库）、脚本安全扫描、capture/path/logging/jinja |
 
 依赖方向保持单向：utils ← driver ← data ← model ← bo ← app（内核零域感知、两 POMDP 域隔离、bo 工作流域居 model 之后、app 硬依赖三域包——`tests/test_workspace.py` 断言，改动 import 保持全绿）。模块内相对导入、跨模块绝对导入。

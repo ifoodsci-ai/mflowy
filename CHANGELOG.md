@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### POMDP 倒置基座扩展——ObservationManager 能力视图 + set(o′) 契内 commit 缝（#260，doubles-only，BREAKING）
+
+#226 倒置裁定集未覆盖的**并行分支 biz 一致性**（合同面真源 = #260 裁定集评论）：
+键控合并只合框架知道交换律的字段（steps / 决策日志 / 终态旗），biz 无框架级合并
+规则——转移/observe 慢面在锁外，推导期间他分支提交，commit 整写 biz 即回退他分支
+的转移历史面。本版把提交收编进域的单次锁获取（doubles-only——两域实体搬迁归
+#246 data 先行作契约探针 / #247；legacy ctx 面零改动过渡保留）。
+
+- **`Handler` 协议签名变更（BREAKING）**：入参自裸可变 `o` 收窄为能力视图
+  `ObservationManager[S, P]`（`POMDPSession` 透传 self——`read()` 锁外快照读 /
+  `lock()` 产出 `(o, set)`）；`transition(mgr, action, params)` / `rollback(mgr)`
+  返回 None、状态更新经 `lock()` 内的 `set(o′, *, reward=None, record=None)`
+  （`SetObservationCallback`——单一显式 commit 点、全载荷）；`settle(mgr)` 只读；
+  `state()` 双缝 = 开局 `state(prior)` 推导 S₀（裸 prior）/ observe 更新
+  `state(prior, mgr)`。**`StepResult[S]` 退役**
+- **契内 commit 缝（BREAKING 行为面）**：单次锁获取贯穿域合并与框架记账——域
+  `set(o′)` → 守卫全先于日志追加（终态门复检 → 先验冻结牙（#245 同一颗牙迁居
+  缝位）→ 代管键冲突 / reward 数值面）→ `log.append` → 原子写；「转移返回 →
+  另一次锁 → commit」两锁之间他分支提交的 biz 回退与审计
+  混入窗口结构性消除。转移体 = `read()`（锁外慢面——只吃 prior + 不可变工件
+  指针）→ `lock()`（盘上 fresh 合并）→ `set`
+- **日志条目自壳操作上下文 stamp（BREAKING 日志格式）**：成功
+  `{action, params, r, **record}`、失败 `{action, params, failed, r: None, steps,
+  budget_left, note}`——params 双路入条目；`record` 撞 action/params/r 代管键
+  fail-loud（域体不再自带 action/params）；params 于受理时快照（域转移内改写
+  入参不污染审计）。o 契约零新增字段（首评草案 `last_action` 退役——审计单源 =
+  壳上下文）
+- **分派表**：apply/rollback 恒提交 + 入账 + 计步动作 +1（执行必入账——noop 凭
+  reward=0 入账）；observe 更新缝仅 o′ 有变才提交（零日志零计步；入参 prior 由壳
+  stage 进 o′ 且先于变更检测——先验更新恒计为变更；不吃 reward/record；域正常
+  返回而未 set = 「先验更新未提交」fail-loud——改卡点唯一，先验更新不得静默
+  丢弃）；finish 壳侧缝（无 set——锁内盘上重读，biz 恒盘上现值：消 settle 窗口
+  的整写回退）；abandon 分派不变（无 set 壳侧，属过渡保留面）
+- **守卫（全 fail-loud，拒绝恒免费零日志）**：终态门 set 复检强制拒绝（un-finish
+  race 修复——转移不能提交进已收局/已弃局会话）；严格性五件（① 改锁内 o 未 set
+  退出 lock = 变更未提交 / ② 单锁二次 set / ③ observe 模式 set 带 reward·record /
+  ④ transition 正常返回而全程未 set = 转移未提交 / ⑤ 同实例同操作嵌套二次
+  lock）；set 回调有效性绑定在开锁上下文（带出 with 体或吞拒绝后调用均拒绝——
+  无锁提交不可达）；`lock()` 无活跃操作上下文即 fail-loud（settle 开不出提交
+  缝）；先验冻结牙盘上先行——操作期间先验被并行 observe 更新即拒（域拿锁外旧
+  读数构造的 o′ 不得把旧 prior 写回）；reward 严格数值面（bool/str 不冒充奖励）；
+  一次尝试至多一次 set 调用（② 按字面——首次被拒亦不重试，修正载荷后重新
+  apply）；① 按锁判（同操作的第二把锁内改 o 未 set 同样拒绝）
+- **预算门 = 预门 only**：撤销 set 时预算复检——延迟扣减下拒绝成功的转移 = 浪费 +
+  零审计 + 诱发重试环；set 提交 steps = 盘上 + 1 可超 max（上界 = max + 并行分支
+  数），`budget_left` 允许负值
+- **失败路径**：域自抛异常且未 set = 失败吃步（计步动作 steps+1 + 失败条目）；
+  set 后抛不追加第二条（该 commit 已成立）；判据 = 本操作是否 set（原「日志长度
+  已增长即免记」启发式退役——并行分支的提交不再吞掉本分支的失败审计）
+- **文档同频**：CONTEXT.md 收「能力视图（ObservationManager）」「提交缝（set(o′)
+  缝）」（StepResult / last_action 入禁用别名）+ driver README 会话 SDK 节 +
+  AGENTS.md driver 行
+
 ### 债清理批次二（#254/#255/#257/#258）
 
 - **镜像测试补齐×4（#254）**：numerical_binner / log_prediction / hash_encoder /
