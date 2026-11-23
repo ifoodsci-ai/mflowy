@@ -17,11 +17,11 @@ help:
 	@echo "  make fmt              运行 ruff 格式化"
 	@echo "  make precommit        安装 pre-commit 钩子（commit 时自动 lint + UT）"
 	@echo "  make clean            清理临时文件"
-	@echo "  make e2e              三入口分发冒烟（CLI/stdio 真实进程 + diabetes 全链，发布前人肉跑）"
-	@echo "  make e2e-bench        六基准冒烟门（iris/digits/titanic + 工业三链 + 分类会话链 + 应用面三工具，判据含指标下限）"
+	@echo "  make e2e              CLI 冒烟（--help 发现面 + 旗标调用 + 本地工具冒烟；业务流程门禁见 e2e-bench/e2e-remote）"
+	@echo "  make e2e-bench        六基准冒烟门（iris/digits/titanic + 工业三链 + 分类会话链 + 应用面两工具，判据含指标下限）"
 	@echo "  make bo-bench         BO 推荐质量合成基准门（6 族×场景×臂×25 种子，G1–G5——#193/#231，人肉门）"
 	@echo "  make e2e-remote       S0/S1 平台契约回归（remote 系列 PR 门禁，需本地 k3s dev 集群）"
-	@echo "  make e2e-remote-tools  S2+ 工具面门禁（MCP stdio 通道，需已登录 + k3s 集群）"
+	@echo "  make e2e-remote-tools  S2+ 工具面门禁（CLI 真实通道 #243，需已登录 + k3s 集群）"
 	@echo "  make ui [P=]          启动 MLflow UI 查看实验记录"
 	@echo ""
 	@echo "镜像覆盖（可选，tag 缺省 = 版本钉 training-job:\$$(WHL_VERSION)，latest 已退役）:"
@@ -142,29 +142,9 @@ e2e-remote:
 e2e-remote-tools:
 	uv run python scripts/_e2e_remote_tools.py
 
+# e2e = CLI 冒烟面（发现面 + 旗标调用 + 本地工具冒烟）——业务流程验证归 e2e-bench（六链
+# 指标下限）与 e2e-remote（平台契约）；diabetes 全链段已随 #249 裁定退役（覆盖由 bench 承接）
 e2e: e2e-info e2e-statistic e2e-cli
-	@set -e; \
-	stage=$$(mktemp -d /tmp/mflowy_e2e_stage_XXXXXX); \
-	trap 'rm -rf "$$stage"' EXIT; \
-	export MLFLOW_TRACKING_URI="$${MLFLOW_TRACKING_URI:-$(E2E_TRACKING)}"; \
-	uv run --extra local mflowy modeling --kwargs-json "$$($(PAYLOAD) "$(DIABETES_STEPS)" --stage "$$stage" 'name=糖尿病多模型对比' 'desc=standard_scaler → cv(8:1:1) → XGBoost/LightGBM/CatBoost/RF/MLP')"; \
-	out=$$(uv run python scripts/_e2e_gen.py); \
-	exp_id=$$(printf '%s\n' "$$out" | sed -n 1p); \
-	run_id=$$(printf '%s\n' "$$out" | sed -n 2p | cut -d= -f2); \
-	echo "== mlflow 查询（experiment=$$exp_id, MLP=$$run_id；观察面 = get_experiment/get_run，ec0ad1f7 双工具收敛后形态）=="; \
-	uv run mflowy get_experiment --experiment-id "$$exp_id" --filter-steps '["model__MLP"]' --max-results 3; \
-	uv run mflowy get_run --run-id "$$run_id"; \
-	echo "== SHAP 解释（MLP=$$run_id）=="; \
-	uv run --extra local mflowy explanation --kwargs-json "$$($(PAYLOAD) "$(DIABETES_STEPS)" --stage "$$stage" "model=$$run_id" 'name=糖尿病 SHAP 解释' 'desc=MLP SHAP 全量样本')"; \
-	echo "== 预测（全量 X 442 行，行数断言）=="; \
-	pred=$$(uv run --extra local mflowy predict --kwargs-json '{"data": "'$$stage/diabetes.py:load_X'", "model": "'$$run_id'"}' 2>&1); \
-	printf '%s\n' "$$pred" | tail -3; \
-	printf '%s\n' "$$pred" | grep -q 'Predicted: 442 rows' || { echo 'FAIL: predict 输出缺 "Predicted: 442 rows"'; exit 1; }; \
-	echo "== 逆向设计（target minimize, 200 trials，trials/best 断言）=="; \
-	inv=$$(uv run --extra local mflowy inverse_optimization --kwargs-json '{"data": "'$$stage/diabetes.py:load_X'", "model": "'$$run_id'", "direction": {"target": "minimize"}, "n_trials": 200}' 2>&1); \
-	printf '%s\n' "$$inv" | grep -E 'complete trials|^best ' ; \
-	printf '%s\n' "$$inv" | grep -q 'complete trials' || { echo 'FAIL: inverse 输出缺 trials 计数'; exit 1; }; \
-	printf '%s\n' "$$inv" | grep -q '^best ' || { echo 'FAIL: inverse 输出缺 best 行'; exit 1; }
 
 # 启动 MLflow UI
 DB_PATH := $(HOME)/.mflowy/mlflow.db
