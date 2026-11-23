@@ -9,6 +9,7 @@ import 门面"的隐式次序；两域 plot 包各自 re-export 本模块完成�
 from __future__ import annotations
 
 import logging
+import os
 
 import matplotlib
 
@@ -19,6 +20,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 
+from .settings import read_key
+
 logger = logging.getLogger(__name__)
 
 # 字体常量
@@ -28,6 +31,29 @@ SANS_SERIF = ["Arimo", "Noto Sans CJK SC"]
 SERIF = ["Tinos", "Noto Serif CJK SC"]
 FONT_GROUPS = {"arial_heiti": SANS_SERIF, "times_songti": SERIF}
 DPI = 600
+
+# 字体组全局设置的环境变量名（settings.json env 键下同名——键名对齐环境变量名）
+ENV_PLOT_FONT_GROUP = "MFLOWY_PLOT_FONT_GROUP"
+
+
+def apply_font_group() -> None:
+    """字体组全局设置（matplotlib rcParams）单源应用点（#256）。
+
+    解析序：环境变量 ``MFLOWY_PLOT_FONT_GROUP`` > ``~/.mflowy/settings.json``
+    的 ``env`` 键（键名对齐环境变量名）> 缺省 arial_heiti。未知值 fail-loud
+    （候选清单）——font_group 原为 log_plot 私有参数、未知值静默回退属
+    红线 1 违例，随本设置退役为全局配置。
+    """
+    raw = os.environ.get(ENV_PLOT_FONT_GROUP)
+    if raw is None:
+        env_cfg = read_key("env")
+        raw = env_cfg.get(ENV_PLOT_FONT_GROUP) if isinstance(env_cfg, dict) else None
+    fonts = SANS_SERIF if raw is None else FONT_GROUPS.get(raw)
+    if fonts is None:
+        raise ValueError(
+            f"未知字体组 {raw!r}——候选 {sorted(FONT_GROUPS)}（环境变量 {ENV_PLOT_FONT_GROUP} 或 settings.json env 键）"
+        )
+    plt.rcParams["font.family"] = fonts
 
 
 # Okabe-Ito 色盲友好调色板

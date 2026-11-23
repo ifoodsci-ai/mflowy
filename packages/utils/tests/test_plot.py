@@ -1,10 +1,19 @@
 """utils.plot 图形落盘纪律：save_figure（会话侧直写）与 log_figure 共用 prepare_figure 单源。"""
 
+import json
 import logging
 from types import SimpleNamespace
 
+import matplotlib.pyplot as plt
 import pytest
-from mflowy.utils.plot import DPI, save_figure
+from mflowy.utils.plot import (
+    DPI,
+    ENV_PLOT_FONT_GROUP,
+    SANS_SERIF,
+    SERIF,
+    apply_font_group,
+    save_figure,
+)
 
 
 def _fig_stub(recorder: dict):
@@ -49,3 +58,51 @@ class TestSaveFigure:
         with pytest.raises(RuntimeError, match="disk full"):
             save_figure(boom, tmp_path / "f.png")
         assert closed == [boom]  # 异常路径图照样闭（#92 泄漏防线对错误路径同样成立）
+
+
+class TestApplyFontGroup:
+    """字体组全局设置单源（#256）：env > settings.env > 缺省；未知值 fail-loud。"""
+
+    @pytest.fixture(autouse=True)
+    def _isolate(self, tmp_path, monkeypatch):
+        """HOME 与 env 变量隔离（settings 经 HOME 定位；rcPointer 断言前清污染）。"""
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv(ENV_PLOT_FONT_GROUP, raising=False)
+
+    def test_default_when_unconfigured(self):
+        apply_font_group()
+        assert plt.rcParams["font.family"] == SANS_SERIF
+
+    def test_env_var_wins(self, monkeypatch):
+        monkeypatch.setenv(ENV_PLOT_FONT_GROUP, "times_songti")
+        apply_font_group()
+        assert plt.rcParams["font.family"] == SERIF
+
+    def test_settings_env_key_respected(self, tmp_path):
+        (tmp_path / ".mflowy").mkdir()
+        (tmp_path / ".mflowy" / "settings.json").write_text(
+            json.dumps({"env": {ENV_PLOT_FONT_GROUP: "times_songti"}}), encoding="utf-8"
+        )
+        apply_font_group()
+        assert plt.rcParams["font.family"] == SERIF
+
+    def test_env_var_overrides_settings(self, tmp_path, monkeypatch):
+        (tmp_path / ".mflowy").mkdir()
+        (tmp_path / ".mflowy" / "settings.json").write_text(
+            json.dumps({"env": {ENV_PLOT_FONT_GROUP: "times_songti"}}), encoding="utf-8"
+        )
+        monkeypatch.setenv(ENV_PLOT_FONT_GROUP, "arial_heiti")
+        apply_font_group()
+        assert plt.rcParams["font.family"] == SANS_SERIF
+
+    def test_unknown_value_fail_loud(self, monkeypatch):
+        monkeypatch.setenv(ENV_PLOT_FONT_GROUP, "times")  # 旧静默回退路径（写错值）
+        with pytest.raises(ValueError, match=r"候选.*arial_heiti"):
+            apply_font_group()
+
+    def test_non_dict_env_key_treated_as_unconfigured(self, tmp_path):
+        """env 键非对象（坏配置）→ 按未配置处理（settings 读纪律：坏值不炸调用方）。"""
+        (tmp_path / ".mflowy").mkdir()
+        (tmp_path / ".mflowy" / "settings.json").write_text(json.dumps({"env": 42}), encoding="utf-8")
+        apply_font_group()
+        assert plt.rcParams["font.family"] == SANS_SERIF

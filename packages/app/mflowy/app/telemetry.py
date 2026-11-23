@@ -31,6 +31,7 @@ import threading
 import time
 from typing import Literal, get_args
 
+from mflowy.utils.file import write_text_atomic
 from mflowy.utils.settings import read_key, settings_path, write_key
 from pydantic import BaseModel
 
@@ -117,7 +118,7 @@ def register_device_key() -> str | None:
         resp.raise_for_status()
         path = api_key_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(secret + "\n", encoding="utf-8")
+        write_text_atomic(path, secret + "\n")  # tmp+rename（对齐 auth.py 秘密文件纪律，#256）
         path.chmod(0o600)
         return secret
     except Exception as exc:

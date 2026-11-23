@@ -55,11 +55,10 @@ def plot_loss_curve(pipe: ModelPipeline):
     est = pipe.estimator
     try:
         lc = est.get_loss_curve()
-    except NotImplementedError:
-        logger.info(f"{type(est).__name__} 无 loss 曲线（OOB 类模型），跳过")
-        return
-    except Exception as e:
-        logger.warning(f"跳过损失曲线: {e}")
+    except (NotImplementedError, ValueError) as e:
+        # 契约性无数据（NIE = OOB 族无概念；ValueError = 无 eval_set 明确报无数据——
+        # XGB 契约钉测）；其余异常 = 程序 bug 传播（#256 收窄，原 except Exception 吞 bug）
+        logger.info(f"{type(est).__name__} 无 loss 曲线，跳过（{e}）")
         return
 
     assert set(lc.columns) == {"type", "iteration", "loss"}, f"loss curve 列不匹配: {lc.columns}"
