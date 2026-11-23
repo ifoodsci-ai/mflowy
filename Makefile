@@ -47,8 +47,11 @@ test-cov:
 typecheck:
 	uv run pyright
 
-# 构建 wheel（workspace 五 distribution 锁步，uvx 分发产物 + 镜像构建输入）
+# 构建 wheel（workspace 七 distribution 锁步，uvx 分发产物 + 镜像构建输入）。
+# 先清理再构建：dist/ 残留旧 wheel 会被 Dockerfile 盲装进镜像（#252——本地 make build
+# → k3s 流程曾把退役 mflowy-mcp 烧进测试镜像），清空防跨版本累积
 build-whl:
+	rm -f dist/*.whl
 	uv build --all --wheel -o dist/
 
 # wheel 版本（pyproject.toml 单一来源，注入 Dockerfile ARG VERSION；提取件与 e2e 驱动共享）
