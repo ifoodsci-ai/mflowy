@@ -68,7 +68,8 @@ class FakeHandler:
     ``settle_opens_lock``（settle 内开锁——只读能力面无提交缝）；
     ``rollback_skips_set``（rollback 未 set）；``tampers_validation``（域改
     validation——引擎事实壳取盘上现值，域改写不生效）；``rederive_tag``（分级面
-    尾标——派生面变而先验未变的重推导素材）。
+    尾标——派生面变而先验未变的重推导素材）；``stale_merge``（合并基底取慢面
+    陈旧快照而非锁内 fresh o——域侧前提反例）。
     """
 
     def __init__(self) -> None:
@@ -84,6 +85,8 @@ class FakeHandler:
         self.rollback_skips_set = False
         self.tampers_validation = False
         self.rederive_tag = ""  # 分级面尾标——模拟重推导读到新工件（派生面变而先验未变）
+        self.stale_merge = False  # 域侧反例：拿慢面陈旧快照做合并基底（机械合并前提的反面素材）
+        self.mutates_params = False  # 转移内改写入参 params（剥元数据键）——审计快照的鉴别面
         self.on_transition_slow: Callable[[], Any] | None = None
         self.on_in_lock: Callable[[], Any] | None = None
         self.on_settle: Callable[[], Any] | None = None
@@ -127,6 +130,8 @@ class FakeHandler:
         *args: Any,
         **kwargs: Any,
     ) -> None:
+        if self.mutates_params and isinstance(params, dict):
+            params.pop("load", None)  # 域侧惯例：剥寻址元数据键（data 域 apply 同形）——成败两路同形
         snap = mgr.read()  # 锁外快照读——慢面输入源（只吃 prior 与不可变量）
         seen_v = snap.biz.v  # 慢面锚到的旧游标：仅入 record（审计素材），不进合并面
         if self.on_transition_slow is not None:
@@ -148,6 +153,7 @@ class FakeHandler:
         else:
             assert action == "bump"
             side = (params or {}).get("side", "left")
+            reward = 0.5 if side == "left" else 0.25  # 分支专属奖励——审计混入的鉴别面
             record: dict[str, Any] = {"side": side, "seen_v": seen_v}
             if self.record_collision is not None:
                 record[self.record_collision] = "rogue"
@@ -164,20 +170,21 @@ class FakeHandler:
                 if self.tampers_validation:  # 契约负例：引擎事实域改不生效
                     o.validation.steps = 99
                     o.validation.finished = True
+                base = snap if self.stale_merge else o  # 合并基底 = 锁内盘上 fresh o（反例 = 慢面陈旧快照）
                 o.biz = Biz(
-                    v=o.biz.v + 1,
-                    graded=o.biz.graded,
-                    left=o.biz.left + (1 if side == "left" else 0),
-                    right=o.biz.right + (1 if side == "right" else 0),
+                    v=base.biz.v + 1,
+                    graded=base.biz.graded,
+                    left=base.biz.left + (1 if side == "left" else 0),
+                    right=base.biz.right + (1 if side == "right" else 0),
                 )
                 if self.violation != "exit_without_set":
-                    set(o, reward=0.5, record=record)
+                    set(o, reward=reward, record=record)
                 if self.violation == "double_set":
-                    set(o, reward=0.5, record=record)
+                    set(o, reward=reward, record=record)
             if self.violation == "set_then_raise":
                 raise RuntimeError("收尾崩")
             if self.violation == "stale_set":
-                set(o, reward=0.5)  # 锁已释放——回调带出 with 体
+                set(o, reward=reward)  # 锁已释放——回调带出 with 体
 
     def rollback(self, mgr: ObservationManager[Biz, Prior], *args: Any, **kwargs: Any) -> None:
         if self.rollback_raises:
@@ -360,6 +367,20 @@ class TestApplyTransition:
         assert o.biz.graded == {"missing": "g:high"}
         assert o.validation.steps == 1 and o.validation.reward == 0.5
         assert _log_lines(ss) == [{"side": "left", "seen_v": 0, "action": "bump", "params": {"side": "left"}, "r": 0.5}]
+
+    def test_log_params_snapshot_at_acceptance(self, tmp_path):
+        """params 受理即快照：域转移内改写入参 params（如剥元数据键）不污染审计——
+        日志条目记 agent 递交的载荷（壳上下文单源，#260 裁定集 2）。成功与失败两路同源。"""
+        h = FakeHandler()
+        h.mutates_params = True
+        ss = _start(tmp_path, h)
+        ss.apply("bump", {"side": "left", "load": "v0.parquet"})
+        h.fail_actions = {"bump"}
+        with pytest.raises(RuntimeError, match="动作过激"):
+            ss.apply("bump", {"side": "right", "load": "v1.parquet"})
+        recs = _log_lines(ss)
+        assert recs[0]["params"] == {"side": "left", "load": "v0.parquet"}
+        assert recs[1]["params"] == {"side": "right", "load": "v1.parquet"}  # 失败条目同源
 
     def test_step_accounting_by_declaration_lookup(self, tmp_path):
         """③ 声明查表计步：noop/bump/tamper 计步、peek 免费（Action.counts_step）；
@@ -960,3 +981,68 @@ class TestObserveDispatch:
         o = ss.observe(Prior(severity={"missing": "high"}))
         assert (o.validation.steps, o.validation.finished, o.validation.reward) == (1, False, 0.5)
         assert o.biz.graded == {"missing": "g:high"}  # 派生键照常重推导
+
+
+class TestInterleavedTransitions:
+    """b1/b2 transition 交错 + 锁内 set（#260 裁定集 2/15–17）：无 biz 回退、无审计混入。"""
+
+    def test_disjoint_keys_merge_and_audit_stays_per_branch(self, tmp_path):
+        """b1.read → b2 完整提交（transition + 锁内 set）→ b1.transition → b1 锁内 set：
+        不相交双键各自落盘、v 自盘上 fresh 值推进（零回退、零丢更新）；两条审计各
+        stamp 本分支的 action/params/r/record（零混入）。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.apply("bump", {"side": "right"})
+        ss_a.apply("bump", {"side": "left"})
+        o = _reopen(ss_a).observation
+        assert (o.biz.v, o.biz.left, o.biz.right) == (2, 1, 1) and o.validation.steps == 2
+        assert _log_lines(ss_a) == [
+            {"side": "right", "seen_v": 0, "action": "bump", "params": {"side": "right"}, "r": 0.25},
+            {"side": "left", "seen_v": 0, "action": "bump", "params": {"side": "left"}, "r": 0.5},
+        ]
+
+    def test_stale_merge_is_domain_side_premise_not_framework_check(self, tmp_path):
+        """机械合并是域侧前提（裁定集 16——框架不设键冲突检测）：域若拿慢面陈旧快照
+        整写 biz（无视锁内 fresh o），他分支的更新即静默丢失——锁内 fresh o 是唯一
+        正确合并基底；引擎事实面（steps 键控合并）不受域侧违规影响。"""
+        h_a = FakeHandler()
+        h_a.stale_merge = True
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.apply("bump", {"side": "right"})
+        ss_a.apply("bump", {"side": "left"})
+        o = _reopen(ss_a).observation
+        assert (o.biz.v, o.biz.left, o.biz.right) == (1, 1, 0)  # B 的 v/right 被陈旧整写回退
+        assert o.validation.steps == 2  # steps 仍自盘上推进
+
+    def test_prior_updated_during_transition_rejects_stale_commit(self, tmp_path):
+        """检测牙 × 并行先验更新：转移慢面期间他分支 observe 改卡——本转移基于旧先验
+        推导（推导输入 prior 已陈旧），锁内 set 被拒且恒免费；先验不回退，基于新先验
+        重试即可。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.observe(Prior(target="z"))
+        with pytest.raises(ValueError, match="并行更新"):
+            ss_a.apply("bump")
+        assert _log_lines(ss_a) == []
+        o = _reopen(ss_a).observation
+        assert o.prior is not None and o.prior.target == "z" and o.validation.steps == 0
+        assert ss_a.apply("bump").validation.steps == 1  # 基于新先验重试可用
+
+    def test_steps_merge_from_disk_not_from_lock_entry_snapshot(self, tmp_path):
+        """键控合并取盘上事实（非锁入场所发 o）：取锁后、set 前另有实例嵌套提交
+        （目录级锁进程内可重入）——本分支 steps 仍 = 盘上 + 1，两条审计俱在。
+        （biz 合并基底 = 锁内所发 o 是域侧前提，此处只钉引擎事实面。）"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_in_lock = lambda: ss_b.apply("bump", {"side": "right"})
+        ss_a.apply("bump", {"side": "left"})
+        o = _reopen(ss_a).observation
+        assert o.validation.steps == 2
+        assert [(r["action"], r["params"]) for r in _log_lines(ss_a)] == [
+            ("bump", {"side": "right"}),
+            ("bump", {"side": "left"}),
+        ]

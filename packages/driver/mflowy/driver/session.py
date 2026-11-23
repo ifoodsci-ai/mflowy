@@ -711,7 +711,11 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
         if spec.counts_step and o.validation.steps >= o.validation.max_steps:
             raise RuntimeError(f"预算耗尽（max_steps={o.validation.max_steps}）：请 rollback 或 finish")
         op = _Operation[P](
-            mode="apply", action=action, params=params, counted=spec.counts_step, prior_before=_canonical(o.prior)
+            mode="apply",
+            action=action,
+            params=dict(params) if params is not None else None,  # 受理即快照——域改写入参不污染审计
+            counted=spec.counts_step,
+            prior_before=_canonical(o.prior),
         )
         self._ops.append(op)
         try:
