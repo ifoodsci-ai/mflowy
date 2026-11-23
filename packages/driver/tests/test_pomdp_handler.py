@@ -418,6 +418,14 @@ class TestApplyTransition:
         assert o.biz.graded == {"missing": "g:high"}
         assert o.validation.steps == 1 and o.validation.reward == 0.5
         assert _log_lines(ss) == [{"side": "left", "seen_v": 0, "action": "bump", "params": {"side": "left"}, "r": 0.5}]
+        disk = json.loads((ss.dir / OBSERVATION_FILE).read_text(encoding="utf-8"))
+        assert sorted(disk) == ["biz", "prior", "validation"] and sorted(disk["validation"]) == [
+            "abandoned",
+            "finished",
+            "max_steps",
+            "reward",
+            "steps",
+        ]  # o 契约零新增字段——last_action 退役（#260 裁定集 2）：action/params 只走日志条目
 
     def test_log_params_snapshot_at_acceptance(self, tmp_path):
         """params 受理即快照：域转移内改写入参 params（如剥元数据键）不污染审计——
