@@ -354,6 +354,15 @@ def test_ensure_access_token_concurrent_refresh_single_network_call(monkeypatch,
         return rotated
 
     monkeypatch.setattr(auth, "_http_json", _http_json)
+    # 锁抵达确定性化（#258，原固定 sleep 0.3）：t2 抵达锁竞争 = _lock_acquire 第 2 次尝试
+    acquire_attempts: list[int] = []
+    _orig_acquire = auth._lock_acquire
+
+    def _counting_acquire(fd: int):
+        acquire_attempts.append(fd)
+        return _orig_acquire(fd)
+
+    monkeypatch.setattr(auth, "_lock_acquire", _counting_acquire)
     results: list[str] = []
     errors: list[BaseException] = []
 
@@ -366,7 +375,10 @@ def test_ensure_access_token_concurrent_refresh_single_network_call(monkeypatch,
     t1, t2 = threading.Thread(target=_worker), threading.Thread(target=_worker)
     t1.start()
     t2.start()
-    time.sleep(0.3)  # 两线程都撞上过期分支/锁窗口
+    deadline = time.monotonic() + 10
+    while len(acquire_attempts) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(acquire_attempts) >= 2, "并发线程未抵达锁竞争窗口（10s 内无第二次锁尝试）"
     gate.set()
     t1.join(timeout=10)
     t2.join(timeout=10)

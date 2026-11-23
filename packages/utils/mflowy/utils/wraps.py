@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import threading
 from functools import wraps
 
@@ -47,48 +46,5 @@ def synchronized_once(lock=None):
             return result
 
         return wrapper
-
-    return decorator
-
-
-def silence(except_func=None, finally_func=None):
-    """捕获异常并交给 except_func(e)，finally_func 无论成败都执行。
-
-    Args:
-        except_func: 异常回调（参数为异常对象），不传则静默吞掉
-        finally_func: 无参收尾回调（成功/失败都执行）
-
-    同步与异步函数均可装饰（按 iscoroutinefunction 分派 wrapper，异步异常在 await 阶段捕获）。
-    """
-
-    def decorator(func):
-        if inspect.iscoroutinefunction(func):
-
-            @wraps(func)
-            async def async_wrapper(*args, **kwargs):
-                try:
-                    return await func(*args, **kwargs)  # 必须 await
-                except Exception as e:
-                    if except_func:
-                        except_func(e)
-                finally:
-                    if finally_func:
-                        finally_func()
-
-            return async_wrapper
-        else:
-
-            @wraps(func)
-            def wrapper(*args, **kwargs):
-                try:
-                    return func(*args, **kwargs)
-                except Exception as e:
-                    if except_func:
-                        except_func(e)
-                finally:
-                    if finally_func:
-                        finally_func()
-
-            return wrapper
 
     return decorator
