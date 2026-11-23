@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 债清理批次二（#254/#255/#257/#258）
+
+- **镜像测试补齐×4（#254）**：numerical_binner / log_prediction / hash_encoder /
+  ordinal_encoder 四文件补齐（27.3%→全覆盖）——并钉出修复两处生产缺陷：
+  binner `strategy="custom"` 默认标签数越界（transform 期必崩）、
+  `ordinal_encoder(handle_unknown="error")` 构造期 TypeError（宣传参数面实际不可用）
+- **压制纪律收口（#255）**：裸 `# type: ignore`×4 补 `[规则码]`+中文理由；
+  mypy 专用码×2 删除（pyright 门下纯死码）；无理由×3 补理由
+- **死代码清偿（#257）**：`silence` 装饰器（生产零消费 + 默认吞异常陷阱）、
+  `utils.py`（get_timestamp 零引用）、`packages/mcp/` 字节码死壳——三处删除
+- **仓库卫生（#258）**：`.gitignore` 补 `.ipynb_checkpoints/`/`.kaggle/` 目录级 +
+  假模板注释修正；test_auth 撞锁窗口固定 sleep → `_lock_acquire` 计数确定性等待；
+  Tracking 缝补 `run_node_tag` 读面——`step_options` 裸 run_id 解析不再直用
+  `mlflow.get_run`（测试从 patch 真身收敛到缝播种）
+
 ### 债清理批次一（#249/#252/#253/#256）
 
 - **e2e 门禁收口（#249）**：`make e2e` 定位收窄为 CLI 冒烟面（e2e-info +
