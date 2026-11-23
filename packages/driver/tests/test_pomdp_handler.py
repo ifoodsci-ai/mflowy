@@ -689,7 +689,9 @@ class TestRollbackFinishAbandon:
             "reason": "改协议重开",
             "steps": 0,
         }
+        board_before = ((ss.dir / OBSERVATION_FILE).read_bytes(), (ss.dir / DECISION_LOG_FILE).read_bytes())
         assert ss.abandon(reason="改协议重开") == ack  # 幂等 no-op 回执
+        assert ((ss.dir / OBSERVATION_FILE).read_bytes(), (ss.dir / DECISION_LOG_FILE).read_bytes()) == board_before
         assert ss.is_terminal is True
         ss2 = _start(tmp_path / "f")
         ss2.finish()
@@ -1046,3 +1048,131 @@ class TestInterleavedTransitions:
             ("bump", {"side": "right"}),
             ("bump", {"side": "left"}),
         ]
+
+
+class TestBudgetPreGateOnly:
+    """预算门 = 预门 only（#260 裁定集 11）：撤销 set 时预算复检——延迟扣减下拒绝
+    **成功的**转移 = 浪费 + 零审计 + 诱发重试环；set 提交 steps = 盘上 + 1 可超 max
+    （上界 = max + 并行分支数），budget_left 允许负值。"""
+
+    def test_parallel_commit_lands_beyond_max_steps(self, tmp_path):
+        """超额消费：预门放行（steps 0 < max 1）后他分支先提交——本分支 set 照常提交，
+        steps = 盘上 + 1 = 2 > max 持久化；此后预门关死（串行快失败），免费动作照常。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a, max_steps=1)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.apply("bump", {"side": "right"})
+        o = ss_a.apply("bump", {"side": "left"})
+        assert (o.validation.steps, o.validation.max_steps) == (2, 1)
+        assert _reopen(ss_a).observation.validation.steps == 2  # 超额持久化
+        assert [r["action"] for r in _log_lines(ss_a)] == ["bump", "bump"]  # 成功转移不因超额被拒
+        h_a.on_transition_slow = None  # 交错钩子只服务首步
+        with pytest.raises(RuntimeError, match="预算耗尽"):
+            ss_a.apply("bump")
+        assert len(_log_lines(ss_a)) == 2  # 预门拒绝恒免费零日志（门拒绝在转移前）
+        assert ss_a.apply("peek").validation.steps == 2  # 免费动作过预算门
+
+    def test_failed_attempt_beyond_max_records_negative_budget_left(self, tmp_path):
+        """失败吃步同自盘上推进：budget_left 允许负值（不截断、不拒绝入账）。"""
+        h_a = FakeHandler()
+        h_a.fail_actions = {"bump"}
+        ss_a = _start(tmp_path, h_a, max_steps=1)
+        ss_b = _reopen(ss_a)
+        h_a.on_transition_slow = lambda: ss_b.apply("bump")
+        with pytest.raises(RuntimeError, match="动作过激"):
+            ss_a.apply("bump")
+        rec = _log_lines(ss_a)[1]
+        assert rec["failed"] is True and (rec["steps"], rec["budget_left"]) == (2, -1)
+        assert _reopen(ss_a).observation.validation.steps == 2
+
+
+class TestShellSideSeams:
+    """finish 壳侧缝（#260 裁定集 14）：无 set——锁内盘上重读，biz 恒盘上现值，
+    settle 窗口内的并行提交不回退（abandon 无 set 壳侧，属过渡保留面不在本票改动）。"""
+
+    def test_finish_commit_keeps_parallel_commit_made_during_settle(self, tmp_path):
+        """第三踩踏窗：settle 慢面期间他分支提交——finish 写盘上重读的观测（非 settle
+        前旧 o），并行转移的 biz/steps 不回退。"""
+        h_a = FakeHandler()
+        ss_a = _start(tmp_path, h_a)
+        ss_b = _reopen(ss_a)
+        h_a.on_settle = lambda: ss_b.apply("bump", {"side": "right"})
+        v = ss_a.finish()
+        assert v.accepted is True and v.decision_log[-1] == {"action": "finish"}
+        o = _reopen(ss_a).observation
+        assert o.validation.finished is True and (o.validation.steps, o.biz.v, o.biz.right) == (1, 1, 1)
+        assert [r["action"] for r in _log_lines(ss_a)] == ["bump", "finish"]
+
+
+class TestLockHeldAcrossMergeAndCommit:
+    def test_domain_lock_context_holds_directory_lock_cross_process(self, tmp_path):
+        """单次锁获取贯穿域合并与框架记账（#260 裁定集 2——跨进程面）：子进程的域身处
+        lock() 体内（合并 → set 之间）即持有会话目录提交锁——本进程 commit_lock 直至
+        域 set 完成、锁释放才取到，取到那一刻提交已在盘上。read() 不加锁（裁定集 5）
+        ——他进程持锁期间照常快照读。（进程内交错用例不经 flock——目录锁可重入，须由
+        跨进程面钉互斥；握手靠 go 信号文件，不依赖计时。）"""
+        import signal
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        def _alarm(*_: object) -> None:
+            raise TimeoutError("read() 阻塞在会话目录锁上（读不应加锁）")
+
+        ss = _start(tmp_path)
+        go = tmp_path / "go"
+        child = subprocess.Popen(  # 退出码与 stderr 在下方显式核对
+            [
+                sys.executable,
+                "-c",
+                "import os, sys, time\n"
+                f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+                "import test_pomdp_handler as t\n"
+                "from mflowy.driver.session import POMDPSession\n"
+                "\n"
+                "class HoldingHandler(t.FakeHandler):\n"
+                "    def __init__(self):\n"
+                "        super().__init__()\n"
+                "        self.on_in_lock = self._hold  # 身处锁内（合并 → set 之间）\n"
+                "\n"
+                "    def _hold(self):\n"
+                "        print('held', flush=True)\n"
+                f"        deadline = time.monotonic() + 60\n"
+                f"        while not os.path.exists({str(go)!r}):\n"
+                "            if time.monotonic() > deadline:\n"
+                "                raise SystemExit('go signal never arrived')\n"
+                "            time.sleep(0.01)\n"
+                "\n"
+                f"s = POMDPSession[t.Biz, t.Prior].open({ss.observation_json!r}, handler=HoldingHandler())\n"
+                "s.apply('bump', {'side': 'left'})\n",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert child.stdout is not None
+            if child.stdout.readline().strip() != "held":  # 子进程未抵锁内——带 stderr 失败
+                _, err = child.communicate(timeout=30)
+                pytest.fail(f"child did not reach the lock context: {err}")
+            previous = signal.signal(signal.SIGALRM, _alarm)
+            signal.alarm(10)  # read() 若加锁即永久阻塞（子进程在等 go）——看门狗兜底
+            try:
+                try:
+                    assert ss.read().biz.v == 0  # 他进程持锁期间照常返回，见完整旧文件（提交尚未发生）
+                finally:
+                    signal.alarm(0)
+            finally:  # 看门狗若在撤防途中触发，处理器仍复原（不外溢到其他用例）
+                signal.signal(signal.SIGALRM, previous)
+            go.touch()  # 放行子进程：域 set → 释放锁
+            with ss.commit_lock():  # 取到锁 = 域 set 已完成
+                landed = _reopen(ss).observation
+            _, err = child.communicate(timeout=30)
+            assert child.returncode == 0, err
+            assert (landed.biz.v, landed.validation.steps) == (1, 1)  # 子进程的提交完整落盘
+        finally:
+            go.touch()  # 任何失败路径都放行子进程，不留持锁孤儿
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+

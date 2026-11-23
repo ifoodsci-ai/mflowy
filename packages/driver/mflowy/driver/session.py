@@ -330,7 +330,8 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
     壳做终态门复检 / 冻结牙 / 日志追加（action/params/r 壳上下文 stamp）/ steps
     键控合并 / 原子写。分派：apply/rollback 恒提交 + 入账 + 计步动作 +1；observe
     更新缝仅 o′ 有变才提交（先验 staging 先于检测——先验更新恒计为变更），零
-    日志零计步；finish/abandon 壳侧缝（锁内盘上重读，biz 恒盘上现值）。缝位守卫
+    日志零计步；finish 壳侧缝（锁内盘上重读，biz 恒盘上现值；abandon 无 set 壳侧，
+    属过渡保留面不在改动面）。缝位守卫
     （终态复检/冻结牙/键冲突/严格性五件）拒绝恒免费零日志；域自抛异常未 set =
     失败吃步（计步动作）。
 
