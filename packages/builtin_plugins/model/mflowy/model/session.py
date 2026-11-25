@@ -48,7 +48,8 @@ from __future__ import annotations
 import json
 import logging
 import pickle
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -631,14 +632,15 @@ class ModelingSession:
                 f"run_ids {unknown} 无终训副产物（不在账本终训面——先 final_train_test）——可用 run：{sorted(rid_to_key)}"
             )
         runs = [(rid_to_key[r], r) for r in run_ids]
-        out = taylor_for_runs(
-            runs,
-            m["task"],
-            ss.dir,
-            source_file=m["source_file"],
-            target=m["target"],
-            id_columns=m.get("id_columns"),
-        )
+        with _node_chain_window(f"taylor_report[{m['session_id'][:6]}]"):
+            out = taylor_for_runs(
+                runs,
+                m["task"],
+                ss.dir,
+                source_file=m["source_file"],
+                target=m["target"],
+                id_columns=m.get("id_columns"),
+            )
         return {**out, "figure": out["figure"] if out["figure"] is None else str(out["figure"])}
 
     def report_skeleton(self, observation_json: str) -> dict:
@@ -741,7 +743,6 @@ def _materialize(ss: POMDPSession, m: dict, df: pd.DataFrame, raw_task: str) -> 
     from mflowy.data.types import TASKTYPE as _TT
     from mflowy.driver.config import NodeConf, parse_enum
     from mflowy.driver.context import Context
-    from mflowy.utils.capture import capture_prints
     from mflowy.utils.mlflow import active_experiment_id, set_active_experiment
 
     raw_task = str(raw_task).strip()
@@ -759,7 +760,7 @@ def _materialize(ss: POMDPSession, m: dict, df: pd.DataFrame, raw_task: str) -> 
             prevs=[xy_ctx],
             upstream_by_param={"x_y": [xy_ctx]},  # log_cv 物化副产物的 x_y 侧信道（builder 同形播种）
         )
-        with capture_prints() as buf:
+        with _node_chain_window(f"session_start[{m['session_id']}]"):
             xy = xy_ctx.node.run(xy_ctx, load=df, target=m["target"], task=task, id_columns=m["id_columns"])
             xy_ctx.result = xy  # 链直调不自动落 result（Context.run 才落）——log_cv 侧信道依赖显式播种
             # 缺省单源（#83）：物化折数取冻结协议值——不二落 cv.split 签名缺省（两活源即漂移面）
@@ -768,9 +769,6 @@ def _materialize(ss: POMDPSession, m: dict, df: pd.DataFrame, raw_task: str) -> 
             spec = split_ctx.node.run(split_ctx, x_y=xy, **split_kwargs)
     finally:
         set_active_experiment(prev_exp)
-    captured = buf.getvalue().strip()
-    if captured:
-        logger.info("session_start[%s] 节点链输出：\n%s", m["session_id"], captured)
 
     m["split"] = {
         "test_size": getattr(spec.outer, "test_size", None),
@@ -1204,7 +1202,8 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, method, fe, key, n_trials,
             desc=f"会话 {m['session_id']} combo {key} 搜索（provider 形态，#218）",
             platform_experiment_id=platform_experiment_id,
             inherit_platform_job_id=chain.get("job_id"),
-        )
+        ),
+        label=f"run_hpo[{m['session_id'][:6]}#{key}]",
     )
 
     if outcome.status == "finished":
@@ -1373,18 +1372,42 @@ def _mirror_oof_run(m: dict, method: str, key: str, *, oof_src: Path, half_width
     return run.info.run_id
 
 
-def _run_bridge(coro):
+@contextmanager
+def _node_chain_window(label: str) -> Generator[None, None, None]:
+    """会话工具面的节点链输出窗口（通道纪律，红线 4）：stdout 只回观测 JSON 的单文档——
+    链内节点的过程输出经 ContextVar 路由捕获（并发会话互不串写，见 utils.capture；
+    不用 redirect_stdout——换进程级流，宿主并发分发时窗口交叠串写），窗口收口转 logger
+    （崩溃前证据不丢）。provider 运行桥与进程内复算（泰勒的 y_test 回源重构）同此。"""
+    from mflowy.utils.capture import capture_prints
+
+    with capture_prints() as buf:
+        try:
+            yield
+        finally:
+            captured = buf.getvalue().strip()
+            if captured:
+                logger.info("%s 节点链输出：\n%s", label, captured)
+
+
+def _run_bridge(coro, *, label: str):
     """同步语境调用 async JobProvider 的 asyncio 桥：无运行循环直接 run；
-    已在事件循环内（异步语境直调）借独立线程跑自己的循环。"""
+    已在事件循环内（异步语境直调）借独立线程跑自己的循环。
+
+    provider 运行期间在节点链输出窗口内（``_node_chain_window``）——窗口开在执行线程
+    自己的上下文里（ContextVar 不随线程继承）。"""
     import asyncio
     from concurrent.futures import ThreadPoolExecutor
+
+    def _run():
+        with _node_chain_window(label):
+            return asyncio.run(coro)
 
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(coro)
+        return _run()
     with ThreadPoolExecutor(max_workers=1) as ex:
-        return ex.submit(asyncio.run, coro).result()
+        return ex.submit(_run).result()
 
 
 def _final_train_test(ss, o, m, board, log, params: dict) -> None:
@@ -1456,7 +1479,8 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
             desc=f"会话 {m['session_id']} combo {key} 终训（终训即 plan 执行）",
             platform_experiment_id=platform_experiment_id,
             inherit_platform_job_id=(entry.get("chain") or {}).get("job_id"),  # 分支 lineage 链
-        )
+        ),
+        label=f"final_train_test[{m['session_id'][:6]}#{key}]",
     )
     if result.status == "finished" and result.dag_result is not None:
         dag = result.dag_result

@@ -10,6 +10,7 @@
 """
 
 import json
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -352,6 +353,36 @@ def test_run_hpo_returns_delta_reward_and_writes_study(sessions_root, reg_csv):
     entry = m["models"][_K_RF]
     assert entry["u"] is None and entry["run_id"] is None and not entry["frozen"]  # no-peeking：无 holdout 面
     assert "holdout_y_pred" not in json.dumps(entry)
+
+
+def test_compute_action_keeps_stdout_clean_for_the_observation(sessions_root, reg_csv, capsys, caplog):
+    """通道纪律（红线 4）：计算动作期间节点的过程输出收进节点链输出窗口——会话工具的
+    stdout 只回观测 JSON 的单文档（CLI 调用方按文档解析；local 形态下曾混入节点 print，
+    #263 真跑钉出），诊断不丢：窗口收口转 logger。"""
+    observation_json, s = _start(sessions_root, reg_csv)
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
+    capsys.readouterr()  # 清窗：只收计算动作期间
+    with caplog.at_level(logging.INFO, logger=ms.__name__):
+        r = ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
+
+    assert r.validation.steps == 1
+    assert capsys.readouterr().out == ""
+    assert "run_hpo" in caplog.text and "节点链输出" in caplog.text
+
+
+def test_taylor_report_keeps_stdout_clean_for_the_observation(sessions_root, cls_csv, capsys, caplog):
+    """通道纪律第二入口：泰勒的 y_test 回源重构在进程内直跑 x_y（任务类型推断打印）——
+    不借 provider 桥，同一节点链输出窗口收口：stdout 只回结果，过程输出转 logger。"""
+    observation_json, s, _ = _cls_hpo(sessions_root, cls_csv, "RF")
+    ModelingSession().apply(observation_json, "final_train_test")
+    run_id = _state(sessions_root, observation_json)["models"][_K_RF]["run_id"]
+    capsys.readouterr()  # 清窗：只收泰勒门面期间
+    with caplog.at_level(logging.INFO, logger=ms.__name__):
+        out = ModelingSession().taylor_report(observation_json, [run_id])
+
+    assert out["figure"] is None  # 分类交付不出统计面
+    assert capsys.readouterr().out == ""
+    assert "taylor_report" in caplog.text and "节点链输出" in caplog.text
 
 
 def test_run_hpo_trials_stay_pure_search_evidence(sessions_root, reg_csv):
