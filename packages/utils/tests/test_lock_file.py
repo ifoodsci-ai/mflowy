@@ -278,3 +278,20 @@ def test_lock_path_takes_the_lock_file_explicitly(tmp_path):
         assert custom.is_file()
         assert list(custom.parent.iterdir()) == [custom]  # 不会冒出 .commit.lock.lock
         assert callable(renewal)
+
+
+def test_permanent_lock_error_is_not_mistaken_for_contention(tmp_path, monkeypatch):
+    """获取锁时遇到非竞争性的 OS 错误（如文件系统不支持锁）立即抛出。
+
+    把它当成「被占用」而空转的话，wait=None 的会话提交锁会永远卡在这里。"""
+    import errno
+
+    import mflowy.utils.file as file_mod
+
+    def unsupported(fd):
+        raise OSError(errno.ENOLCK, "锁不被支持")
+
+    monkeypatch.setattr(file_mod, "_lock_acquire", unsupported)
+    with pytest.raises(OSError, match="锁不被支持"):
+        with lock_file(tmp_path / "settings.json", wait=0.3):
+            pass

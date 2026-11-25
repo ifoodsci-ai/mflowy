@@ -1,5 +1,6 @@
 """本地文件读写抽象与跨进程文件锁。"""
 
+import errno
 import hashlib
 import os
 import secrets
@@ -14,6 +15,9 @@ from typing import Protocol
 if sys.platform == "win32":
     import msvcrt
 
+    # msvcrt 争锁报这两种错误码（不是 BlockingIOError）；其余错误码都是永久性的
+    _CONTENTION_ERRNOS = frozenset({errno.EACCES, errno.EDEADLOCK})
+
     def _lock_acquire(fd: int) -> None:
         msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
 
@@ -21,6 +25,10 @@ if sys.platform == "win32":
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 else:
     import fcntl
+
+    # POSIX 争锁只抛 BlockingIOError（EAGAIN / EWOULDBLOCK）；EACCES 之类在 POSIX 上是永久性错误，
+    # 当成竞争重试会让 wait=None 的调用方永远空转
+    _CONTENTION_ERRNOS: frozenset[int] = frozenset()
 
     def _lock_acquire(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -133,13 +141,19 @@ def open_lock(path: str | Path) -> int:
 
 
 def lock_acquire(fd: int, wait: float | None, *, what: str) -> None:
-    """轮询获取：最多等 ``wait`` 秒（None = 一直等），超时抛 ``TimeoutError``，文案带 ``what``。"""
+    """轮询获取：最多等 ``wait`` 秒（None = 一直等），超时抛 ``TimeoutError``，文案带 ``what``。
+
+    只有「锁被别人占着」才重试；其它 OS 错误原样抛出——当成竞争空转的话，
+    ``wait=None`` 的调用方会永远卡在这里。
+    """
     deadline = None if wait is None else time.monotonic() + wait
     while True:
         try:
             _lock_acquire(fd)
             return
-        except OSError:
+        except OSError as exc:
+            if not (isinstance(exc, BlockingIOError) or exc.errno in _CONTENTION_ERRNOS):
+                raise
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError(f"文件锁等待超时（>{wait:g}s）：{what} 被另一进程持有") from None
             time.sleep(_LOCK_POLL_SECONDS)
