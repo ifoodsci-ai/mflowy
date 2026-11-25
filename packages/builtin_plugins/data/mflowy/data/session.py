@@ -58,7 +58,9 @@ def _quality_score(report, baseline=None, card: Mapping[str, Any] | None = None)
     return _qs_raw(report, baseline=baseline, weights=prio or None)
 
 
+from mflowy.driver.config import node_key  # noqa: E402
 from mflowy.driver.discover import CatalogMiss, get_node, namespace_nodes  # noqa: E402 —— 惰性导入（会话引擎重载安全）
+from mflowy.driver.node import raise_if_unavailable  # noqa: E402
 
 
 def _root() -> Path:
@@ -544,7 +546,7 @@ class CleaningSession:
         转移走单步流编译执行（Conf→Builder→DAG.run——编译校验/观测/捕获/血缘免费，
         apply 与导出计划同构）。失败吃步（#225 裁定 3）：ctx 内失败 = 壳提交 steps +
         失败决策日志条目后 re-raise（不落版本——body 半改内存态丢弃）；ctx 前的入参
-        拒绝（reason 缺失/词表外动作）恒免费；no-op 步否决（不动 df 的提交拒绝——keep
+        拒绝（reason 缺失/词表外动作/节点不可用）恒免费；no-op 步否决（不动 df 的提交拒绝——keep
         走 finish 声明，#113）；dry_run 已退役（#65——试探走「提交 → 吃步 s′ → 负
         reward 即 rollback」）。版本分配 = 日志派生 max+1（append-only——永不复用已
         commit 版本）。
@@ -555,10 +557,12 @@ class CleaningSession:
         if not reason or not reason.strip():
             raise ValueError("reason 必填非空——每步决策可审计（本步为什么执行这个算子）")
         load_ref = params.pop("load", None)  # 可选新鲜度引用（当前版本工件）——寻址元数据，非节点参数
+        key = node_key("clean", action)
         try:
-            get_node(f"clean__{action}")  # 词表预检（导入失败原音透传，不误诊）
+            resolved = get_node(key)  # 词表预检（导入失败原音透传，不误诊）
         except CatalogMiss as e:
             raise ValueError(f"动作 `{action}` 不在 clean 词表中（词表 = 运行期 clean 目录）") from e
+        raise_if_unavailable(key, resolved.reason)  # 可用性预检（#261）：吃步之前拒绝，与编译期同一守卫
 
         ss = _open(observation_json)
         with ss.apply_ctx(action) as (o, log):
