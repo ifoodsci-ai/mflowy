@@ -37,6 +37,65 @@ def _tnode_frozen(
     return 0.0
 
 
+@node(namespace="load", available_callback=lambda: "缺 spark")
+def _tnode_unavailable(j: Annotated[int, "n"] = 1) -> int:
+    return j
+
+
+def _boom() -> None:
+    raise RuntimeError("回调自身缺陷")
+
+
+@node(namespace="load", available_callback=_boom)
+def _tnode_boom(j: Annotated[int, "n"] = 1) -> int:
+    return j
+
+
+class TestAvailableCallback:
+    """可用性声明面（#261）：``Node.available`` 恒为可调用，返回 None 表示可用——注册不因
+    不可用而跳过（词表可见 + 编译期拒绝由消费方落实）。"""
+
+    def test_undeclared_node_is_always_available(self):
+        assert callable(NODE_REGISTRY["load___tnode_frozen"].available)
+        assert NODE_REGISTRY["load___tnode_frozen"].available() is None
+
+    def test_declared_callback_is_exposed_verbatim(self):
+        assert NODE_REGISTRY["load___tnode_unavailable"].available() == "缺 spark"
+
+    def test_unavailable_node_is_still_registered_and_fn_untouched(self):
+        assert NODE_REGISTRY["load___tnode_unavailable"].fn is _tnode_unavailable
+        assert _tnode_unavailable(j=3) == 3
+
+    def test_callback_exception_propagates_unwrapped(self):
+        """回调缺陷不被翻译成「不可用」——消费方看到的就是回调抛的那一个。"""
+        with pytest.raises(RuntimeError, match="回调自身缺陷"):
+            NODE_REGISTRY["load___tnode_boom"].available()
+
+    def test_non_callable_callback_rejected_at_decoration(self):
+        with pytest.raises(TypeError, match="available_callback"):
+            node(namespace="load", available_callback="not callable")  # type: ignore[arg-type]
+
+    def test_falsy_callable_callback_is_kept_not_replaced(self):
+        """只有 None 表示「未声明回调」：假值可调用对象（``__bool__`` 为 False）照常存进条目，不被
+        恒可用的缺省替换——按真值判「未声明」= 静默改写语义（红线 1）。"""
+
+        class _Falsy:
+            def __call__(self):
+                return "缺 spark"
+
+            def __bool__(self) -> bool:
+                return False
+
+        cb = _Falsy()
+
+        @node(namespace="load", available_callback=cb)
+        def _tnode_falsy_cb(**kw):
+            return 1
+
+        assert NODE_REGISTRY["load___tnode_falsy_cb"].available is cb
+        assert NODE_REGISTRY["load___tnode_falsy_cb"].available() == "缺 spark"
+
+
 class TestReflectionCoreFrozen:
     """装饰期冻结（#138）：参数按 Annotated 二分——参数边 → upstreams_schema（DAG 图校验面）、
     节点自身参数 → param_schema/param_fields（YAML 模板面）；返回注解 → return_hint。"""
