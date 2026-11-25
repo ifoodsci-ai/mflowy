@@ -100,7 +100,9 @@ def discover() -> dict[str, EntryPoint]:
 
 
 def namespace_nodes(namespace: str) -> dict[str, EntryPoint]:
-    """某命名空间的 {裸节点名: EntryPoint}——扁平目录的分组派生视图（族目录消费面）。"""
+    """某命名空间的 {裸节点名: EntryPoint}——扁平目录的分组派生视图，只提供名字
+    （纯元数据零 import）。节点加载一律走 ``get_node``（三步解析：发现表键 = 注册表
+    键的硬门在此生效），不拿本视图的 EntryPoint 直接 ``load()``。"""
     return {split_node_key(key)[1]: ep for key, ep in discover().items() if split_node_key(key)[0] == namespace}
 
 
