@@ -59,10 +59,11 @@ jobs:
   # 瘦装门（#216 Q6.3/#217 + #210 + #243 单一安装形态）：裸装聚合包 = CLI 完全面
   # ——零本地建模重栈（重栈全进 model 包 [local]）；bo 随 app 硬依赖牵入 optuna
   # （#175 硬依赖，by design——ask 恒本地故 bo 引擎属 CLI 面，torch 仍隔离）。
-  # 环境级验证：零重栈自证（optuna 除外）+ bo 工具可用 + 词表降级标注（model ns
-  # requires→local + 条目 upstream=null）+ get_node_info 降级面（available=false +
-  # 安装提示）+ remote 提交路径（mock provider 受理即返）+ CLI 冒烟；全量重栈
-  # 环境见 test/typecheck 门（--all-extras）
+  # 环境级验证（#261 节点可用性：缺依赖 = 词表可见 + 编译期拒绝，不再靠 import 失败
+  # 降级）：零重栈自证（optuna 除外）+ bo 工具可用 + local 下三族 available=false
+  # （条目可见、bindings 在、原因原生）与 get_node_info 不可用形状 + 引用不可用节点的
+  # DAG 编译期被拒 + 非 local（mock provider）下同三族 available=true、同一份 YAML
+  # 可编译 + mock 受理即返 + CLI 冒烟；全量重栈环境见 test/typecheck 门（--all-extras）
   thin:
     name: thin (bare install, remote-ready)
     runs-on: ubuntu-latest
@@ -76,30 +77,65 @@ jobs:
         run: uv sync --all-groups
         env:
           UV_DEFAULT_INDEX: https://pypi.org/simple
-      - name: 瘦装断言（零重栈 + bo 工具可用 + 词表 requires→local 降级 + get_node_info 降级面）
+      - name: 瘦装断言（零重栈 + bo 工具可用 + 节点可用性：local 下词表可见、编译期拒绝）
         run: |
+          cat > "$RUNNER_TEMP/thin_gate_steps.yaml" <<'YAML'
+          - load__file:
+              name: 导入
+              params:
+                file_path: thin:gate
+
+          - x_y:
+              name: 划分目标
+              params:
+                target: y
+
+          - cv__split:
+              name: 划分
+
+          - model__XGB:
+              name: 缺重栈的模型步
+          YAML
           uv run python - <<'PY'
           import importlib.util
+          import os
 
-          # sklearn 不在清单：mlflow（utils 硬依赖）传递随行——但五族模块统一 import
-          # shap，缺 shap 即全族降级（RF 亦然），不依赖 sklearn 在缺的假设。
-          # optuna 不在禁装清单：bo 随 app 硬依赖牵入（#210——mflowy-bo 硬依赖，by design）
+          # 瘦装不装重栈：节点经 available_callback 声明可用性（#261）——缺依赖 = 词表可见 +
+          # 编译期拒绝。sklearn 经 mlflow 传递随行；optuna 随 bo 硬依赖牵入（#210，by design）。
           for mod in ("lightgbm", "xgboost", "catboost", "shap", "torch"):
               assert importlib.util.find_spec(mod) is None, f"瘦装环境不应装重栈 {mod}"
           # bo 六工具随聚合安装完全在场（ask 恒本地——optuna 属 bo 包硬依赖）
           from mflowy.app.tools import get_node_info, list_nodes
           from mflowy.bo.tools import bo_ask, bo_tell
+          from mflowy.model.tools import validate_modeling_steps
 
+          STEPS = open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read()
           ns = next(n for n in list_nodes(namespace="model") if n["namespace"] == "model")
-          xgb = next(e for e in ns["nodes"] if e["name"] == "model__XGB")
-          assert xgb["upstream"] is None, f"瘦装 model 条目须降级 upstream=null，得到 {xgb}"
+          by = {e["name"]: e for e in ns["nodes"]}
+          # 三族（重栈惰性导入）：条目可见、bindings 在、available=false、原因原生
+          for fam, lib in (("XGB", "xgboost"), ("LGBM", "lightgbm"), ("CAT", "catboost")):
+              e = by[f"model__{fam}"]
+              assert isinstance(e["upstream"], list) and e["available"] is False, e
+              assert e["reason"] == f"No module named {lib!r}", e
+          # RF 的模块级依赖只有 sklearn（硬依赖）：不声明回调，恒可用
+          assert by["model__RF"]["available"] is True and "reason" not in by["model__RF"], by["model__RF"]
           requires = ns.get("requires", {})
           assert requires.get("XGB") == "local", f"requires 标注须 XGB→local，得到 {requires}"
+          # get-node-info：不可用节点只回身份、available=false 与原生原因——不出 schema
           info = get_node_info("model", "XGB")
-          assert info.get("available") is False and info.get("requires") == "local", info
-          assert "mflowy[local]" in info.get("reason", ""), info
-          degraded = sum(1 for e in ns["nodes"] if e["upstream"] is None)
-          print(f"瘦装降级契约成立：model ns {len(ns['nodes'])} 节点中 {degraded} 降级 + requires→local；bo 工具在场")
+          assert info == {
+              "key": "model__XGB",
+              "namespace": "model",
+              "node_name": "XGB",
+              "available": False,
+              "reason": "No module named 'xgboost'",
+              "requires": "local",
+          }, info
+          # 引用不可用节点的 DAG 在编译期被拒（禁止执行）
+          res = validate_modeling_steps(STEPS)
+          assert res["valid"] is False, res
+          assert "model__XGB" in res["error"] and "No module named 'xgboost'" in res["error"], res
+          print("瘦装可用性契约成立：XGB/LGBM/CAT 在 local 下不可用（词表可见 + 编译期拒绝），RF 可用；bo 工具在场")
           PY
       - name: remote 提交路径（mock provider 受理——零重栈提交自证）
         run: |
@@ -124,8 +160,22 @@ jobs:
 
                   return JobOutcome.submitted(job_id="mock-job", platform_experiment_id="mock-exp")
           PY
+          # 两态之二（#261）：非 local 下同三族 available=true、schema 完整，同一份 YAML 可编译
+          MFLOWY_JOB_PROVIDER=mock_provider:MockProvider PYTHONPATH="$RUNNER_TEMP/mockprov" uv run python - <<'PY'
+          import os
+
+          from mflowy.app.tools import get_node_info
+          from mflowy.model.tools import validate_modeling_steps
+
+          info = get_node_info("model", "XGB")
+          assert info["available"] is True and "reason" not in info, info
+          assert "n_estimators" in info["parameters_schema"]["properties"], info
+          res = validate_modeling_steps(open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read())
+          assert res["valid"] is True, res
+          PY
+          steps_json=$(uv run python -c 'import json, os; print(json.dumps({"modeling_steps": open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read(), "name": "thin-gate", "desc": "mock submit"}, ensure_ascii=False))')
           out=$(MFLOWY_JOB_PROVIDER=mock_provider:MockProvider PYTHONPATH="$RUNNER_TEMP/mockprov" \
-            uv run mflowy hyperparameters_search --kwargs-json '{"modeling_steps": "- name: 冒烟\n  namespace: load\n  node_name: python\n  params:\n    source: thin:gate", "name": "thin-gate", "desc": "mock submit"}')
+            uv run mflowy hyperparameters_search --kwargs-json "$steps_json")
           printf '%s\n' "$out"
           printf '%s\n' "$out" | grep -q submitted
       - name: 瘦装会话远程可用（mock provider：start→select_model→run_hpo→observe，#218）
