@@ -2,6 +2,8 @@
 
 import hashlib
 import os
+import secrets
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -20,22 +22,50 @@ def exists(path: str | Path) -> bool:
     return Path(path).exists()
 
 
-def write_bytes_atomic(path: str | Path, data: bytes) -> None:
-    """tmp+rename 原子写（基元）：读侧要么旧版要么新版，永无半份。
+def write_bytes_atomic(path: str | Path, data: bytes, *, mode: int | None = None) -> None:
+    """tmp+rename 原子写：读侧要么旧版要么新版，永无半份。
 
-    tmp 是目标同目录的兄弟文件（同文件系统 rename 才原子）、点前缀隐藏命名
-    （不进 glob/目录列举）；写 tmp 失败时目标分毫未动——丢弃 tmp 即回滚。
+    tmp 是目标同目录的兄弟文件（同文件系统 rename 才原子），名字唯一——并发
+    写者各写各的 tmp，互不截断；写 tmp 或换位失败时目标分毫未动，残片被清理。
+    """
+    write_atomic(path, lambda tmp: tmp.write_bytes(data), mode=mode)
+
+
+def write_atomic(path: str | Path, write: Callable[[Path], None], *, mode: int | None = None) -> None:
+    """tmp+rename 原子写引擎：``write`` 收 tmp 路径自行落盘，写完整体换位到目标。
+
+    tmp+rename 只有这一个实现——要原子地整体替换一个文件就用它（字节、文本、pandas /
+    shutil 这类收路径的 writer 都走它），不手写。分段落盘不走它：追加写（决策日志）、
+    mlflow 工件树直写、流式下载、zip 打包、sqlite 重建、目录换位。
+    ``mode`` 缺省跟随 umask（会话工件等调用点的权限不变）；传 ``0o600`` 给秘密文件——tmp
+    自诞生即目标权限，没有 0644 窗口，也不必动进程级的 ``os.umask``。
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, p)
+    tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}.tmp")  # 唯一名：并发写者互不截断
+    while tmp.exists():  # 随机名撞车（概率 2^-32）——重抽
+        tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        if mode is not None:
+            os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode))  # writer 打开既存文件不改权限
+        write(tmp)
+        os.replace(tmp, p)
+    except BaseException:
+        _unlink_quietly(tmp)
+        raise
 
 
-def write_text_atomic(path: str | Path, text: str, encoding: str = "utf-8") -> None:
+def _unlink_quietly(path: Path) -> None:
+    """清理 tmp 残片：本就不存在不算错（失败发生在 tmp 出生之前）。"""
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def write_text_atomic(path: str | Path, text: str, encoding: str = "utf-8", *, mode: int | None = None) -> None:
     """文本门面：先编码后落盘——编码失败发生在任何文件效果之前（不留空 tmp 垃圾）。"""
-    write_bytes_atomic(path, text.encode(encoding))
+    write_bytes_atomic(path, text.encode(encoding), mode=mode)
 
 
 def sha256_of(path: str | Path, chunk: int = 8 * 1024 * 1024) -> str:
