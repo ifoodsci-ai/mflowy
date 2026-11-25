@@ -34,13 +34,12 @@ def thin_local(monkeypatch):
     """瘦装 + local 执行模式模拟（#271，不卸库）：执行模式经 env 钉住 local（解析序
     最高位，不受 settings.json 影响）+ provider 单例归还；三族重栈对 ``find_spec`` 探测
     视为缺装（可用性回调只查可发现性、不加载库——其余模块的探测原样放行）。"""
-    import importlib.util
-
     import mflowy.model.job_provider as jp
+    from mflowy.model import extras
 
-    real_find_spec = importlib.util.find_spec
+    real_find_spec = extras._find_spec
     monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")
     jp.set_job_provider(None)
-    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None if name in _TREE_LIBS else real_find_spec(name))
+    monkeypatch.setattr(extras, "_find_spec", lambda name: None if name in _TREE_LIBS else real_find_spec(name))
     yield
     jp.set_job_provider(None)

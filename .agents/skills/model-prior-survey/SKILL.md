@@ -30,7 +30,7 @@ disable-model-invocation: true
 
 候选面（candidates）来自 **model-research-review skill**（文献证据：相似问题→
 结构化模型候选）——本问卷不重复出题，用户直接确认 model-research-review 产物
-即可；无 research 产物时留空（全部已声明族开放，首个为 baseline）。候选字段面
+即可；无 research 产物时留空（全部当前环境可用的已声明族开放，首个为 baseline）。候选字段面
 **零硬编码**——一跳发现自 `mflowy modeling_load_or_start -h` 的 `--candidates`
 描述（start 校验闸同源：baseline 恰一、hints ⊆ 族签名声明空间）。
 
@@ -56,7 +56,7 @@ candidates/max_steps/id_columns/goal/external_baseline），逐项复述关键�
 
 ## 纪律
 
-- 宁缺勿编：用户答不上来的约束留空（默认全族开放）；
+- 宁缺勿编：用户答不上来的约束留空（默认开放全部当前环境可用的已声明族）；
 - 问卷是建模 POMDP 的**参数化**（对局规则），不是特征工程决策（那是回合里的事）；
 - 词表：开局冻结分量 = cv_card 键（⊆ cv.split 参数面）+ start 显式参数，不发明字段；多目标 = 每目标各开一个单目标任务会话（三层循环，不进本协议）。
 

@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 族目录清偿注册表绕行——清单经 get_node 解析、只含可用方法（#271，chore·BREAKING）
+
+`registry.families()` 自出生起直接 `namespace_nodes("model")` + `ep.load()`，绕过注册表
+与 `get_node`——能放行 `get_node` 会拒的族（未装饰 / 错 namespace / 别名键），过得了
+开局准入、下一步才炸。溯源：
+
+- **出生**：2026-10-17 `a5e5dd32`（#59）按设计出生——当时没有注册表，`ep.load()` 是
+  取节点的唯一姿势；
+- **成为债务**：#126（`fca52b70`）注册表出生时消费方清单没看见它；#140（`620d32e6`、
+  `2b0c878c`）把「发现表键 = 注册表键」立成硬门，复审补了 `list_nodes`；
+  #141（`af8d67bb`）验收点名它却只迁了 `family_face`。
+
+- **清单改名并走正规解析**：`families()` → `registry.modeling_methods()`——枚举与
+  解析全经目录唯一 adapter（`list_all()` 取名、逐个 `get_node` 三步解析），坏声明
+  （`DeclarationMismatch`）照常上抛；读不到声明（import 失败）维持跳过 + warning；
+  准入校验对读得到的声明一律生效（坏声明不因暂不可用而潜伏）。**BREAKING**：函数
+  改名，返回形状去掉 `"pyfunc"`（`{方法名: {"mdp_family": …}}`）
+- **只含当前环境可用的方法（BREAKING 行为面）**：经 `available_callback` 判定不可用
+  的方法不进清单；已声明但不可用的方法 → 原生原因另出只读视图
+  `registry.unavailable_methods()`。瘦装 + local 下 XGB/LGBM/CAT 不在清单，非 local
+  provider 下全含
+- **开局准入报真实原因（BREAKING 行为面）**：`CVCard.build` 缺省候选只开放当前
+  环境可用的已声明方法；显式点名不可用方法 → `候选 '<名>' 当前环境不可用：<原生
+  原因>`（不再误报「不在已声明族目录」）；一个可用方法都没有时，空清单拒绝同时报
+  出各方法的不可用原因
+- **单方法读取 `registry.family_meta(family)`**（过渡名——`family` → `method` 全链路
+  改名归 #275）：会话面取声明（FE 守卫 / machinery / 结构装配）不再经过可用性过滤
+  后的清单——开局可用、会话中途不可用的方法不产生裸 KeyError，配置动作照常；
+  `valid_structure` 第三参由整本清单改为该方法自己的元数据（**BREAKING** 签名面）。
+  会话候选面不随可用性缩（`face` 只含可用归 #275）
+- **死簇删除**：`build_ct` 及只被它使用的 `CAT_ENCODERS` / `NUM_SCALERS`（生产调用方
+  已随 #218 `a9d953ce` 删除）
+- `namespace_nodes` docstring 改述：分组派生视图只提供名字，加载一律走 `get_node`
+- 测试改打 adapter 缝位（`_DEFAULT_CATALOG` / `set_job_provider` / `find_spec`）——
+  不再 monkeypatch `namespace_nodes`
+
 ### MLP 与 SHAP 链惰性化并挂可用性回调（#270，refactor）
 
 伞票 #261 的核心 2。MLP 与 SHAP 链此前在模块级 import 重栈（torch / shap），瘦装下
