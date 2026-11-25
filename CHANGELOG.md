@@ -44,7 +44,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 测试改打 adapter 缝位（`_DEFAULT_CATALOG` / `set_job_provider` / `find_spec`）——
   不再 monkeypatch `namespace_nodes`
 
-### MLP 与 SHAP 链惰性化并挂可用性回调（#270，refactor）
+### 节点附带说明面与 .mdp_family 退役（#272，refactor·BREAKING 随 0.2.0 门禁）
+
+伞票 #261 的债务·声明面。
+
+- **`@node(extra=...)` 与 `Node.extra`**：节点自带的结构化说明——值须 JSON 可编码
+  （不合规在 `node()` 调用时刻即拒），装饰期深拷贝后冻结为只读映射，缺省空；装饰器层面
+  拼错参数名照常 TypeError（不设 `**kwargs` 兜底）。`get-node-info` 对可用节点下发
+  `extra`（仅节点声明了的时候在场），driver 对内容零域感知
+
+### MLP 与 SHAP 链惰性化并挂可用性回调（#270，refactor·BREAKING 面向第三方 SHAP 链节点）
 
 伞票 #261 的核心 2。MLP 与 SHAP 链此前在模块级 import 重栈（torch / shap），瘦装下
 `ep.load()` 在装饰器执行之前就 ImportError——#269 的可用性回调没有机会运行，词表条目
@@ -59,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   （shap_summary / shap_dependence / sample_waterfall 的 `shap` 边注解）与契约函数共用同一
   对象，编译期类型门照常；契约模块与五个节点模块全部零模块级 `import shap`，节点体内的
   shap 调用改函数内导入
+- **BREAKING（面向第三方 SHAP 链节点）**：SHAP 链的声明类型由 `shap.Explanation` 类变为
+  `ShapExplanation` 协议，类型门按相等比对——仍注解 `shap.Explanation` 的第三方节点，无论
+  接内置生产方（explanation / load）还是内置消费方（shap_summary / shap_dependence /
+  sample_waterfall），都在编译期报类型不兼容（报错指明协议这一侧）。迁移：入参与返回
+  注解改用协议 `from mflowy.model.plot.model_interpretability.shap.contract import
+  ShapExplanation`
 - **挂回调**：`model.MLP` → `check_model_runtime_available("torch", "pytorch_lightning")`；
   `shap.explanation` / `shap.load` / `plot.sample_waterfall` → `check_model_runtime_available("shap")`。
   `plot.shap_summary` / `plot.shap_dependence` 运行期不调 shap，不声明

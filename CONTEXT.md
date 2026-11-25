@@ -45,6 +45,13 @@ CLI 分发面同一真源发现并包装。工具组合节点，工具不是节�
 _Avoid_: 降级（旧语义——靠 import 失败把节点从词表里抹成裸名）；与 disabled（用户在
 YAML 里停用节点）正交，且 disabled 优先
 
+**附带说明（extra）**:
+节点经 `@node(extra=...)` 自带的结构化说明：严格 JSON 映射（键须为 str、不含 NaN），装饰期
+深拷贝后冻结为顶层只读的 `Node.extra`（嵌套为纯 JSON 数据），经 `get-node-info` 深拷贝后对
+可用节点下发。内容随域自定（driver 零域感知）——
+如 model 域的 design_hint（机器面验证门的判据）。
+_Avoid_: 把可调用对象或运行期机器塞进 extra（值须 JSON 可编码）；函数属性挂载（已退役的写法）
+
 #### 寻址与图
 
 **节点名三形**:
@@ -172,7 +179,7 @@ _Avoid_: manifest.json（0.2.0 随 #89 溶解——协议状态进观测摘要�
 pydantic `extra="forbid"`（参数化后域层封闭延续——盘上 schema = 域模型 schema；
 未参数化 = legacy Mapping 形，#246/#247 搬迁前过渡）；寻址不出观测（session_id/锚均禁入——
 #226 ①/#242：会话寻址锚 = observation_json 状态文件本体路径，bo study_db 同构）。
-_Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整过滤器，隐藏合法选项；π 可见面 = 动作词表全集）；should_stop 与停止建议（π 从观测自决收局，预算硬边界由守卫独立表达）；proposal 键与 Candidate（随 #89 拆分/退役）
+_Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整过滤器，隐藏合法选项；π 可见面 = 动作词表里当前环境可用的部分，不可用节点在 list-nodes 标 `available=false`）；should_stop 与停止建议（π 从观测自决收局，预算硬边界由守卫独立表达）；proposal 键与 Candidate（随 #89 拆分/退役）
 
 ### 数据清洗子系统（Clean）
 
@@ -204,7 +211,7 @@ _Avoid_: 给 clean 侧建封闭枚举 / 注册装饰器（#124 零机器消费�
 **路由提示（ROUTING_HINTS）**:
 DefectType → 推荐 clean 算子集的静态表（data 包）：枚举键控、值 ⊆ clean 词表
 （闭包测试钉）、state_digest.routing_hints 常驻投影——**提示非约束、非过滤器**
-（π 可见面 = clean 词表全集）；策略知识（决策树/参数默认档）外置 data-clean skill。
+（π 可见面 = 当前环境可用的 clean 词表，即 o.actions——#274）；策略知识（决策树/参数默认档）外置 data-clean skill。
 _Avoid_: 菜单/候选生成（#113 退役——菜单是不完整过滤器，隐藏合法选项）
 
 ### 预测模型训练子系统（Model）
