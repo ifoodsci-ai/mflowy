@@ -214,7 +214,7 @@ def test_list_nodes_degrades_bare_name_on_missing_extra(monkeypatch):
     load = next(i for i in module.list_nodes() if i.namespace == "load")
     assert load.nodes == [
         NodeEntry(name="load__ok", upstream=[UpstreamMeta(name="payload", required=True)]),
-        NodeEntry(name="load__plotly_thing", upstream=None),
+        NodeEntry(name="load__plotly_thing", upstream=None, available=False, reason="No module named 'plotly'"),
     ]
 
 
@@ -239,7 +239,10 @@ def test_list_nodes_degrades_on_edge_import_failure(monkeypatch):
 
     monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _EdgeBroken())
     info = next(i for i in module.list_nodes() if i.namespace == "model")
-    assert info.nodes == [NodeEntry(name="model__final_eval", upstream=None)]  # 降级而非 ImportError 穿透整查询
+    # 降级而非 ImportError 穿透整查询；#261：读不到条目的节点同样标 available=false，原因原生透传
+    assert info.nodes == [
+        NodeEntry(name="model__final_eval", upstream=None, available=False, reason="No module named 'sklearn'")
+    ]
 
 
 def test_list_nodes_degrades_on_declaration_mismatch(monkeypatch):
@@ -267,10 +270,131 @@ def test_list_nodes_degrades_on_declaration_mismatch(monkeypatch):
 
     monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _DeclBroken())
     load = next(i for i in module.list_nodes() if i.namespace == "load")
+    bad, ok = load.nodes  # 降级而非击穿整表
+    assert (bad.name, bad.upstream, bad.available) == ("load__bad_decl", None, False)
+    assert bad.reason is not None and "声明与注册不一致" in bad.reason
+    assert ok == NodeEntry(name="load__ok", upstream=[UpstreamMeta(name="payload", required=True)])
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        (ModuleNotFoundError("No module named 'spark'", name="spark"), "No module named 'spark'"),
+        ("缺 spark", "缺 spark"),
+    ],
+)
+def test_list_nodes_marks_callback_unavailable_with_bindings_kept(monkeypatch, caplog, reason, expected):
+    """#261：读得到但当前环境跑不了的节点——bindings 照常（YAML 索引不丢），``available=false``
+    带原样原因（str / Exception 都按 str 下发），并记一条 warning；可用条目缺省 available=True。"""
+    import logging
+
+    import mflowy.driver.discover as discover_mod
+    import mflowy.driver.module as module
+
+    def _ok_node(payload, **_):
+        """富化正常。"""
+
+    def _thunky(payload, **_):
+        """缺重栈的节点。"""
+
+    class _OneUnavailable:
+        def list_all(self):
+            return {"load": ["ok", "thunky"]}
+
+        def node(self, key):
+            if "thunky" in key:
+                return Resolved(_entry(_thunky), reason)
+            return Resolved(_entry(_ok_node), None)
+
+        def find_edge(self, name):
+            return None
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _OneUnavailable())
+    with caplog.at_level(logging.WARNING):
+        load = next(i for i in module.list_nodes() if i.namespace == "load")
     assert load.nodes == [
-        NodeEntry(name="load__bad_decl", upstream=None),  # 降级而非击穿整表
         NodeEntry(name="load__ok", upstream=[UpstreamMeta(name="payload", required=True)]),
+        NodeEntry(
+            name="load__thunky",
+            upstream=[UpstreamMeta(name="payload", required=True)],
+            available=False,
+            reason=expected,
+        ),
     ]
+    assert any("load.thunky" in r.getMessage() and expected in r.getMessage() for r in caplog.records)
+
+
+def test_unavailable_node_keeps_own_reason_when_edge_probe_fails(monkeypatch, caplog):
+    """节点自身不可用 + 其边探针撞缺依赖：原因取节点自己的（原样透传），bindings 读不到才置
+    None——装载错误只进日志，不盖掉真正的原因。"""
+    import logging
+
+    import mflowy.driver.discover as discover_mod
+    import mflowy.driver.module as module
+
+    def _thunky(payload, **_):
+        """缺重栈的节点。"""
+
+    class _EdgeAlsoBroken:
+        def list_all(self):
+            return {"load": ["thunky"]}
+
+        def node(self, key):
+            return Resolved(_entry(_thunky), ModuleNotFoundError("No module named 'spark'", name="spark"))
+
+        def find_edge(self, name):
+            raise ImportError("No module named 'plotly'")
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _EdgeAlsoBroken())
+    with caplog.at_level(logging.WARNING):
+        (load,) = module.list_nodes(namespace="load")
+    assert load.nodes == [
+        NodeEntry(name="load__thunky", upstream=None, available=False, reason="No module named 'spark'")
+    ]
+    assert any("plotly" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "make_defect",
+    [
+        lambda: RuntimeError("回调自身缺陷"),
+        lambda: ImportError("No module named 'in_callback'"),
+        lambda: ModuleNotFoundError("No module named 'in_callback'", name="in_callback"),
+    ],
+    ids=["runtime", "import-error", "module-not-found"],
+)
+def test_list_nodes_callback_defect_propagates_unwrapped(monkeypatch, make_defect):
+    """回调自身抛出的异常 = 插件 bug：原样上抛、不降级，不冒充「不可用」或「读不到条目」
+    （#261 裁定 2——导入类异常同样上抛，不被「import 失败 → 降级条目」的分支吞掉）。
+    替身只改词表，节点解析走真目录（暖命中 + 解析点求值）。"""
+    import mflowy.driver.discover as discover_mod
+    import mflowy.driver.module as module
+
+    defect = make_defect()
+
+    def _raise():
+        raise defect
+
+    @node(namespace="load", available_callback=_raise)
+    def _mi_callback_defect(payload, **_):
+        """回调有缺陷的节点。"""
+
+    real = discover_mod._DEFAULT_CATALOG
+
+    class _Defective:
+        def list_all(self):
+            return {"load": ["_mi_callback_defect"]}
+
+        def node(self, key):
+            return real.node(key)
+
+        def find_edge(self, name):
+            return real.find_edge(name)
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _Defective())
+    with pytest.raises(type(defect)) as ei:
+        module.list_nodes(namespace="load")
+    assert ei.value is defect
 
 
 def test_list_nodes_unknown_namespace_raises_catalog_miss():

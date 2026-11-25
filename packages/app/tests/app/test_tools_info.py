@@ -98,7 +98,7 @@ def test_get_node_info_required_param_in_schema():
 
 
 def test_get_node_info_unknown_module():
-    """词表 miss（节点名打错）透传 CatalogMiss + Available，不进 extras 降级分支。"""
+    """词表 miss（节点名打错）透传 CatalogMiss + Available，不进「不可用」分支。"""
     from mflowy.driver.discover import CatalogMiss
 
     with pytest.raises(CatalogMiss, match="Available"):
@@ -106,13 +106,13 @@ def test_get_node_info_unknown_module():
 
 
 def test_list_nodes_annotates_builtin_requires():
-    """extras 语义（#216 裁定/#217）：model 域四顶层目录全标 local——标注 = 安装
-    提示而非降级事实：全栈环境（[local] 在位）条目照常内省（upstream 非 None）"""
+    """extras 标注（#216 裁定/#217）：model 域四顶层目录全标 local——标注 = 节点不可用时
+    该装的 extra，与可用性并列下发；全栈环境（[local] 在位）条目照常内省且全可用"""
     entries = list_nodes(namespace="model")
     requires = entries[0]["requires"]
     assert requires.get("XGB") == "local"  # CPU 建模栈随 [local] extra
     assert requires.get("MLP") == "local"  # torch 真合并进 [local]（不再单独标 deep）
-    # 标注≠降级：全栈环境 bindings 照常内省（瘦装实可用节点不触发降级）
+    # 标注≠降级事实：全栈环境 bindings 照常内省，条目 available=true、不带 reason
     xgb = next(e for e in entries[0]["nodes"] if e["name"] == "model__XGB")
     assert isinstance(xgb["upstream"], list)
     # plot 顶层目录同标 local（shap/sklearn 依赖面）——逐键钉死
@@ -120,15 +120,134 @@ def test_list_nodes_annotates_builtin_requires():
     assert plot[0].get("requires", {}).get("confusion_matrix") == "local", plot[0].get("requires")
 
 
-def test_get_node_info_unavailable_reports_extra(monkeypatch):
-    """缺 extra 环境加载失败 → 结构化 available=false + 所需 extra，而非裸 ImportError"""
+class _CatalogStandIn:
+    """adapter 缝位替身（红线 7：只打 ``_DEFAULT_CATALOG``）：只改节点解析，其余委托真目录。"""
+
+    def __init__(self, real, node):
+        self._real, self._node = real, node
+
+    def node(self, key: str):
+        return self._node(key)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def test_list_nodes_entries_carry_availability():
+    """#261：条目恒带 available；reason 仅不可用时在场（全栈环境全可用）。"""
+    for group in list_nodes():
+        for entry in group["nodes"]:
+            assert entry["available"] is True
+            assert "reason" not in entry
+
+
+def test_list_nodes_marks_unavailable_entry(monkeypatch):
+    """#261：不可用条目保留 bindings（YAML 索引不丢）、带原生原因；可用条目不带 reason。"""
+    from types import SimpleNamespace
+    from typing import cast
+
+    import mflowy.driver.discover as discover_mod
+    from mflowy.driver.discover import Resolved
+    from mflowy.driver.node import Node
+    from mflowy.driver.reflect import upstream_params
+
+    def _ok(payload, **_):
+        """可用。"""
+
+    def _thunky(payload, **_):
+        """缺重栈。"""
+
+    class _Two:
+        def list_all(self):
+            return {"load": ["ok", "thunky"]}
+
+        def node(self, key):
+            fn, reason = (_thunky, "No module named 'spark'") if "thunky" in key else (_ok, None)
+            return Resolved(cast("Node", SimpleNamespace(fn=fn, upstreams_schema=upstream_params(fn))), reason)
+
+        def find_edge(self, name):
+            return None
+
+        def entry(self, key):
+            return None
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _Two())
+    (load,) = list_nodes(namespace="load")
+    ok, thunky = load["nodes"]
+    assert ok["available"] is True and "reason" not in ok
+    assert ok["upstream"][0]["name"] == "payload"
+    assert thunky == {**ok, "name": "load__thunky", "available": False, "reason": "No module named 'spark'"}
+
+
+def test_get_node_info_available_carries_flag_and_no_reason():
+    """#261：可用节点的查询结果带 available=true，不带 reason。"""
+    info = get_node_info("model", "XGB")
+    assert info["available"] is True
+    assert "reason" not in info
+    assert "n_estimators" in info["parameters_schema"]["properties"]
+
+
+def test_get_node_info_propagates_callback_raised_import_error(monkeypatch):
+    """#261 裁定 2：可用性回调自身抛出的异常原样上抛——不被「import 失败 → 不可用形状」的分支
+    冒充成节点不可用（XGB 带 requires 标注，正是会走该分支的情形）。只换这一个节点的回调。"""
+    from mflowy.driver.discover import get_node
+
+    boom = ModuleNotFoundError("No module named 'inside_callback'", name="inside_callback")
+
+    def _raise():
+        raise boom
+
+    monkeypatch.setattr(get_node("model__XGB").node, "_available", _raise)
+    monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")  # 不读真实 settings.json
+    with pytest.raises(ModuleNotFoundError) as ei:
+        get_node_info("model", "XGB")
+    assert ei.value is boom
+
+
+def test_get_node_info_unavailable_hides_schema(monkeypatch):
+    """#261：读得到但当前环境跑不了——只回身份、available=false 与原生原因，不出 schema。"""
+    import mflowy.driver.discover as discover_mod
+    from mflowy.driver.discover import Resolved
+
+    real = discover_mod._DEFAULT_CATALOG
+    entry = real.node("model__XGB").node  # 真条目（先经真目录解析，再替换缝位）
+    missing = ModuleNotFoundError("No module named 'xgboost'", name="xgboost")
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _CatalogStandIn(real, lambda key: Resolved(entry, missing)))
+    assert get_node_info("model", "XGB") == {
+        "key": "model__XGB",
+        "namespace": "model",
+        "node_name": "XGB",
+        "available": False,
+        "reason": "No module named 'xgboost'",
+        "requires": "local",
+    }
+
+
+def test_get_node_info_import_failure_unavailable_native_reason(monkeypatch):
+    """装了但导不进（import 失败）→ 同一不可用形状：原因原生透传，不拼装安装句；requires 照旧标注。"""
     import mflowy.driver.discover as discover_mod
 
     def _missing_dep(key: str):
         raise ModuleNotFoundError("No module named 'sklearn'", name="sklearn")
 
-    monkeypatch.setattr(discover_mod, "_load_node", _missing_dep)  # #126：加载器拆 _load_node/_load_edge
-    info = get_node_info("model", "MLP")
-    assert info["available"] is False
-    assert info["requires"] == "local"
-    assert "[local]" in info["reason"]
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _CatalogStandIn(discover_mod._DEFAULT_CATALOG, _missing_dep))
+    assert get_node_info("model", "MLP") == {
+        "key": "model__MLP",
+        "namespace": "model",
+        "node_name": "MLP",
+        "available": False,
+        "reason": "No module named 'sklearn'",
+        "requires": "local",
+    }
+
+
+def test_get_node_info_unrelated_import_failure_stays_loud(monkeypatch):
+    """与 extra 无关的导入失败（无 requires 标注）维持原报错——不冒充「不可用」。"""
+    import mflowy.driver.discover as discover_mod
+
+    def _broken(key: str):
+        raise ImportError("插件自身坏了")
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _CatalogStandIn(discover_mod._DEFAULT_CATALOG, _broken))
+    with pytest.raises(ImportError, match="插件自身坏了"):
+        get_node_info("load", "csv")

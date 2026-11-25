@@ -68,8 +68,9 @@ def _requires(namespace: str, node_name: str) -> str | None:
     """缺依赖标注：域包 extras 的可用性声明（知识随域居住，host 惰性取用）。
 
     标注清单单源 = 域包 ``extras.py``（#216/#217 起唯一可选面 = model 包 ``[local]``
-    本地建模重栈；data 硬依赖零标注）。标注 = import 失败时的安装提示，装好的环境
-    照常内省、无害；域包未安装时其节点本就不在目录（词表=已安装能力），无需标注。
+    本地建模重栈；data 硬依赖零标注）。标注 = 节点不可用时该装的 extra（#261 起与
+    条目的 ``available``/``reason`` 并列下发）；域包未安装时其节点本就不在目录
+    （词表=已安装能力），无需标注。
     """
     from mflowy.driver.config import node_key
     from mflowy.driver.discover import GROUPS, entry
@@ -140,15 +141,21 @@ def list_nodes(
     - 确认某 namespace 下有哪些节点可选
     - 查看 requires 标注——当前环境缺 extra 时先装（如 `uv pip install "mflowy[local]"`——
       model/cv/x_transformer/plot 四目录随 [local]）
+    - 看条目的 available：false 表示当前环境跑不了这个节点（reason 是原生原因，如缺的模块名；
+      或执行模式切到 remote——见 switch_job_provider）
 
-    缺 extra 依赖的节点降级为 ``bindings=None`` 条目（不可内省）并附 requires
-    标注——装好 extra 再查即得参数边依赖。
+    条目恒带 ``available``；不可用时带 ``reason``（原生原因，不包装）并附 requires 标注。
+    两种不可用：``upstream`` 为 null = 读不到条目（import 失败），upstream 照常 = 读得到
+    但跑不了（参数边依赖仍可查）。引用不可用节点的 DAG 会在编译期被拒。
     """
     from mflowy.driver.module import list_nodes as _list
 
     result = []
     for s in _list(namespace):
         d = asdict(s)
+        for e in d["nodes"]:
+            if e["reason"] is None:
+                e.pop("reason")  # reason 仅不可用时在场
         # requires 以裸节点名对键（NodeEntry.name 存 node_key——经 config 单源逆函数还原）
         from mflowy.driver.config import split_node_key
 
@@ -161,6 +168,23 @@ def list_nodes(
     return result
 
 
+def _unavailable_info(namespace: str, node_name: str, reason: object, requires: str | None) -> dict:
+    """不可用节点的查询结果（#261）：只回身份、available=false 与原生原因——不出 schema。
+    requires 照旧标注（该装哪个 extra 由它说，原因本身不包装）。"""
+    from mflowy.driver.config import node_key
+
+    info: dict = {
+        "key": node_key(namespace, node_name),
+        "namespace": namespace,
+        "node_name": node_name,
+        "available": False,
+        "reason": str(reason),
+    }
+    if requires:
+        info["requires"] = requires
+    return info
+
+
 def get_node_info(
     namespace: Annotated[str, Field(description="归组（如 model）")],
     node_name: Annotated[str, Field(description="节点名（如 XGB）")],
@@ -170,7 +194,10 @@ def get_node_info(
     何时使用 get_node_info：
     - 选定模块后查看参数与 YAML 写法
     - 校对参数拼写、类型、默认值
-    - 当前环境缺 extra 依赖时返回 available=false 与所需 extra（参数详情不可得）
+    - 当前环境不可用的节点（缺依赖，且执行模式是 local）只回 available=false、reason
+      （原生原因）与所需的 requires——参数详情不出；装好 extra 或切到 remote 再查
+
+    可用节点带 available=true；不可用节点引用进 DAG 会在编译期被拒。
     """
     from mflowy.driver.discover import CatalogMiss, raised_by_available_callback
     from mflowy.driver.module import get_node_info as _get
@@ -179,22 +206,16 @@ def get_node_info(
     try:
         info = asdict(_get(namespace, node_name))
     except CatalogMiss:
-        raise  # 词表 miss（节点名打错）：带 Available 列表原音透传，不是「缺 extra」
+        raise  # 词表 miss（节点名打错）：带 Available 列表原音透传，不是「不可用」
     except ImportError as e:
         if raised_by_available_callback(e):
             raise  # 回调自身的报错原样上抛（#261 裁定 2）——不冒充「节点不可用」
         if requires is None:
             raise  # 与 extra 无关的导入失败，维持原报错
-        return {
-            "name": f"{namespace}.{node_name}",
-            "namespace": namespace,
-            "node_name": node_name,
-            "description": "",
-            "parameters_schema": {"type": "object", "properties": {}},
-            "requires": requires,
-            "available": False,
-            "reason": f'当前环境缺少 [{requires}] extra 依赖（{e}）；安装如：uv pip install "mflowy[{requires}]"',
-        }
+        return _unavailable_info(namespace, node_name, e, requires)
+    if not info["available"]:
+        return _unavailable_info(namespace, node_name, info["reason"], requires)
+    info.pop("reason")  # reason 仅不可用时在场
     if requires:
         info["requires"] = requires
     return info
