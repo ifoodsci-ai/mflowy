@@ -11,10 +11,15 @@
   调用骨架 + 平台绑定用例的 deselect 钩子
 """
 
+from __future__ import annotations
+
+import json
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 from mflowy.driver.discover import CatalogMiss
@@ -278,3 +283,38 @@ def deselect_platform_bound(config, items) -> list:
 
 def pytest_collection_modifyitems(config, items):
     deselect_platform_bound(config, items)
+
+
+class CliResult(NamedTuple):
+    """进程内 CLI 调用结果：退出码 + 两条通道（stdout = 业务数据 / stderr = 诊断）。"""
+
+    rc: int
+    out: str
+    err: str
+
+    def json(self):
+        """stdout 单 JSON 文档（查询类回显契约）→ 解析对象。"""
+        return json.loads(self.out)
+
+
+@pytest.fixture
+def cli_main(monkeypatch, capsys) -> Callable[..., CliResult]:
+    """进程内 CLI 入口（``e2e_mock`` 骨架）：``cli_main("tool", "--flag", …)`` → CliResult。
+
+    遥测压成 off：非 TTY 场景缺省默认开，测试绝不触网。``SystemExit`` 的码即退出码
+    （0 成功 / 1 运行期 / 2 用法与参数校验——runner 单源契约）。"""
+    monkeypatch.setenv("MFLOWY_TELEMETRY", "off")
+
+    def _run(*argv: str) -> CliResult:
+        from mflowy.app import cli
+
+        capsys.readouterr()  # 清窗：只收本次调用
+        rc = 0
+        try:
+            cli.main(list(argv))
+        except SystemExit as e:
+            rc = 0 if e.code is None else e.code if isinstance(e.code, int) else 1
+        out, err = capsys.readouterr()
+        return CliResult(rc, out, err)
+
+    return _run

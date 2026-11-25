@@ -8,6 +8,7 @@ marker 语义单源住 ``pyproject [tool.pytest.ini_options]``；分层与落位
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -93,3 +94,34 @@ class TestPlatformBoundDeselection:
 
         assert items == []
         assert config.seen == [[bound]]
+
+
+class TestCliMainFixture:
+    """``cli_main``：进程内调 CLI 入口，回退出码与两条通道；遥测恒 off（绝不触网）。
+
+    命令自身的成功/失败语义归各定义包的 ``e2e_mock`` 用例——它们经本骨架断言 rc 与
+    两条通道；这里只钉骨架自有的行为。"""
+
+    def test_help_goes_to_stdout(self, cli_main):
+        result = cli_main("--help")
+
+        assert result.rc == 0
+        assert "mflowy" in result.out
+        assert result.err == ""
+
+    def test_telemetry_forced_off(self, request, monkeypatch):
+        monkeypatch.setenv("MFLOWY_TELEMETRY", "on")  # 开发机的真实设置
+
+        request.getfixturevalue("cli_main")  # 之后才起公共件
+
+        assert os.environ["MFLOWY_TELEMETRY"] == "off"
+
+    def test_json_reads_business_channel(self, cli_main, tmp_path):
+        """``result.json()``：查询类回显的单 JSON 文档 → 解析对象（空文件 sha256 = 已知字面量）。"""
+        target = tmp_path / "empty.csv"
+        target.write_bytes(b"")
+
+        result = cli_main("file_hash", "--path", str(target))
+
+        assert result.rc == 0
+        assert result.json()["sha256"] == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
