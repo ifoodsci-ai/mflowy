@@ -1,6 +1,7 @@
 """路由提示表（#113/#117/#125）：DefectType → 推荐 clean 算子集。
 
-- **提示非约束、非过滤器**：π 可见面 = clean 词表全集（list_nodes/get_node_info），
+- **提示非约束、非过滤器**：π 可见面 = 当前环境可用的 clean 词表（o.actions；全量与可用性见
+  list_nodes/get_node_info，#274），
   本表只加不减——表外走法（如 suspected_id → fill 保留）合法，词表内参数自由。
 - 枚举键控：键 = DefectType 全集、值 ⊆ clean 词表（闭包测试钉住——值 ⊆ 词表用
   discover 现算，词表漂移即刻指路）；prior_conflict 的处置收敛为 keep（理由 cite

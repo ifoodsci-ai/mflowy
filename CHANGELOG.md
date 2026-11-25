@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### clean 会话动作面按可用性过滤（#274，feat）
+
+伞票 #261 的债务·data 会话。节点有了可用性声明之后，不可用的动作不该出现在动作面上。
+
+- **o.actions 只含可执行算子**：`_clean_actions` 经 `get_node` 逐个求值可用性，不可用
+  （节点回调报缺依赖）与读不到条目（import 失败 / 坏声明）的 clean 节点不进动作面——
+  它们在 `list-nodes` 里以 `available=false` 可见。此前是纯元数据投影，不判可用性
+- `apply` 预检遇不可用节点在吃步之前拒绝（`NodeUnavailable`，#269 已落地）
+- data README「π 可见面 = clean 词表全集」与 data-clean skill 同步改述
+
 ### 节点可用性机制——@node available_callback（#269，feat·BREAKING 随 0.2.0 门禁）
 
 伞票 #261 的核心 1。缺依赖 = 词表可见 + 执行拒绝：降级不再靠 import 失败这个偶然的锚
