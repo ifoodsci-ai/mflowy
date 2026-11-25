@@ -17,14 +17,12 @@ from sklearn.base import BaseEstimator
 from torch import nn
 
 from ._neural_network import (
-    ACTIVATION,
-    OPTIMIZER,
     LitNeuralNetwork,
     X_to_tensor,
     build_loader,
     derive_task_params,
 )
-from .types import TASKTYPE
+from .types import ACTIVATION, OPTIMIZER, TASKTYPE
 from .utils import as_y_frame, validate_input
 
 

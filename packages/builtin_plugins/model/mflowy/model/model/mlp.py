@@ -12,9 +12,8 @@ from mflowy.model.model.study import ContinuousSpace
 from mflowy.utils.constants import RANDOM_STATE
 from sklearn.compose import ColumnTransformer
 
-from ._neural_network import ACTIVATION, OPTIMIZER
 from ._pipeline import hyperparameters_search, search_evidence, training
-from .types import MetricName
+from .types import ACTIVATION, OPTIMIZER, MetricName
 from .utils import infer_metric, make_machinery
 
 logger = logging.getLogger(__name__)

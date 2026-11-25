@@ -3,11 +3,17 @@
 产物契约类（``ModelPipeline``/``ModelLoader``，携 sklearn 基类依赖）自本模块
 拆出至 ``artifacts.py``（#218 瘦装面）——瘦装环境（session 顶层惰性化）可全链
 import 本模块；sklearn 惯用法叙事随产物类迁移。
+
+MLP 超参词表 ``ACTIVATION`` / ``OPTIMIZER`` 同理居此（#270）：``mlp`` 节点模块顶层
+import 词表，而实现件 ``_neural_network`` 需 torch——词表住实现件则瘦装下节点模块在
+装饰之前就 ImportError，可用性回调没有机会运行。``_neural_network`` 原地再导出
+（旧 pickle 按原模块路径引用枚举——再导出保住旧产物可加载）。
 """
 
 from __future__ import annotations
 
 import logging
+from enum import StrEnum
 
 import pandas as pd
 
@@ -107,3 +113,23 @@ class MetricName(DualFormStrEnum):
 
 Metric = dict[MetricName, float]
 type Metrics = dict[str, Metric]
+
+
+# ── MLP 超参词表（#270 居此；实现件 _neural_network 再导出——旧 pickle 路径锚） ──
+
+
+class ACTIVATION(StrEnum):
+    """激活函数词表——单源：枚举成员派生 `_ACTIVATION_MAPPING` 键（类基声明使类型面可见成员）"""
+
+    relu = "relu"
+    elu = "elu"
+    gelu = "gelu"
+    tanh = "tanh"
+
+
+class OPTIMIZER(StrEnum):
+    """优化器词表——单源：枚举成员派生 `_OPTIMIZER_MAPPING` 键"""
+
+    adam = "adam"
+    adamw = "adamw"
+    sgd = "sgd"
