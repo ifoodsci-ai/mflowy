@@ -2,6 +2,9 @@
 
 子图网格绘制 top-k 特征的 SHAP 值 vs 特征值散点（按特征值 CMAP_DIVERGING 着色），
 叠加 LOWESS 拟合 + 转折点（最大曲率）+ 4 象限区域填充（左下青 / 右上粉）。
+
+运行期零 shap 调用：只读 explanation 的契约成员与注记三元组（#270 瘦装面——模块级零
+shap import，注解写结构契约 ``ShapExplanation``）。
 """
 
 from __future__ import annotations
@@ -16,7 +19,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-import shap as shap_lib  # 模块别名：参数名 shap（组边寻址名）不遮蔽模块
 from matplotlib.colors import Normalize
 from mflowy.data.middlewares import log_plot
 from mflowy.driver.node import node
@@ -24,7 +26,7 @@ from mflowy.utils.constants import RANDOM_STATE
 from mflowy.utils.plot import CMAP_DIVERGING
 
 from ...utils import rank_features, shap_values_to_df
-from .contract import annotation_triple, iter_output_blocks
+from .contract import ShapExplanation, annotation_triple, iter_output_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +75,7 @@ def _find_turn_point(x: np.ndarray, y: np.ndarray) -> tuple[float, float] | None
 
 @node(log_plot, namespace="plot")
 def shap_dependence(
-    shap: shap_lib.Explanation,
+    shap: ShapExplanation,
     feature: Annotated[str | None, "目标特征名"] = None,
     with_fit: Annotated[bool, "是否叠加 LOWESS 拟合线"] = True,
     title: Annotated[str | None, "图表标题"] = None,
@@ -92,7 +94,8 @@ def shap_dependence(
     from statsmodels.nonparametric.smoothers_lowess import lowess
 
     categorical_features = annotation_triple(shap)[1]
-    feature_data = np.asarray(shap.data)  # shap 无 py.typed：data 推断联合——asarray 收敛数组面
+    # 契约不收窄成员类型（数组/列表/None 并集）——asarray 收敛数组面（ndarray 零拷贝）
+    feature_data = np.asarray(shap.data)
     feature_names = list(shap.feature_names)
     for label, shap_values in iter_output_blocks(shap):
         target_features = rank_features(shap_values, feature_names, feature=feature, top_n=top_n)

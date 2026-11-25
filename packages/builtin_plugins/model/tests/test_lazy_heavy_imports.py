@@ -22,7 +22,14 @@ import pytest
 LOCAL_STACK = ("catboost", "lightgbm", "pytorch_lightning", "shap", "torch", "xgboost")
 
 # entry point 名（目录声明形态 namespace.node）→ 瘦装下必须可加载的节点模块
-LAZY_ENTRY_POINTS = {"model.MLP"}
+LAZY_ENTRY_POINTS = {
+    "model.MLP",
+    "plot.sample_waterfall",
+    "plot.shap_dependence",
+    "plot.shap_summary",
+    "shap.explanation",
+    "shap.load",
+}
 
 # 瘦装下必须可导入的契约模块（不经 entry point：中间件 / 同族模块运行期直接 import 它）
 LAZY_MODULES = {"mflowy.model.plot.model_interpretability.shap.contract"}
