@@ -506,8 +506,9 @@ def modeling_report_findings(
     findings: Annotated[
         list[dict],
         Field(
-            description="agent 判读的结构化发现：[{kind, severity, evidence, message}]——"
-            "kind ⊆ 已知词表（fail-loud）；#226 ⑥ 判读退役后单源 source=llm"
+            description="agent 判读的结构化发现：[{kind: str, severity: 0~1 数值（缺省 0）, "
+            "evidence: 键值对象|null, message: str|null}]——kind ⊆ 已知词表、evidence 须为键值对象"
+            "（字符串即拒；均 fail-loud）；#226 ⑥ 判读退役后单源 source=llm"
             "（统计证据随 run_hpo/final_train_test 收尾产出——响应/观测的 statistics 面，判读归你）"
         ),
     ],

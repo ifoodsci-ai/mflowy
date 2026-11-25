@@ -40,8 +40,14 @@
     {
       "kind": "drift",
       "severity": 0.5,
-      "evidence": "OOF 第 3 折误差明显高于其余折",
-      "message": "第 3 折欠拟合"
+      "evidence": {
+        "fold_errors": {
+          "fold_1": 0.9,
+          "fold_2": 0.6
+        },
+        "gap": 0.3
+      },
+      "message": "第 2 折误差明显高于第 1 折——折间不稳"
     }
   ]
 }
