@@ -19,6 +19,7 @@ from mflowy.driver.config import split_node_key
 from mflowy.driver.discover import CatalogMiss, DeclarationMismatch, Resolved, _checked
 from mflowy.driver.node import NODE_REGISTRY, node
 from mflowy.model import registry
+from mflowy.model.model.lightgbm import LGBM
 
 _GOOD_STRUCTURE = {"cat_support": "native", "scaling_need": False, "min_samples": 30}
 _GOOD_DECLARATION = {"structure": dict(_GOOD_STRUCTURE), "machinery": lambda *a: None}
@@ -302,16 +303,66 @@ def test_unavailable_method_with_bad_declaration_still_fails_loud(monkeypatch):
         registry.modeling_methods()
 
 
+# ── 单方法读取（#271）：不经「可用性过滤后的清单」 ───────────────────────────
+
+
+def test_family_meta_returns_admitted_declaration():
+    """单方法读取：经 ``get_node`` 解析该节点，``.mdp_family`` 过准入校验后回
+    （fit_params 等可调用对象同一性保持）。"""
+    meta = registry.family_meta("LGBM")
+    assert meta["structure"]["cat_support"] == "native"
+    assert callable(meta["machinery"])
+    assert meta["fit_params"] is LGBM.mdp_family["fit_params"]
+
+
+def test_family_meta_reads_declaration_of_unavailable_method(thin_local):
+    """开局可用、会话中途不可用的方法：声明是静态知识，照读得到——不因清单只含
+    当前可用的方法而 KeyError（拒绝归计算动作）。"""
+    assert "XGB" not in registry.modeling_methods()
+    assert registry.family_meta("XGB")["structure"]["cat_support"] == "native"
+
+
+def test_family_meta_fails_loud_for_undeclared_node():
+    """节点在目录、无 ``.mdp_family``（loader）= 对会话不可见：fail-loud 带可用方法清单。"""
+    with pytest.raises(ValueError, match="未声明") as rejected:
+        registry.family_meta("loader")
+    assert str(sorted(registry.modeling_methods())) in str(rejected.value)
+
+
+def test_family_meta_fails_loud_with_available_list_on_catalog_miss():
+    """目录 miss（插件被卸载 / 拼错）：带可用方法清单 fail-loud，原生 miss 留作 cause。"""
+    with pytest.raises(ValueError, match="可用方法") as rejected:
+        registry.family_meta("NO_SUCH")
+    assert isinstance(rejected.value.__cause__, CatalogMiss)
+    assert str(sorted(registry.modeling_methods())) in str(rejected.value)
+
+
+def test_family_meta_passes_through_the_resolution_gate(monkeypatch):
+    """与清单同一道门：坏声明（``DeclarationMismatch``）与准入失败照常上抛。"""
+    monkeypatch.setattr(TREG_BAD, "mdp_family", {"structure": dict(_GOOD_STRUCTURE)}, raising=False)
+    _inject(
+        monkeypatch,
+        TREG_PLAIN=_ep(monkeypatch, "TREG_PLAIN", _treg_plain),
+        TREG_BAD=_ep(monkeypatch, "TREG_BAD", TREG_BAD),
+    )
+
+    with pytest.raises(DeclarationMismatch, match="TREG_PLAIN"):
+        registry.family_meta("TREG_PLAIN")
+    with pytest.raises(ValueError, match="machinery"):
+        registry.family_meta("TREG_BAD")
+
+
 def test_valid_structure_matrix():
-    """invalid 组合（encode 系族 + passthrough 类别列）被预过滤；合法组合放行。"""
-    fams = registry.families()
+    """invalid 组合（encode 系族 + passthrough 类别列）被预过滤；合法组合放行——相容性
+    读该方法自己的声明（``family_meta``），不经整本清单。"""
     has_cat = True
-    assert not registry.valid_structure(("passthrough", "passthrough", "RF"), has_cat, fams)
-    assert not registry.valid_structure(("passthrough", "passthrough", "MLP"), has_cat, fams)
-    assert registry.valid_structure(("ordinal", "passthrough", "RF"), has_cat, fams)
-    assert registry.valid_structure(("passthrough", "standard", "XGB"), has_cat, fams)
+    rf, mlp, xgb = (registry.family_meta(f) for f in ("RF", "MLP", "XGB"))
+    assert not registry.valid_structure(("passthrough", "passthrough", "RF"), has_cat, rf)
+    assert not registry.valid_structure(("passthrough", "passthrough", "MLP"), has_cat, mlp)
+    assert registry.valid_structure(("ordinal", "passthrough", "RF"), has_cat, rf)
+    assert registry.valid_structure(("passthrough", "standard", "XGB"), has_cat, xgb)
     # 无类别列时编码槽一律坍缩为 passthrough
-    assert not registry.valid_structure(("onehot", "standard", "XGB"), has_cat=False, fams=fams)
+    assert not registry.valid_structure(("onehot", "standard", "XGB"), has_cat=False, meta=xgb)
 
 
 def test_build_ct_covers_every_fe_option():

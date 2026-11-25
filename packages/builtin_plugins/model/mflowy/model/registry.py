@@ -187,6 +187,31 @@ def unavailable_methods() -> dict[str, str]:
     return _resolve_methods()[1]
 
 
+def family_meta(family: str) -> dict:
+    """单方法读取（#271；过渡名——``family`` → ``method`` 全链路改名归 #275）：经 ``get_node``
+    解析该方法节点，读 ``.mdp_family`` 并过 ``_admit_family``。
+
+    不经「可用性过滤后的清单」：开局可用、会话中途变得不可用的方法，其声明仍读得到
+    （声明是静态知识，拒绝归计算动作）——不产生裸 KeyError。未声明（节点在而无
+    ``.mdp_family``）或目录 miss 时 fail-loud 带可用方法清单（原生 miss 留作 cause）；
+    坏声明（``DeclarationMismatch`` / 准入失败）与导入失败原样上抛。
+    """
+    from mflowy.driver.config import node_key
+    from mflowy.driver.discover import CatalogMiss, get_node
+
+    try:
+        resolved = get_node(node_key("model", family))
+    except CatalogMiss as e:
+        raise ValueError(f"建模方法 {family!r} 不在目录（可用方法：{sorted(modeling_methods())}）") from e
+    meta = getattr(resolved.node.fn, "mdp_family", None)
+    if meta is None:
+        raise ValueError(
+            f"节点 model.{family} 未声明 .mdp_family——对建模会话不可见"
+            f"（声明义务见 model README「族目录声明义务」节；可用方法：{sorted(modeling_methods())}）"
+        )
+    return _admit_family(family, meta)
+
+
 def families() -> dict[str, dict]:
     """族目录（过渡期保留——消费方迁 ``modeling_methods`` / ``family_meta`` 后随 #271 删除）：
     ``namespace_nodes`` + ``ep.load()`` 直取，绕过注册表与 ``get_node``。"""
@@ -230,13 +255,12 @@ def build_ct(cat_encoder: str, num_scaler: str, spec: tuple[pd.DataFrame, pd.Dat
     return build_preprocessors(triples)
 
 
-def valid_structure(s: Structure, has_cat: bool, fams: dict) -> bool:
+def valid_structure(s: Structure, has_cat: bool, meta: Mapping) -> bool:
     """结构合法性（相容性矩阵 = 各族 ``.mdp_family["structure"]`` 自声明）：无类别列时
     编码槽必须 passthrough；cat_support="encode" 的族（无原生类别支持）存在类别列
-    时不吃 passthrough。"""
-    cat_enc, _, fam = s
+    时不吃 passthrough。``meta`` = 该方法自己的 ``.mdp_family``（``family_meta`` 产物）
+    ——单方法读取，不经整本清单。"""
+    cat_enc, _, _ = s
     if not has_cat and cat_enc != "passthrough":
         return False
-    return not (
-        has_cat and cat_enc == "passthrough" and fams[fam]["mdp_family"]["structure"]["cat_support"] == "encode"
-    )
+    return not (has_cat and cat_enc == "passthrough" and meta["structure"]["cat_support"] == "encode")

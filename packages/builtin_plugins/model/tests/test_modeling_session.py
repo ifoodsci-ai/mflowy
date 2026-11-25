@@ -244,8 +244,25 @@ def test_select_fe_guards_and_slot_update(sessions_root, cat_csv):
         ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
     with pytest.raises(ValueError, match="冗余"):
         ModelingSession().apply(observation_json, "select_FE", {"node": "standard_scaler"})  # RF scaling_need=False
-    with pytest.raises(ValueError, match="词表"):
-        ModelingSession().apply(observation_json, "select_FE", {"node": "nope_encoder"})
+        with pytest.raises(ValueError, match="词表"):
+            ModelingSession().apply(observation_json, "select_FE", {"node": "nope_encoder"})
+
+
+def test_method_unavailable_mid_session_keeps_config_actions_readable(sessions_root, reg_csv, request):
+    """开局可用、会话中途不可用（#271）：清单只含当前环境可用的方法之后，配置动作改经
+    单方法读取（``registry.family_meta``）取声明——select_model / FE 守卫 / face 照常读得到
+    声明，不产生裸 KeyError；拒绝归计算动作。"""
+    from mflowy.model import registry
+
+    observation_json, s = _start(sessions_root, reg_csv, fams=("RF", "XGB"))
+    request.getfixturevalue("thin_local")  # 中途切换：瘦装 + local——XGB 不可用
+    assert "XGB" not in registry.modeling_methods()
+
+    r = ModelingSession().apply(observation_json, "select_model", {"family": "XGB"})  # 候选面不随可用性缩
+    assert r.biz["cursor"]["m"] == "XGB"
+    with pytest.raises(ValueError, match="原生类别支持"):  # FE 守卫读得到 XGB 的结构声明——按声明裁决
+        ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
+    assert set(ModelingSession().observe(observation_json).biz["face"]) == {"RF", "XGB"}
 
 
 def test_run_hpo_returns_delta_reward_and_writes_study(sessions_root, reg_csv):

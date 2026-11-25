@@ -171,12 +171,13 @@ def _metric_of(m: dict) -> MetricName:
 
 
 def _candidates(m: dict) -> list[str]:
-    """候选面（族级）：卡 candidates（prior 结构化清单）∩ 已声明族目录。"""
+    """候选面（族级）：卡 candidates（prior 结构化清单）∩ 已声明方法——不按当前可用性
+    过滤（开局可用、会话中途不可用的候选仍在面内，拒绝归计算动作）。"""
     from mflowy.model import registry
 
-    fams = registry.families()
+    declared_methods = registry.modeling_methods().keys() | registry.unavailable_methods().keys()
     declared = [c["family"] for c in m.get("candidates") or []]
-    return sorted(f for f in declared if f in fams)
+    return sorted(f for f in declared if f in declared_methods)
 
 
 def _candidate_of(m: dict, family: str) -> dict:
@@ -923,7 +924,7 @@ def _select_fe(ss, o, m, board, log, params: dict) -> None:
     if node not in vocab:
         raise ValueError(f"动作 `{node}` 不在 FE 词表（{sorted(vocab)}）")
     family = _require_cursor_model(m)
-    st = registry.families()[family]["mdp_family"]["structure"]
+    st = registry.family_meta(family)["structure"]
     slot = vocab[node]
     if slot == "cat":
         if st["cat_support"] == "native":
@@ -962,11 +963,11 @@ def _ensure_structure(m: dict, family: str) -> dict:
     """结构相容守卫 + 最小装配（encode 族 × 类别列 × cat 空槽 → run 自带 ordinal）。"""
     from mflowy.model import registry
 
-    fams = registry.families()
+    meta = registry.family_meta(family)
     fe = m["cursor"]["F"]
-    if registry.valid_structure((fe["cat"], fe["num"], family), _has_cat(m), fams):
+    if registry.valid_structure((fe["cat"], fe["num"], family), _has_cat(m), meta):
         return fe
-    st = fams[family]["mdp_family"]["structure"]
+    st = meta["structure"]
     if _has_cat(m) and fe["cat"] == "passthrough" and st["cat_support"] == "encode":
         m["cursor"]["F"]["cat"] = "ordinal"
         return m["cursor"]["F"]
