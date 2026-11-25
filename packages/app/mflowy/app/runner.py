@@ -27,6 +27,16 @@ from collections.abc import Callable
 Observe = Callable[[str, dict, object, BaseException | None], None]
 
 
+def _print_error(e: BaseException) -> None:
+    """错误回显：``Error: {e}``；异常身上带 note 的逐条跟在后面。
+
+    note 是异常的一部分（如 ``lock_path`` 在租约过期时挂在在途异常上的留痕）——只打
+    ``{e}`` 会把它丢掉，留痕就等于没留。"""
+    print(f"Error: {e}", file=sys.stderr)
+    for note in getattr(e, "__notes__", ()):
+        print(f"  note: {note}", file=sys.stderr)
+
+
 def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) -> int:
     """按名分发一次工具调用，返回进程退出码（0/1/2——jobwrap 共用单源，#158）。
 
@@ -39,7 +49,7 @@ def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) ->
     try:
         eps = _tool_entry_points()
     except RuntimeError as e:  # 撞名 fail-loud（守卫单源住 tools.py）
-        print(f"Error: {e}", file=sys.stderr)
+        _print_error(e)
         return 1
     from mflowy.utils.path import mflowy_workspace, pin_task_dir, route_task_dir
 
@@ -68,7 +78,7 @@ def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) ->
     except Exception as e:
         if observe is not None:
             observe(tool_name, kwargs, None, e)
-        print(f"Error: {e}", file=sys.stderr)
+        _print_error(e)
         return 1
     if observe is not None:
         observe(tool_name, kwargs, result, None)
