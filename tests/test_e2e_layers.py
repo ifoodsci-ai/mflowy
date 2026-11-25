@@ -128,6 +128,32 @@ class TestCliMainFixture:
         assert result.json()["sha256"] == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 
+class TestExampleSourceFixtures:
+    """``e2e_params`` / ``example_data``：CLI 测试的参数与状态单源在 ``examples/``（#263）——
+    ``e2e_mock`` 与 ``e2e`` 两类用例同读同一批文件，不各自内联。"""
+
+    def test_e2e_params_reads_task_bound_json(self, e2e_params):
+        params = e2e_params("soft_sensor", "clean_session")
+
+        assert params["prior"]["target"] == "purity"
+        assert params["apply"]["action"] == "fill_median"
+
+    def test_e2e_params_missing_file_fails_loud_with_path(self, e2e_params):
+        with pytest.raises(FileNotFoundError, match=r"examples/soft_sensor/e2e/no_such\.json"):
+            e2e_params("soft_sensor", "no_such")
+
+    def test_example_data_lands_truncated_generator_frame(self, example_data, tmp_path):
+        import pandas
+
+        path = example_data("soft_sensor", rows=300)
+
+        assert path == tmp_path / "soft_sensor.parquet"
+        frame = pandas.read_parquet(path)
+        assert len(frame) == 300
+        assert "purity" in frame.columns
+        assert int(frame["T3"].isna().sum()) == 31  # 传感器故障缺失随生成器种子确定性复现
+
+
 @pytest.mark.e2e
 class TestMflowyCliFixture:
     """``mflowy_cli``：真 ``mflowy`` 子进程调用骨架——自身即真跑用例，归 ``make e2e``。

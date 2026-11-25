@@ -1,0 +1,20 @@
+{
+  "rows": 300,
+  "prior": {
+    "target": "purity",
+    "id_columns": ["sample_id"],
+    "expected_values": {"product_grade": ["A", "B"]}
+  },
+  "domain": "化工反应器软测量",
+  "goal": "清洗传感器缺失表供建模",
+  "max_steps": 15,
+  "apply": {
+    "action": "fill_median",
+    "finding_ids": ["high_null::T3"],
+    "reason": "传感器故障缺失：中位数填补",
+    "params": {"cols": ["T3", "pressure", "feed_temp"]}
+  },
+  "hallucinated_finding_id": "high_null::no_such_column",
+  "rollback_to_version": 0,
+  "finish": {"keeps": [], "min_quality": null}
+}

@@ -21,6 +21,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple
 
 import pytest
@@ -370,3 +371,50 @@ def mflowy_cli(tmp_path, tmp_path_factory) -> MflowyCli:
         "MFLOWY_TASK_DIR": str(tmp_path),
     }
     return MflowyCli(env, tmp_path)
+
+
+_REPO_ROOT = Path(__file__).resolve().parent
+
+
+def load_example_generator(task: str) -> ModuleType:
+    """按路径加载 ``examples/<task>/<task>.py``（``examples/`` 非 package）——生成器契约钉
+    与 CLI 测试公共件共用的唯一加载器；模块按 task 名登记进 ``sys.modules``。"""
+    import importlib.util
+
+    path = _REPO_ROOT / "examples" / task / f"{task}.py"
+    spec = importlib.util.spec_from_file_location(task, path)
+    assert spec is not None and spec.loader is not None  # 文件存在即非 None；fail-loud 转显式断言
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture
+def e2e_params() -> Callable[..., dict]:
+    """读 ``examples/<task>/e2e/<name>.json``——CLI 测试的参数与 mock 状态单源：``e2e_mock``
+    与 ``e2e`` 两类用例同读同一批文件，不各自内联。缺文件 fail-loud 带路径。"""
+
+    def _load(task: str, name: str) -> dict:
+        path = _REPO_ROOT / "examples" / task / "e2e" / f"{name}.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"e2e 参数单源件不存在：{path}")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    return _load
+
+
+@pytest.fixture
+def example_data(tmp_path) -> Callable[..., Path]:
+    """``examples/<task>/<task>.py`` 生成器 → 落 tmp parquet（``rows`` = 截断头部）——
+    数据集绑定的测试输入与参数单源件同根。"""
+
+    def _land(task: str, *, rows: int | None = None) -> Path:
+        frame = load_example_generator(task).load()
+        if rows is not None:
+            frame = frame.head(rows)
+        path = tmp_path / f"{task}.parquet"
+        frame.to_parquet(path, index=False)
+        return path
+
+    return _land

@@ -2,28 +2,15 @@
 schema 与缺失/相关结构复刻钉住——e2e-bench 数据面的单一来源。
 """
 
-import importlib.util
-import pathlib
-import sys
-
 import pytest
+from _load_root_conftest import root_conftest
 
-ROOT = pathlib.Path(__file__).parent.parent
-
-
-def _load_module(rel: str):
-    path = ROOT / rel
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    assert spec is not None and spec.loader is not None  # 文件存在即非 None；fail-loud 转显式断言
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+_GEN = root_conftest().load_example_generator  # 生成器加载器单源住根 conftest（CLI 测试公共件共用）
 
 
 def test_titanic_generator_schema():
     """891 行 × 11 特征列（含 Survived 共 12）；类别列缺失模式复刻 + 确定性。"""
-    mod = _load_module("examples/titanic/titanic.py")
+    mod = _GEN("titanic")
     df = mod.load()
     assert df.shape == (891, 12)
     features = set(df.columns) - {"Survived"}
@@ -40,7 +27,7 @@ def test_titanic_generator_schema():
 
 
 def test_digits_generator_schema():
-    mod = _load_module("examples/digits/digits.py")
+    mod = _GEN("digits")
     df = mod.load()
     assert df.shape == (1797, 65)  # 64 像素特征 + target
     assert df["target"].between(0, 9).all()
@@ -50,7 +37,7 @@ def test_bearing_rul_generator_schema():
     """工业基准·预测性维护：退化结构 + 载荷-寿命幂律 + 确定性；表干净无缺失。"""
     import numpy as np
 
-    mod = _load_module("examples/bearing_rul/bearing_rul.py")
+    mod = _GEN("bearing_rul")
     df = mod.load()
     cols = {
         "unit_id",
@@ -84,7 +71,7 @@ def test_bearing_rul_generator_schema():
 
 def test_steel_defect_generator_schema():
     """工业基准·质检：缺陷率 ~8% 不平衡 + 表面统计主导的可分结构 + 确定性。"""
-    mod = _load_module("examples/steel_defect/steel_defect.py")
+    mod = _GEN("steel_defect")
     df = mod.load()
     assert df.shape == (3200, 13)
     assert df["defective"].isin([0, 1]).all()
@@ -104,7 +91,7 @@ def test_soft_sensor_generator_schema():
     """工业基准·软测量：传感器故障缺失比例钉住 + 温窗/老化结构 + 确定性。"""
     import numpy as np
 
-    mod = _load_module("examples/soft_sensor/soft_sensor.py")
+    mod = _GEN("soft_sensor")
     df = mod.load()
     assert df.shape == (2600, 12)
     assert not df["purity"].isna().any()  # 化验值恒有观测
@@ -124,6 +111,6 @@ def test_soft_sensor_generator_schema():
 
 @pytest.mark.parametrize("task", ["iris", "diabetes"])
 def test_existing_generators_loadable(task):
-    mod = _load_module(f"examples/{task}/{task}.py")
+    mod = _GEN(task)
     df = mod.load()
     assert not df.empty and "target" in df.columns
