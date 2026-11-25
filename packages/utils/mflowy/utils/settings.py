@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .file import write_text_atomic
 from .path import mflowy_home
-from .wraps import synchronized
+from .wraps import filesynchronized
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +48,15 @@ def read_key(key: str):
     return read_settings().get(key, None)
 
 
-@synchronized()
+@filesynchronized(file=lambda: settings_path())  # 按名现查：测试替换 settings_path 时，锁跟着目标走
 def write_key(key: str, value) -> None:
-    """写单键：保留无关配置键，经原子写引擎落盘（唯一 tmp 名、失败清理、0600）。"""
+    """写单键：跨进程文件锁内「读整文件 → 改一键 → 整体替换」，保留无关配置键。
+
+    落盘权限 0600（#268 之前跟随 umask）：里面有遥测同意与执行模式，属用户私有状态，
+    与同目录的凭据文件同款。
+    锁文件 ``settings.json.lock`` 与目标同目录；锁目标每次调用经 ``settings_path()``
+    现求值，测试替换这个路径函数就能把目标和锁一起隔离。
+    """
     path = settings_path()
     data = read_settings()
     data[key] = value
