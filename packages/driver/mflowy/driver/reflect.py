@@ -188,8 +188,10 @@ def verify_output_hint(name: str, expect: object, output_hint: object) -> None:
     边侧 ``Edge.return_hint``、消费方 ``upstreams_schema`` 四元组 hint——装饰期冻结核
     直传，本函数零反射）。``_unwrap`` 归一（别名解包、``X | None`` 取 X、收集边取
     元素型）后比对——相等或 origin 相等（``tuple`` vs ``tuple[A, B]``）即兼容；多成员
-    并集无单一比对域，跳过（静态哲学下不做运行期兜底，#57）。optionality 只影响空边
-    省略注入，不参与兼容性判定（可选边不匹配同样编译期 fail-raise）。
+    并集无单一比对域，跳过（静态哲学下不做运行期兜底，#57）。Protocol 结构契约同样只按
+    相等比对（不做结构推导）：一侧是协议、另一侧是具体类即不兼容，报错指明两侧注解须同为
+    该协议（运行期另由 ``validate_call`` 的 is-instance 按成员裁决）。optionality 只影响
+    空边省略注入，不参与兼容性判定（可选边不匹配同样编译期 fail-raise）。
     """
     if expect is None or output_hint is None:
         return
@@ -198,7 +200,13 @@ def verify_output_hint(name: str, expect: object, output_hint: object) -> None:
         return  # 多成员并集等无单一比对域，跳过声明比对
     if lhs == rhs or lhs is get_origin(rhs) or get_origin(lhs) is rhs:
         return
-    raise TypeError(f"{name}: 期望 {expect} 与上游输出 {output_hint} 不兼容")
+    protocol = "（一侧是 Protocol 结构契约：两侧注解须同为该协议）" if _is_protocol(lhs) or _is_protocol(rhs) else ""
+    raise TypeError(f"{name}: 期望 {expect} 与上游输出 {output_hint} 不兼容{protocol}")
+
+
+def _is_protocol(hint: object) -> bool:
+    """注解是否为 Protocol 结构契约（读 typing 的 ``_is_protocol`` 标记；非类型对象一律 False）。"""
+    return isinstance(hint, type) and getattr(hint, "_is_protocol", False) is True
 
 
 def render_hint(hint: object) -> str | None:

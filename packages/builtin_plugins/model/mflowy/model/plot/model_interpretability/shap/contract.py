@@ -6,15 +6,24 @@
 - **生产方**：``shap__explanation`` / ``shap__load`` 经 ``attach_annotations``
   组装属性注记三元组
 - 契约属性缺失 fail-loud 带指引（不再 ``'-'`` 占位静默回退——占位符落盘即断链）
+
+运行期零 shap import（#270 瘦装面）：x_y/cv/model 族的 import 链与 ``log_shap_explanation``
+中间件都会走到本模块，顶格 ``import shap`` 会把瘦装环境的整条链拖死——``shap`` 只在
+类型面出现（``TYPE_CHECKING``）。``ShapExplanation`` 是 explanation 的结构契约：shap 族
+节点的注解必须装饰期可解析（``@node`` 反射核用 ``typing.get_type_hints`` 求值）又不得
+牵入重栈，生产方与消费方共用它（编译期类型门两侧同一对象）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import numpy as np
 import pandas as pd
-import shap
+
+if TYPE_CHECKING:
+    import shap  # 仅类型面：本模块函数的注解写运行期真身
 
 # 宽表列前缀（值/特征值/类别标记——逐列同质 dtype，parquet 友好）
 SHAP_PREFIX = "shap__"
@@ -28,6 +37,21 @@ LEDGER_Y_NAME = "y_name"
 
 # Explanation 属性注记三元组（numpy data 不携逐列 dtype，元数据随对象走）
 ANNOTATION_KEYS = ("y_name", "categorical_features", "classes")
+
+
+@runtime_checkable
+class ShapExplanation(Protocol):
+    """explanation 的结构契约（shap 族生产方的返回注解 / 绘图消费方 ``shap`` 边的参数注解）。
+
+    成员三件 = 契约件与绘图消费方读到的全部属性：``values``（SHAP 值，2D 单输出 /
+    3D 逐类）、``data``（特征值矩阵）、``feature_names``。运行期产物是真 ``shap.Explanation``
+    （成员是 property，``isinstance`` 只看在场）；注记三元组（``ANNOTATION_KEYS``）是动态
+    属性，经 ``annotation_triple`` fail-loud 读，不进成员面。
+    """
+
+    values: np.ndarray
+    data: np.ndarray
+    feature_names: list[str]
 
 
 def annotation_triple(explanation: shap.Explanation) -> tuple[str, list[str], list[str]]:

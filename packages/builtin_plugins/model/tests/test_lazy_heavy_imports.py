@@ -24,6 +24,9 @@ LOCAL_STACK = ("catboost", "lightgbm", "pytorch_lightning", "shap", "torch", "xg
 # entry point 名（目录声明形态 namespace.node）→ 瘦装下必须可加载的节点模块
 LAZY_ENTRY_POINTS = {"model.MLP"}
 
+# 瘦装下必须可导入的契约模块（不经 entry point：中间件 / 同族模块运行期直接 import 它）
+LAZY_MODULES = {"mflowy.model.plot.model_interpretability.shap.contract"}
+
 _THIN_PROBE = textwrap.dedent(
     """\
     import importlib
@@ -77,8 +80,11 @@ _THIN_PROBE = textwrap.dedent(
 
 @pytest.fixture(scope="module")
 def thin_report() -> dict[str, dict[str, str]]:
-    """瘦装模拟子进程的报告（module 级跑一次）：``{"entry_points": {名: "ok" | 失败摘要}}``。"""
-    payload = json.dumps({"local_stack": LOCAL_STACK, "entry_points": sorted(LAZY_ENTRY_POINTS), "modules": []})
+    """瘦装模拟子进程的报告（module 级跑一次）：
+    ``{"entry_points": {名: "ok" | 失败摘要}, "modules": {模块: "ok" | 失败摘要}}``。"""
+    payload = json.dumps(
+        {"local_stack": LOCAL_STACK, "entry_points": sorted(LAZY_ENTRY_POINTS), "modules": sorted(LAZY_MODULES)}
+    )
     proc = subprocess.run([sys.executable, "-c", _THIN_PROBE, payload], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"瘦装模拟子进程异常退出 rc={proc.returncode}\n{proc.stderr[-3000:]}"
     return json.loads(proc.stdout.strip().splitlines()[-1])
@@ -88,3 +94,9 @@ def thin_report() -> dict[str, dict[str, str]]:
 def test_entry_point_loads_in_thin_install(thin_report, name):
     """瘦装下 entry point 可加载：装饰与注册照常完成（可用性交回调声明，不靠 import 失败降级）。"""
     assert thin_report["entry_points"][name] == "ok", f"{name} 瘦装下加载失败：{thin_report['entry_points'][name]}"
+
+
+@pytest.mark.parametrize("module", sorted(LAZY_MODULES))
+def test_module_imports_in_thin_install(thin_report, module):
+    """瘦装下契约模块可导入：运行期直接 import 它的消费方（中间件 / 同族模块）不因缺重栈断链。"""
+    assert thin_report["modules"][module] == "ok", f"{module} 瘦装下导入失败：{thin_report['modules'][module]}"
