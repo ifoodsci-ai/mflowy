@@ -209,3 +209,28 @@ class TestMflowyCliFixture:
             mflowy_cli.json("file_hash", path="/no/such/file.csv")
 
         assert "文件不存在" in str(raised.value)
+
+    def test_factory_pins_shared_stage_to_given_root(self, mflowy_cli_factory, tmp_path):
+        """模块级共享真跑台：按给定根目录造调用器，隔离缺省与函数级骨架同源，可叠加上下文 env。"""
+        stage = tmp_path / "stage"
+
+        cli = mflowy_cli_factory(stage, MFLOWY_TRACKING_URI=f"sqlite:///{stage / 'mlflow.db'}")
+
+        assert cli.cwd == stage
+        assert cli.env["MFLOWY_TASK_DIR"] == str(stage)
+        assert Path(cli.env["HOME"]) == stage / "home"
+        assert cli.env["MFLOWY_TRACKING_URI"].endswith("/stage/mlflow.db")
+        target = stage / "data.bin"
+        target.write_bytes(b"abc")
+        assert cli.json("file_hash", path=str(target))["size_bytes"] == 3
+
+    def test_factory_shields_stage_from_shell_job_provider_pin(self, mflowy_cli_factory, tmp_path, monkeypatch):
+        """开发者 shell 里钉住的执行模式不得泄进真跑子进程（否则 compute 真跑变成平台提交）；
+        显式传入才生效。"""
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "remote")
+
+        shielded = mflowy_cli_factory(tmp_path)
+        explicit = mflowy_cli_factory(tmp_path, MFLOWY_JOB_PROVIDER="remote")
+
+        assert "MFLOWY_JOB_PROVIDER" not in shielded.env
+        assert explicit.env["MFLOWY_JOB_PROVIDER"] == "remote"

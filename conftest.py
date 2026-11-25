@@ -351,26 +351,43 @@ class MflowyCli:
         return json.loads(proc.stdout)
 
 
-@pytest.fixture
-def mflowy_cli(tmp_path, tmp_path_factory) -> MflowyCli:
-    """真 ``mflowy`` 子进程（``e2e`` 骨架）：``mflowy_cli("tool", "--flags", …)`` → CompletedProcess。
+@pytest.fixture(scope="session")
+def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
+    """按根目录造真 ``mflowy`` 子进程调用器——隔离缺省的单一出处（函数级 ``mflowy_cli``
+    与模块级共享真跑台共用）。
 
-    隔离缺省（真跑用例不碰机器级状态）：遥测 off；``MFLOWY_TASK_DIR`` 与 cwd 钉 tmp
+    隔离缺省（真跑用例不碰机器级状态）：遥测 off；``MFLOWY_TASK_DIR`` 与 cwd 钉给定根
     （工件锚不落仓库）；HOME 隔离——``~/.mflowy`` 的 settings / credentials / 默认库
-    不可见，开发者机器上的 remote provider 设置不会把真跑用例变成平台提交。追踪库
-    沿 autouse 的 tmp sqlite（env 继承）。"""
-    home = tmp_path / "home"
-    home.mkdir()
+    不可见；shell 里钉住的执行模式（env ``MFLOWY_JOB_PROVIDER``，解析序最高）不继承——
+    两条路都会把开发者机器上的 remote 设置变成真跑用例的平台提交。
+    ``**env`` 叠加上下文变量（模块级台须自备追踪库：autouse 的按例 tmp sqlite 不跨例）。"""
     mpl = tmp_path_factory.getbasetemp() / "mplconfig"  # 会话级共享：matplotlib 字体缓存只建一次
     mpl.mkdir(exist_ok=True)
-    env = {
-        **os.environ,
-        "HOME": str(home),
-        "MPLCONFIGDIR": str(mpl),
-        "MFLOWY_TELEMETRY": "off",
-        "MFLOWY_TASK_DIR": str(tmp_path),
-    }
-    return MflowyCli(env, tmp_path)
+
+    def _make(root: Path, **env: str) -> MflowyCli:
+        home = root / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        inherited = {k: v for k, v in os.environ.items() if k != "MFLOWY_JOB_PROVIDER"}
+        return MflowyCli(
+            {
+                **inherited,
+                "HOME": str(home),
+                "MPLCONFIGDIR": str(mpl),
+                "MFLOWY_TELEMETRY": "off",
+                "MFLOWY_TASK_DIR": str(root),
+                **env,
+            },
+            root,
+        )
+
+    return _make
+
+
+@pytest.fixture
+def mflowy_cli(tmp_path, mflowy_cli_factory) -> MflowyCli:
+    """真 ``mflowy`` 子进程（``e2e`` 骨架）：``mflowy_cli("tool", "--flags", …)`` → CompletedProcess。
+    根 = 本例 tmp；追踪库沿 autouse 的 tmp sqlite（env 继承）。隔离缺省见工厂。"""
+    return mflowy_cli_factory(tmp_path)
 
 
 _REPO_ROOT = Path(__file__).resolve().parent
