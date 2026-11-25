@@ -6,10 +6,57 @@
   内核 tracking 面不再 patch("mlflow.*")——插件侧 artifact 打点（log_table 等）不在 seam 内、照常可 patch
 - _reset_mlflow_global_state：mlflow 全局态的用例间隔离（autouse）
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
+- 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
 """
+
+import os
+import shutil
+import tempfile
+from pathlib import Path
 
 import pytest
 from mflowy.driver.discover import CatalogMiss
+
+_REAL_HOME: pytest.StashKey[str | None] = pytest.StashKey()
+_SESSION_HOME: pytest.StashKey[str] = pytest.StashKey()
+
+
+def pytest_configure(config):
+    """会话级 HOME 隔离：把 HOME 指到一个临时目录，早于任何用例与夹具。
+
+    真实 ~/.mflowy 下有凭据、settings.json、api.key——用例触达它，结果就依赖开发机
+    当时的内容，还会改动它。pytest 在收集阶段就导入测试模块（其中有 mflowy 的模块），
+    单个用例或 fixture 里再换 HOME 已经来不及，只有 configure 这一步早于它们。早于
+    configure 的导入（本文件顶部的 mflowy.driver.discover）不受影响：HOME 都是调用时
+    才读，没有导入期缓存。
+    """
+    config.stash[_REAL_HOME] = os.environ.get("HOME")
+    session_home = tempfile.mkdtemp(prefix="mflowy-pytest-home-")
+    config.stash[_SESSION_HOME] = session_home
+    os.environ["HOME"] = session_home
+
+
+def pytest_unconfigure(config):
+    real = config.stash.get(_REAL_HOME, None)
+    if real is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = real
+    session_home = config.stash.get(_SESSION_HOME, None)  # configure 中途失败时可能没建出来
+    if session_home is not None:
+        shutil.rmtree(session_home, ignore_errors=True)
+
+
+@pytest.fixture
+def real_home(pytestconfig):
+    """启动 pytest 时真实的 HOME（原本就未设则为 None）——HOME 隔离契约的对照面。"""
+    return pytestconfig.stash.get(_REAL_HOME, None)
+
+
+@pytest.fixture
+def session_home(pytestconfig) -> Path:
+    """本测试会话的临时 HOME：没做隔离的用例，用户态路径全部落在它下面。"""
+    return Path(pytestconfig.stash[_SESSION_HOME])
 
 
 class _FnCatalog:
