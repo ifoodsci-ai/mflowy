@@ -23,7 +23,7 @@ help:
 	@echo "  make e2e-bench        六基准冒烟门（iris/digits/titanic + 工业三链 + 分类会话链 + 应用面两工具，判据含指标下限）"
 	@echo "  make bo-bench         BO 推荐质量合成基准门（6 族×场景×臂×25 种子，G1–G5——#193/#231，人肉门）"
 	@echo "  make e2e-remote       S0/S1 平台契约回归（remote 系列 PR 门禁，需本地 k3s dev 集群）"
-	@echo "  make e2e-remote-tools  S2+ 工具面门禁（CLI 真实通道 #243，需已登录 + k3s 集群）"
+	@echo "  make e2e-remote-tools  平台绑定 4 工具的 e2e 真跑（app 包 remote 模块；需已登录 + k3s 集群 + MFLOWY_PLATFORM_JOB_PRESET）"
 	@echo "  make ui [P=]          启动 MLflow UI 查看实验记录"
 	@echo ""
 	@echo "镜像覆盖（可选，tag 缺省 = 版本钉 training-job:\$$(WHL_VERSION)，latest 已退役）:"

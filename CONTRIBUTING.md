@@ -49,7 +49,10 @@ make fmt                            # ruff format
    CLI tool tests carry one of two markers — `e2e_mock` (in-process
    `cli.main(argv)` with mocked domain interfaces) or `e2e` (real `mflowy`
    subprocess; deselected by default, run via `make e2e`) — and live in the
-   package that defines the tool. Run `make test` before pushing.
+   package that defines the tool. Name them `test_<tool>_<behavior>`: the
+   matrix audit (`tests/test_cli_tool_matrix.py`) attributes cases by that
+   prefix and fails while a registered tool lacks coverage. Run `make test`
+   before pushing.
 4. **Lint** — `make lint && make fmt`.
 5. **Docs** — tool behavior changes update the **docstring** (it compiles into
    the CLI help users actually see; see [AGENTS.md](AGENTS.md) —

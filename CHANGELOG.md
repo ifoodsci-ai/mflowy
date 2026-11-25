@@ -59,6 +59,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。#263
   （全命令 e2e 矩阵与 `examples/iris/e2e/*`）不在本分支，其键名适配随两条线汇合时带上
 
+### 系统 e2e 设计（#232）——全工具矩阵（#263）
+
+- **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（99 条，进程内 + mock 输入/状态/
+  领域层接口；`bo_tell` 四场景以 mock study 状态驱动）；本地可跑的 36 个工具都有 `e2e`
+  真跑（43 条，真 `mflowy` 子进程：app 6 / data 9 / model 17 / bo 11）；平台绑定 4 工具的
+  `e2e` 住 app 包 remote 模块 `test_app_cli_remote_e2e.py`（8 条，`make e2e-remote-tools`
+  选入——配方从 `scripts/_e2e_remote_tools.py` 切到 pytest，前提不满足即失败不跳过）；
+  `tests/test_cli_tool_matrix.py` 审计矩阵差集，新工具入注册表而无用例即红
+- **参数与状态单源**（`examples/<task>/e2e/`）：清洗会话 / 建模会话与步骤片段 / BO 参数与
+  mock 状态，两类用例同读；iris 片段与会话动作钉住随机森林的 `min_samples_leaf` /
+  `ccp_alpha`（150 行小数据下缺省搜索空间会把树压成只预测多数类的单叶桩，macro-F1
+  0.17，真跑「训练好的会话」名不副实）；指标下限不在本票范围，见 #264
+- **矩阵钉出的产品缺陷修复**：
+  - `get_run` 工件路径粘连（mlflow 3 的 `artifact_uri` 末尾无斜杠，拼出
+    `…/artifactsnotes.txt` 这类不存在的路径）
+  - compute 工具远程受理回显是模型 repr 的 JSON 字符串而非 JSON 对象，调用方读不出 `job_id`
+  - 建模会话工具的 stdout 混入节点过程输出（local 形态下 provider 运行桥与泰勒图回源重构
+    两个入口），调用方按 JSON 文档解析即失败——统一收进节点链输出窗口（`capture_prints`
+    ContextVar 路由，窗口收口转 logger；不用换进程级流的 `redirect_stdout`）
+  - `modeling_report_findings` 字段说明未写明 `evidence` 须为键值对象（照帮助面写字符串即被拒）
+
 ### 族目录清偿注册表绕行——清单经 get_node 解析、只含可用方法（#271，chore·BREAKING）
 
 `registry.families()` 自出生起直接 `namespace_nodes("model")` + `ep.load()`，绕过注册表
