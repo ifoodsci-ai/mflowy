@@ -151,6 +151,25 @@ def test_job_outcome_finished_ok_exit_zero_no_echo(monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_job_outcome_submitted_echoes_json_object(monkeypatch, capsys):
+    """submitted → stdout 回显 JSON 对象（status / job_id / platform_experiment_id / dag_result）
+    ——调用方按结构读 job_id 轮询。模型 repr 的 JSON 字符串读不出字段，是缺陷（#263 钉出）。"""
+    import json
+
+    from mflowy.model.job_provider.protocol import JobOutcome
+
+    _patch_eps(monkeypatch, modeling_tool=lambda: JobOutcome.submitted(job_id="job-7", platform_experiment_id="exp-3"))
+
+    assert runner.run_tool("modeling_tool", {}) == 0
+
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "submitted",
+        "dag_result": None,
+        "job_id": "job-7",
+        "platform_experiment_id": "exp-3",
+    }
+
+
 class TestObserveSeam:
     """遥测观察缝：成功/失败两路回调；回调抛异常不打断分发（调用方自行兜底）。"""
 
