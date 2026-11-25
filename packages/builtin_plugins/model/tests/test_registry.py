@@ -27,16 +27,11 @@ def test_valid_structure_matrix():
 def test_family_mdp_family_declarations_complete():
     """builtin 五族 .mdp_family 声明齐备（尾巴三并一：structure 直书 + regularizers 并入）。
 
-    M6（#49）：缺 [local] extra（torch）时 MLP 优雅跳过——期望集随 torch 可用性二分。"""
+    族目录与 [local] 重栈是否在位无关（#270）：五族节点模块都模块级零重栈导入，缺 torch 的
+    瘦装下 MLP 同样装载进目录——「缺 torch 时 MLP 优雅跳过」已随惰性化退役，能否执行归节点
+    可用性回调（local 缺 torch → 编译期拒绝）。"""
     fams = registry.families()
-    expected = {"XGB", "LGBM", "CAT", "RF"}
-    try:
-        import torch  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        expected.add("MLP")  # [local] extra（torch）在位才装载（families() 缺依赖降级跳过）
-    assert set(fams) == expected
+    assert set(fams) == {"XGB", "LGBM", "CAT", "RF", "MLP"}
     for fam, entry in fams.items():
         meta = entry["mdp_family"]
         # 尾巴三并一后：structure（相容声明）+ regularizers（正则面）+ machinery
@@ -51,8 +46,7 @@ def test_family_mdp_family_declarations_complete():
     # 语义锚：树系原生类别 / sklearn 系需编码 / MLP 需缩放
     assert fams["XGB"]["mdp_family"]["structure"]["cat_support"] == "native"
     assert fams["RF"]["mdp_family"]["structure"]["cat_support"] == "encode"
-    if "MLP" in fams:  # 无 torch 环境 MLP 已降级跳过
-        assert fams["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
+    assert fams["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
     # 声明即入目录：model 词表里不带 .mdp_family 的节点对会话不可见
     assert callable(fams["RF"]["pyfunc"])
 
