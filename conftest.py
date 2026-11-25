@@ -152,9 +152,9 @@ def fake_plugins(monkeypatch):
 def _reset_mlflow_global_state(tmp_path, monkeypatch):
     """mlflow 全局态的用例间隔离（prior learning: mlflow-set-experiment-env-leak
     顺序依赖失败）。三件事：
-    - tracking uri 兜底到 tmp sqlite：setup() 无 env 时会设全局为 ~/.mflowy/mlflow.db
-      真实库（46MB 开发数据，schema 随本机 mlflow 版本漂移）——UT 进程永不碰它；
-      显式隔离的用例后设 env 覆盖，默认库行为单测只测 default_tracking_uri() 纯函数
+    - tracking uri 兜底到 tmp sqlite：setup() 无 env 时用默认库（任务目录下的
+      mlflow.db，未绑定时落工作目录，#268）——未绑定 task_dir 的用例会把它写进
+      仓库根；显式隔离的用例后设 env 覆盖，默认库行为单测只测 default_tracking_uri() 纯函数
     - 清 env 的 experiment 残留（set_experiment 会写 MLFLOW_EXPERIMENT_ID 等）
     - 清 fluent 全局与 run 栈（mock start_run 的用例会残留空 ActiveRun）
     """

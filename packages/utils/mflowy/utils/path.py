@@ -206,7 +206,7 @@ def resolve_input_path(value: str | Path) -> Path:
     p = Path(value)
     if p.is_absolute():
         return p
-    return Path.cwd() / p
+    return mflowy_workspace() / p
 
 
 def ensure_relative_path_under_task_dir(path: str | Path) -> Path:

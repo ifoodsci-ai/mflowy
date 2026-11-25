@@ -22,7 +22,6 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from pathlib import Path
 
 # 遥测观察缝：调用后回调（tool_name, kwargs, result, error）——CLI 注入
 Observe = Callable[[str, dict, object, BaseException | None], None]
@@ -42,11 +41,11 @@ def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) ->
     except RuntimeError as e:  # 撞名 fail-loud（守卫单源住 tools.py）
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    from mflowy.utils.path import pin_task_dir, route_task_dir
+    from mflowy.utils.path import mflowy_workspace, pin_task_dir, route_task_dir
 
     if env_dir := os.environ.get("MFLOWY_TASK_DIR"):
         pin_task_dir(env_dir)
-    table = {ep.name: route_task_dir(Path.cwd())(ep.load()) for ep in eps}
+    table = {ep.name: route_task_dir(mflowy_workspace())(ep.load()) for ep in eps}
     func = table.get(tool_name)
     if func is None:
         print(f"Unknown tool: {tool_name}\n可选工具: {sorted(table)}", file=sys.stderr)  # 候选清单随报（红线 1）

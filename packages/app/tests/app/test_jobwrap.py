@@ -152,3 +152,11 @@ def test_unpack_inherit_works_before_contextvar_pin(stage, monkeypatch):
     jobwrap._unpack_inherit("job-prev")  # 不经 ContextVar——不炸
     assert (Path.cwd() / "mlflow.db").read_bytes() == b"db"
     os.chdir("/")  # 还原（tmp cwd 已由 pytest 管理，防御性）
+
+
+def test_wrap_task_dir_treats_empty_env_as_unset(stage, monkeypatch):
+    """MFLOWY_TASK_DIR 设成空串按未设置处理，与 runner 的钉住判定同口径（#268）——落工作目录的绝对路径。"""
+    _, task = stage
+    monkeypatch.setenv("MFLOWY_TASK_DIR", "")
+    monkeypatch.chdir(task)
+    assert jobwrap._wrap_task_dir() == task.resolve()
