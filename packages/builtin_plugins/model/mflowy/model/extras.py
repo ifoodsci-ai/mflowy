@@ -20,14 +20,6 @@ def _find_spec(module: str):
     不动 stdlib ``importlib.util.find_spec`` 的全局。"""
     return importlib.util.find_spec(module)
 
-# [local] extra 安装提示（#218 瘦装+local provider 永久降级路径）：tools 会话
-# 降级 catch 与 session 计算动作的 ModuleNotFoundError 翻译共用——纯常量零依赖，
-# 瘦装环境可 import。
-LOCAL_INSTALL_HINT = (
-    "本地建模重栈缺依赖——安装：pip install 'mflowy-model[local]'（聚合形态 mflowy[local]）；"
-    "瘦装环境的计算动作请走 remote provider（switch_job_provider）"
-)
-
 _EXTRA_OF_DIR = {
     "model": "local",
     "cv": "local",
