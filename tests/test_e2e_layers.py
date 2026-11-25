@@ -9,6 +9,7 @@ marker 语义单源住 ``pyproject [tool.pytest.ini_options]``；分层与落位
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -125,3 +126,41 @@ class TestCliMainFixture:
 
         assert result.rc == 0
         assert result.json()["sha256"] == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+@pytest.mark.e2e
+class TestMflowyCliFixture:
+    """``mflowy_cli``：真 ``mflowy`` 子进程调用骨架——自身即真跑用例，归 ``make e2e``。
+    隔离缺省：遥测 off、工件锚与 cwd 钉 tmp、HOME 隔离。"""
+
+    def test_runs_real_cli(self, mflowy_cli):
+        proc = mflowy_cli("--help")
+
+        assert proc.returncode == 0
+        assert "mflowy" in proc.stdout
+
+    def test_isolates_machine_level_state(self, mflowy_cli, tmp_path):
+        assert mflowy_cli.env["MFLOWY_TELEMETRY"] == "off"
+        assert mflowy_cli.env["MFLOWY_TASK_DIR"] == str(tmp_path)
+        assert Path(mflowy_cli.env["HOME"]) == tmp_path / "home"  # ~/.mflowy 的 settings/credentials 不可见
+        assert mflowy_cli.cwd == tmp_path
+
+    def test_json_passes_kwargs_and_reads_stdout(self, mflowy_cli, tmp_path):
+        """``json(tool, **kwargs)``：kwargs 走 ``--kwargs-json`` 逃生舱，stdout 单 JSON 文档回读。"""
+        target = tmp_path / "empty.csv"
+        target.write_bytes(b"")
+
+        out = mflowy_cli.json("file_hash", path=str(target))
+
+        assert out == {
+            "path": str(target),
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size_bytes": 0,
+        }
+
+    def test_json_surfaces_failure_with_stderr(self, mflowy_cli):
+        """失败不静默：rc≠0 即抛，带工具名与 stderr 尾——用例失败信息里直接看得到原因。"""
+        with pytest.raises(AssertionError, match="file_hash") as raised:
+            mflowy_cli.json("file_hash", path="/no/such/file.csv")
+
+        assert "文件不存在" in str(raised.value)

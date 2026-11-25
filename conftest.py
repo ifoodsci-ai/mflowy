@@ -16,10 +16,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 from mflowy.driver.discover import CatalogMiss
@@ -318,3 +320,53 @@ def cli_main(monkeypatch, capsys) -> Callable[..., CliResult]:
         return CliResult(rc, out, err)
 
     return _run
+
+
+class MflowyCli:
+    """真 ``mflowy`` 子进程调用器（``e2e`` 骨架）：``mflowy_cli("tool", "--flags", …)`` → CompletedProcess；
+    ``mflowy_cli.json("tool", **kwargs)`` = kwargs 走 ``--kwargs-json`` + stdout JSON 回读。
+    ``env`` / ``cwd`` = 发给子进程的隔离缺省（用例可读）。"""
+
+    def __init__(self, env: dict[str, str], cwd: Path) -> None:
+        self.env = env
+        self.cwd = cwd
+        self._entry = str(Path(sys.executable).with_name("mflowy"))  # 当前解释器环境的 console script（不依赖 PATH）
+
+    def __call__(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [self._entry, *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=self.env,
+            cwd=str(self.cwd),
+        )
+
+    def json(self, tool: str, /, **kwargs) -> Any:
+        """``mflowy <tool> --kwargs-json {kwargs}`` → stdout 单 JSON 文档（查询类回显契约）。
+        rc≠0 即 AssertionError，带工具名与 stderr 尾——失败原因直接落在用例失败信息里。"""
+        proc = self(tool, "--kwargs-json", json.dumps(kwargs, ensure_ascii=False))
+        assert proc.returncode == 0, f"mflowy {tool} rc={proc.returncode}\nstderr 尾:\n{proc.stderr[-2000:]}"
+        return json.loads(proc.stdout)
+
+
+@pytest.fixture
+def mflowy_cli(tmp_path, tmp_path_factory) -> MflowyCli:
+    """真 ``mflowy`` 子进程（``e2e`` 骨架）：``mflowy_cli("tool", "--flags", …)`` → CompletedProcess。
+
+    隔离缺省（真跑用例不碰机器级状态）：遥测 off；``MFLOWY_TASK_DIR`` 与 cwd 钉 tmp
+    （工件锚不落仓库）；HOME 隔离——``~/.mflowy`` 的 settings / credentials / 默认库
+    不可见，开发者机器上的 remote provider 设置不会把真跑用例变成平台提交。追踪库
+    沿 autouse 的 tmp sqlite（env 继承）。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    mpl = tmp_path_factory.getbasetemp() / "mplconfig"  # 会话级共享：matplotlib 字体缓存只建一次
+    mpl.mkdir(exist_ok=True)
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "MPLCONFIGDIR": str(mpl),
+        "MFLOWY_TELEMETRY": "off",
+        "MFLOWY_TASK_DIR": str(tmp_path),
+    }
+    return MflowyCli(env, tmp_path)
