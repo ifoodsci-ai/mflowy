@@ -27,6 +27,7 @@ diff, v, file, artifact_sha256, r}（#113/#117——clean_op 执行名 + intent 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -59,8 +60,16 @@ def _quality_score(report, baseline=None, card: Mapping[str, Any] | None = None)
 
 
 from mflowy.driver.config import node_key  # noqa: E402
-from mflowy.driver.discover import CatalogMiss, get_node, namespace_nodes  # noqa: E402 —— 惰性导入（会话引擎重载安全）
+from mflowy.driver.discover import (  # noqa: E402 —— 惰性导入（会话引擎重载安全）
+    CatalogMiss,
+    DeclarationMismatch,
+    get_node,
+    namespace_nodes,
+    raised_by_available_callback,
+)
 from mflowy.driver.node import raise_if_unavailable  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 
 def _root() -> Path:
@@ -73,9 +82,29 @@ def _root() -> Path:
 
 
 def _clean_actions() -> list[str]:
-    """o_actions 词表投影（#226 ④ clean 侧，#235 落地）：运行期 clean 目录现查
-    （写死常量 = 冻结动态词表，违「节点名唯一词表 = 运行期插件目录」铁律）。"""
-    return sorted(namespace_nodes("clean"))
+    """o.actions 词表投影（#226 ④ clean 侧，#235 落地）：运行期 clean 目录现查
+    （写死常量 = 冻结动态词表，违「节点名唯一词表 = 运行期插件目录」铁律）。
+
+    只出可执行的（#274）：动作面 = 可执行算子，不是「已声明算子」——每个 clean 节点经
+    正规解析面求值可用性，不可用（节点回调报缺依赖）与读不到条目（import 失败/坏声明）
+    的不进动作面（它们在 ``list-nodes`` 里以 ``available=false`` 可见；读不到条目的另记一条
+    warning——同 driver 词表枚举、model 方法清单的降级姿势，不静默消失）。枚举期目录变更
+    （CatalogMiss）照 driver 词表枚举先例 fail-loud；可用性回调自身抛出的异常（含导入类）
+    原样上抛（#261 裁定 2）——那是插件 bug，不被动作面过滤吞掉。"""
+    actions = []
+    for name in sorted(namespace_nodes("clean")):
+        try:
+            resolved = get_node(node_key("clean", name))
+        except CatalogMiss:
+            raise
+        except (ImportError, DeclarationMismatch) as e:
+            if raised_by_available_callback(e):
+                raise
+            logger.warning("clean 算子 %s 读不到条目，不进动作面（%s）", name, e)
+            continue
+        if resolved.reason is None:
+            actions.append(name)
+    return actions
 
 
 def _open(observation_json: str) -> POMDPSession:
