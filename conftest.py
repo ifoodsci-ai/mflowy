@@ -420,7 +420,7 @@ def _e2e_source(task: str, name: str, suffix: str) -> Path:
     return path
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def e2e_params() -> Callable[..., dict]:
     """读 ``examples/<task>/e2e/<name>.json``——CLI 测试的参数与 mock 状态单源：``e2e_mock``
     与 ``e2e`` 两类用例同读同一批文件，不各自内联。"""
@@ -431,7 +431,7 @@ def e2e_params() -> Callable[..., dict]:
     return _load
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def e2e_steps() -> Callable[..., str]:
     """读 ``examples/<task>/e2e/<name>.yaml`` 文本，``{examples_dir}`` 替换为该任务示例目录的
     绝对路径——建模步骤片段里的生成器引用须绝对（CLI 每次调用的 cwd 不定）。``root``
