@@ -227,8 +227,8 @@ jobs:
         run: uv run python scripts/_thin_session_smoke.py
         env:
           MFLOWY_TELEMETRY: off
-      - name: CLI 冒烟（瘦装旗标面可启）
-        run: uv run python scripts/_e2e_cli.py
+      - name: CLI 冒烟（全命令 -h 旗标面，瘦装可启）
+        run: make e2e-smoke
         env:
           MFLOWY_TELEMETRY: off
 
