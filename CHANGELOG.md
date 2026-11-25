@@ -281,6 +281,20 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 - **测试**：根 conftest 做会话级 HOME 隔离，真实 `~/.mflowy` 不再被用例触达；
   同意门测试不再连真实遥测网关
 
+### 系统 e2e 设计（#232）——基座（#262）
+
+- **CLI 工具测试分层**：pytest 只设两个 marker——`e2e_mock`（进程内 `cli.main(argv)`
+  + mock 输入/状态/领域层接口）与 `e2e`（真 `mflowy` 子进程真跑）；真跑缺省不选入，
+  排除规则单源住 pyproject `addopts`（`make test` / pre-commit / 裸跑 pytest 同效，
+  `make e2e` 以显式 `-m` 覆写）；测试住工具定义所在包
+- **Makefile 三目标**：`make e2e-smoke`（对全部工具直调 `-h/--help`，只看退出码，工具
+  清单取自注册表唯一消费口）/ `make e2e-mock` / `make e2e`（= smoke + mock + 真跑，
+  发布前人肉门）；原 `make e2e`（e2e-info + e2e-statistic + e2e-cli）让位，旧目标
+  过渡期保留、随 #265 删除
+- **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架 + 平台绑定
+  命令 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；`_e2e_cli.py` 五段断言迁
+  `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`
+
 ### 债清理批次二（#254/#255/#257/#258）
 
 - **镜像测试补齐×4（#254）**：numerical_binner / log_prediction / hash_encoder /
