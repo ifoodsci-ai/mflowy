@@ -6,7 +6,9 @@ catboost/shap/optuna + torch，[deep] 真合并）住 `[local]` extra（uvx 安�
 `--index https://download.pytorch.org/whl/cpu`）；瘦装（裸装聚合包，#243 单一安装形态）= 纯远程形态——
 XGB/LGBM/CAT 经 `available_callback` 声明可用性（#261）：local 下 `list-nodes` 条目标
 `available=false`、原因原生（如 `No module named 'xgboost'`）并附 `requires→local`，引用它们的 DAG
-在编译期被拒；执行模式切到 remote provider 即可用。会话 `run_hpo` 的安装提示包装仍在（#273 退役）。
+在编译期被拒（含会话 `run_hpo` 渲染的 plan——报 `NodeUnavailable`，同样带原生原因）；执行模式切到
+remote provider 即可用。缺依赖的错误一律原生、不包装（#273）：该装哪个 extra 由词表条目的 `requires`
+标注说。
 
 ## 会话 POMDP 元素表（O/S/A/P·T/R）
 

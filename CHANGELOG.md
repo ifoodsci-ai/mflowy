@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ImportError 包装退役（#273，chore·BREAKING）
+
+用户裁定：ImportError 作为原生提示足以，不过度包装。三处存量包装（#217/#218 引入）的共同
+前提是「裸错误串到不了用户」——那是 MCP 时代；MCP 已随 #243 退役，CLI 对任何异常打
+`Error: {e}`，原生异常原样到达，缺依赖的拒绝自 #269 起由节点可用性承担。三处同处本
+Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev 现状：
+
+- **BREAKING**：`extras.LOCAL_INSTALL_HINT` 删除——安装指引单源归词表条目的 `requires` 标注
+- **BREAKING**：会话工具入口（`tools._session`）不再把 import 失败包成带安装提示的
+  `RuntimeError`，原生 `ModuleNotFoundError` 直接上抛（#218 后真实瘦装不可达——会话顶层
+  重栈 import 已惰性化）；只为造测试缝位的 importlib 相对导入收敛为普通函数内导入
+- **BREAKING**：会话 `run_hpo` 提交前的重栈 import 预检删除（只服务于它的 `_machinery_of`
+  连带删除）——瘦装 + local 下对缺重栈的族，报错由安装提示包装的 `RuntimeError` 变为编译期
+  `NodeUnavailable`、原因原生（如 `No module named 'xgboost'`；拒绝点 = plan 渲染后的 Builder）
+- 契约测试：`test_tools_session_degrade.py` 两个钉包装文案的用例随对象消失删除；新增公开面
+  契约（local + 缺 `xgboost` 下 `modeling_load_or_start → modeling_apply run_hpo` 报
+  `NodeUnavailable`、原因原生）；「import session 不拉重栈」用例保留
+- 文档：model README 瘦装一节、`session.py` 顶部注释改为事实
+
 ### clean 会话动作面按可用性过滤（#274，feat）
 
 伞票 #261 的债务·data 会话。节点有了可用性声明之后，不可用的动作不该出现在动作面上。
@@ -16,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   它们在 `list-nodes` 里以 `available=false` 可见。此前是纯元数据投影，不判可用性
 - `apply` 预检遇不可用节点在吃步之前拒绝（`NodeUnavailable`，#269 已落地）
 - data README「π 可见面 = clean 词表全集」与 data-clean skill 同步改述
+
 
 ### 节点可用性机制——@node available_callback（#269，feat·BREAKING 随 0.2.0 门禁）
 
