@@ -37,12 +37,48 @@ def test_read_missing_file_returns_empty(settings_file):
     assert settings.read_key("telemetry") is None
 
 
-def test_read_bad_json_returns_empty(settings_file):
-    """坏 JSON / 非对象顶层一律按未配置处理（返回空，不抛）。"""
+def test_corrupt_file_fails_loud_with_its_path(settings_file):
+    """文件在盘但解析不了 → CorruptSettingsError，文案带路径。
+
+    静默当作未配置的失败方向不好：遥测同意会回到默认开启，执行模式会悄悄落回
+    local（#268）。"""
+    for broken in ("{not json", '["a list"]', "42", "null", ""):
+        settings_file.write_text(broken, encoding="utf-8")
+        with pytest.raises(settings.CorruptSettingsError, match=r"settings\.json"):
+            settings.read_settings()
+
+
+def test_non_utf8_file_fails_loud(settings_file):
+    """非 UTF-8 字节原先漏出裸 UnicodeDecodeError，同样归入损坏。"""
+    settings_file.write_bytes(b"\xff\xfe{}")
+    with pytest.raises(settings.CorruptSettingsError):
+        settings.read_settings()
+
+
+def test_unreadable_file_fails_loud(tmp_path, monkeypatch):
+    """读不了（此处用一个目录占位模拟）同样归入损坏。"""
+    placeholder = tmp_path / "settings.json"
+    placeholder.mkdir()
+    monkeypatch.setattr(settings, "settings_path", lambda: placeholder)
+    with pytest.raises(settings.CorruptSettingsError):
+        settings.read_settings()
+
+
+def test_write_key_refuses_to_overwrite_a_corrupt_file(settings_file):
+    """在坏文件上写入会把原内容清空——改为拒绝写入，文件分毫未动。"""
     settings_file.write_text("{not json", encoding="utf-8")
-    assert settings.read_settings() == {}
-    settings_file.write_text('["a list"]', encoding="utf-8")
-    assert settings.read_settings() == {}
+    with pytest.raises(settings.CorruptSettingsError):
+        settings.write_key("job_provider", "remote")
+    assert settings_file.read_text(encoding="utf-8") == "{not json"
+
+
+def test_reads_are_hot(settings_file):
+    """外部改了文件，下一次读即见新值——读操作零缓存（#268）。"""
+    assert settings.read_key("telemetry") is None
+    settings_file.write_text('{"telemetry": false}', encoding="utf-8")
+    assert settings.read_key("telemetry") is False
+    settings_file.write_text('{"telemetry": true, "job_provider": "remote"}', encoding="utf-8")
+    assert settings.read_key("job_provider") == "remote"
 
 
 def test_write_key_roundtrip_and_directory_autocreate(tmp_path, monkeypatch):
