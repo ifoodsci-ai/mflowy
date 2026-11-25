@@ -146,14 +146,13 @@ e2e-bench:
 e2e-remote:
 	bash scripts/_e2e_remote_platform.sh
 
-# S2+ 工具面 E2E（remote 系列门禁的工具段）：CLI 真实通道（#243），cwd 置临时目录。
-# 需本地 k3s dev 集群 + ~/.mflowy/credentials.json 已登录（access 过期自动 refresh）；
-# 断言面随切片生长（S2=ensure / S3+=提交·观察·拉取），人肉门。
-# 系统 e2e 设计（#232）：平台绑定工具的 e2e 真跑用例住 app 包、缺省 deselect（机制见
-# pyproject + 根 conftest），由本目标置 MFLOWY_E2E_REMOTE=1 选入——用例随 #263 落地后
-# 配方切换到此形态，脚本本体随 #265 删除。
+# S2+ 工具面 E2E（remote 系列门禁的工具段）：平台绑定 4 工具的 e2e 真跑用例住 app 包
+# （packages/app/tests/app/test_app_cli_remote_e2e.py），缺省 deselect、由本目标置
+# MFLOWY_E2E_REMOTE=1 选入（系统 e2e 设计 #232；机制见 pyproject + 根 conftest）。
+# 前提不满足即失败、不跳过：本地 k3s dev 集群可达 + ~/.mflowy/credentials.json 已登录
+# （access 过期自动 refresh）+ 提交段 MFLOWY_PLATFORM_JOB_PRESET=<preset 名>。人肉门。
 e2e-remote-tools:
-	uv run python scripts/_e2e_remote_tools.py
+	MFLOWY_E2E_REMOTE=1 uv run --extra local pytest -m e2e packages/app/tests/app/test_app_cli_remote_e2e.py
 
 # ── 系统 e2e 设计（#232）：CLI 工具测试三层入口 ────────────────────────────────
 # marker 语义与「真跑缺省不选入」的规则单源住 pyproject [tool.pytest.ini_options]；
