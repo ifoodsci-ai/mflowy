@@ -13,10 +13,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
 from pathlib import Path
 
+from .file import write_text_atomic
 from .path import mflowy_home
 from .wraps import synchronized
 
@@ -51,19 +50,8 @@ def read_key(key: str):
 
 @synchronized()
 def write_key(key: str, value) -> None:
-    """写单键：保留无关配置键，tmp+rename 原子落盘。"""
+    """写单键：保留无关配置键，经原子写引擎落盘（唯一 tmp 名、失败清理、0600）。"""
     path = settings_path()
     data = read_settings()
     data[key] = value
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        os.replace(tmp, path)  # 同目录 rename：原子（读者只见旧或新，无半态）
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", mode=0o600)

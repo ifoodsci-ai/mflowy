@@ -53,3 +53,12 @@ def test_write_key_leaves_no_temp_residue(tmp_path, monkeypatch):
     settings.write_key("k", 1)
     residues = list((tmp_path / ".mflowy").glob(".settings.*"))
     assert residues == []
+
+
+def test_write_key_keeps_file_owner_only(tmp_path, monkeypatch):
+    """settings.json 权限 0600：里面有遥测同意与执行模式，属用户私有状态（#268）。"""
+    import stat
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    settings.write_key("telemetry", False)
+    assert stat.S_IMODE(settings.settings_path().stat().st_mode) == 0o600

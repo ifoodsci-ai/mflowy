@@ -5,6 +5,7 @@ api.key 存客户端自生成值；401/403 → 重签重试一次；失败静默
 """
 
 import json
+import stat
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -88,6 +89,7 @@ class TestDeviceRegister:
         assert gateway.register_records[0]["actor_id"].startswith("mflowy:")
         stored = (Path(tmp_path) / ".mflowy" / "api.key").read_text().strip()
         assert stored == token
+        assert stat.S_IMODE((Path(tmp_path) / ".mflowy" / "api.key").stat().st_mode) == 0o600  # 秘密文件：仅属主可读写
 
     def test_register_failure_returns_none_silent(self, monkeypatch):
         """注册失败（端点炸）→ None 且绝不抛（遥测可用性 > 身份登记）。"""

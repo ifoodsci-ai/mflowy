@@ -118,9 +118,7 @@ def register_device_key() -> str | None:
         )
         resp.raise_for_status()
         path = api_key_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(path, secret + "\n")  # tmp+rename（对齐 auth.py 秘密文件纪律，#256）
-        path.chmod(0o600)
+        write_text_atomic(path, secret + "\n", mode=0o600)  # 秘密文件纪律：tmp 自诞生即 0600，无 0644 窗口
         return secret
     except Exception as exc:
         logger.warning(f"设备密钥注册失败：{exc}")

@@ -196,12 +196,7 @@ def _store(creds: Credentials) -> None:
     path = credentials_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.parent.chmod(0o700)
-    # umask 收紧后再 tmp+rename：tmp 文件自诞生即 0600，token 不经短暂 644 窗口
-    old_umask = os.umask(0o177)
-    try:
-        write_text_atomic(path, json.dumps(asdict(creds), ensure_ascii=False, indent=2))
-    finally:
-        os.umask(old_umask)
+    write_text_atomic(path, json.dumps(asdict(creds), ensure_ascii=False, indent=2), mode=0o600)  # tmp 自诞生即 0600
     path.chmod(0o600)  # 幂等纠偏（外部改动过权限时拉回）
 
 
