@@ -444,16 +444,18 @@ def e2e_steps() -> Callable[..., str]:
     return _read
 
 
-@pytest.fixture
-def example_data(tmp_path) -> Callable[..., Path]:
-    """``examples/<task>/<task>.py`` 生成器 → 落 tmp parquet（``rows`` = 截断头部）——
-    数据集绑定的测试输入与参数单源件同根。"""
+@pytest.fixture(scope="session")
+def example_data(tmp_path_factory) -> Callable[..., Path]:
+    """``examples/<task>/<task>.py`` 生成器 → 落 parquet（``rows`` = 截断头部）——数据集绑定
+    的测试输入与参数单源件同根。生成器确定性，缺省落会话级目录跨例只读共享；
+    ``root`` 可改落点（模块级真跑台自持工件时用）。"""
+    landing = tmp_path_factory.mktemp("example_data")
 
-    def _land(task: str, *, rows: int | None = None) -> Path:
+    def _land(task: str, *, rows: int | None = None, root: Path | None = None) -> Path:
         frame = load_example_generator(task).load()
         if rows is not None:
             frame = frame.head(rows)
-        path = tmp_path / f"{task}.parquet"
+        path = (root or landing) / f"{task}.parquet"
         frame.to_parquet(path, index=False)
         return path
 

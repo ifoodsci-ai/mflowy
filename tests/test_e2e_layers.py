@@ -145,13 +145,17 @@ class TestExampleSourceFixtures:
     def test_example_data_lands_truncated_generator_frame(self, example_data, tmp_path):
         import pandas
 
-        path = example_data("soft_sensor", rows=300)
+        path = example_data("soft_sensor", rows=300, root=tmp_path)
 
-        assert path == tmp_path / "soft_sensor.parquet"
+        assert path == tmp_path / "soft_sensor.parquet"  # 显式落点
         frame = pandas.read_parquet(path)
         assert len(frame) == 300
         assert "purity" in frame.columns
         assert int(frame["T3"].isna().sum()) == 31  # 传感器故障缺失随生成器种子确定性复现
+
+    def test_example_data_defaults_to_shared_session_landing(self, example_data):
+        assert example_data("iris").is_file()
+        assert example_data("iris") == example_data("iris")  # 会话级同一落点：确定性数据跨例只读共享
 
     def test_e2e_steps_substitutes_examples_dir(self, e2e_steps):
         examples_iris = Path(__file__).resolve().parents[1] / "examples" / "iris"
