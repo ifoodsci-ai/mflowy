@@ -369,11 +369,3 @@ class TestGroupedHelp:
 
     def test_one_liner_folds_first_bullet_continuations(self):
         assert "测试旗标编译" in cli._one_liner(_probe_tool)
-
-    def test_real_registry_help_lists_core_tools(self, capsys, monkeypatch):
-        """真源全表：核心工具名全部入列（词表=运行期目录的同型断言）。"""
-        monkeypatch.setattr("sys.argv", ["mflowy"])
-        cli.main()
-        out = capsys.readouterr().out
-        for name in ("list_nodes", "modeling", "data_load_or_start", "bo_ask", "login"):
-            assert name in out, f"分组清单缺 {name}"

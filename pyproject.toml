@@ -58,6 +58,14 @@ include = ["README.md", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages"]
+# 系统 e2e 设计（#232）：CLI 工具测试只有两个 marker，测试住工具定义所在包。
+# 真跑（e2e）是发布前人肉门，缺省不选入——make test / pre-commit / 裸跑 pytest 同此一处生效，
+# make e2e 以显式 -m 覆写；单独调试某条真跑用例：uv run pytest -m e2e <nodeid>
+addopts = ["-m", "not e2e"]
+markers = [
+    "e2e_mock: 进程内 cli.main(argv) + mock 输入/状态/领域层接口——验证应用层 CLI 工具在给定输入/状态下的预期行为",
+    "e2e: 真 mflowy 子进程真跑（发布前人肉门 make e2e；缺省不选入，见 addopts）",
+]
 
 [tool.ruff]
 line-length = 120
