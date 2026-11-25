@@ -1,9 +1,14 @@
-"""建模域族目录：discover() 的 model 词表过滤带 ``.mdp_family`` 声明者（会话 SDK 面）。
+"""建模域族目录：目录的 model 词表过滤带 ``.mdp_family`` 声明者（会话 SDK 面）。
 
 知识归属：结构相容性/正则面/会话语义元数据随各族模块居住（``.mdp_family`` 单尾巴
 自声明），本模块只做聚合与组装——不持族硬清单。第三方模型
 作者在节点上声明 ``.mdp_family`` 即入族目录；**未声明 = 对会话不可见**
 （DAG 词表不受影响）。声明义务文档化见 model README。
+
+枚举与解析全经目录唯一 adapter（#271）：清单名取 ``list_all()``、逐个经 ``get_node``
+三步解析——「发现表键 = 注册表键」的硬门对清单同样生效（未装饰 / 错 namespace /
+别名键 = ``DeclarationMismatch``，过不了开局准入）；清单只含**当前环境可用**的
+方法，不可用者另出只读视图（``unavailable_methods``）。
 """
 
 from __future__ import annotations
@@ -121,15 +126,70 @@ def family_space_dims(family: str) -> frozenset[str]:
     return frozenset(out)
 
 
-def families() -> dict[str, dict]:
-    """族目录（运行期真源）：model 词表 ∩ ``.mdp_family`` 声明者（聚合期准入校验）。
+def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
+    """枚举 + 解析共用核（``modeling_methods`` / ``unavailable_methods`` 是同一次枚举的
+    两面）：model 词表 ∩ ``.mdp_family`` 声明者，按当前环境可用性二分。
 
-    条目 = ``{"pyfunc": 节点本体, "mdp_family": 会话语义元数据}``——
-    ``mdp_family`` 装 structure 相容声明、machinery（会话直调的 estimator 机器）
-    与可选 fit_params，**不复制签名搜索空间**（防第二真源漂移；空间单一真源 =
-    节点签名）。坏声明在聚合期 raise（``_admit_family``——带声明义务指引）；
-    缺 extra 的族装载降级跳过（M6/#49）。
+    名字取 ``list_all()``、逐个经 ``get_node`` 三步解析（#271——目录唯一 adapter 是
+    枚举与解析的唯一姿势）：坏声明（``DeclarationMismatch``——未装饰 / 错 namespace /
+    别名键）照常上抛；读不到声明（``get_node`` 抛 ``ImportError``，缺 extra 的重栈
+    模块）跳过 + warning（红线 5），其余方法照常。准入校验对读得到的声明一律生效
+    ——可用与否只决定落哪一面，坏声明不因暂不可用而潜伏。
+
+    返回 ``(可用 {方法名: {"mdp_family": 校验后 meta}}, 不可用 {方法名: 原生原因})``。
     """
+    from mflowy.driver.config import node_key
+    from mflowy.driver.discover import CatalogMiss, entry, get_node, list_all
+
+    available: dict[str, dict] = {}
+    unavailable: dict[str, str] = {}
+    for name in list_all().get("model", []):
+        key = node_key("model", name)
+        try:
+            resolved = get_node(key)
+        except CatalogMiss:
+            raise  # 枚举中段目录 miss（如 TOCTOU）fail-loud 透传——miss 不是「坏节点降级」
+        except ImportError as e:  # 缺 extra 优雅降级（M6/#49，同 module.py 富化降级姿势）：跳过 + warning（带条目路径），其余方法照常——无 torch 环境开得了 RF 会话
+            ep = entry(key)  # 元数据视图（零 import）：条目路径随 warning 出账
+            logger.warning(
+                "族 %s（%s）装载降级（import 失败：%s）——缺对应 extra？其余族照常", name, ep.value if ep else key, e
+            )
+            continue
+        meta = getattr(resolved.node.fn, "mdp_family", None)
+        if meta is None:
+            continue
+        admitted = _admit_family(name, meta)
+        if resolved.reason is None:
+            available[name] = {"mdp_family": admitted}
+        else:
+            unavailable[name] = str(resolved.reason)
+    return available, unavailable
+
+
+def modeling_methods() -> dict[str, dict]:
+    """建模方法清单（运行期真源）：model 词表 ∩ ``.mdp_family`` 声明者（聚合期准入校验），
+    **只含当前环境可用的方法**。
+
+    条目 = ``{"mdp_family": 会话语义元数据}``——``mdp_family`` 装 structure 相容声明、
+    machinery（会话直调的 estimator 机器）与可选 fit_params，**不复制签名搜索空间**
+    （防第二真源漂移；空间单一真源 = 节点签名）。坏声明在聚合期 raise
+    （``_admit_family``——带声明义务指引）；读不到声明的族装载降级跳过（M6/#49）。
+    """
+    return _resolve_methods()[0]
+
+
+def unavailable_methods() -> dict[str, str]:
+    """已声明但**当前环境不可用**的方法 → 原生原因（``str``，原样透传 ``Node.available``）。
+
+    只读诊断视图：让「显式点名了不可用方法」的拒绝报得出真实原因（开局准入），与
+    ``modeling_methods()`` 互补——同一时刻两面不交。
+    """
+    return _resolve_methods()[1]
+
+
+def families() -> dict[str, dict]:
+    """族目录（过渡期保留——消费方迁 ``modeling_methods`` / ``family_meta`` 后随 #271 删除）：
+    ``namespace_nodes`` + ``ep.load()`` 直取，绕过注册表与 ``get_node``。"""
     from mflowy.driver.discover import namespace_nodes
 
     fams: dict[str, dict] = {}

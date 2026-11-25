@@ -1,38 +1,149 @@
-"""注册表契约：相容性矩阵（各族 .mdp_family 自声明）与合法性判定。
+"""注册表契约：建模方法清单（经目录唯一 adapter 解析、只含当前环境可用者）与结构
+合法性判定。
 
 知识归位后的真源——auto 节点已退役（π 上移会话引擎），声明面由 registry 聚合、
-建模会话（FE pin 守卫）与候选生成共同消费。#31：族目录 = discover() 过滤
-``.mdp_family`` 声明者（强制完整声明——未声明 = 对会话不可见）。
+建模会话（FE pin 守卫）与候选生成共同消费。#31：清单 = 目录 model 词表过滤
+``.mdp_family`` 声明者（强制完整声明——未声明 = 对会话不可见）；#271：枚举与解析
+经目录唯一 adapter（``get_node`` 三步门——``get_node`` 会拒的声明不再被放行）。
 """
 
+import importlib.util
+import logging
+import sys
+import types
 from importlib.metadata import EntryPoint
 from typing import cast
 
 import pytest
+from mflowy.driver.config import split_node_key
+from mflowy.driver.discover import CatalogMiss, DeclarationMismatch, Resolved, _checked
+from mflowy.driver.node import NODE_REGISTRY, node
 from mflowy.model import registry
 
-
-def test_valid_structure_matrix():
-    """invalid 组合（encode 系族 + passthrough 类别列）被预过滤；合法组合放行。"""
-    fams = registry.families()
-    has_cat = True
-    assert not registry.valid_structure(("passthrough", "passthrough", "RF"), has_cat, fams)
-    assert not registry.valid_structure(("passthrough", "passthrough", "MLP"), has_cat, fams)
-    assert registry.valid_structure(("ordinal", "passthrough", "RF"), has_cat, fams)
-    assert registry.valid_structure(("passthrough", "standard", "XGB"), has_cat, fams)
-    # 无类别列时编码槽一律坍缩为 passthrough
-    assert not registry.valid_structure(("onehot", "standard", "XGB"), has_cat=False, fams=fams)
+_GOOD_STRUCTURE = {"cat_support": "native", "scaling_need": False, "min_samples": 30}
+_GOOD_DECLARATION = {"structure": dict(_GOOD_STRUCTURE), "machinery": lambda *a: None}
+_TREE_REASONS = {
+    "XGB": "No module named 'xgboost'",
+    "LGBM": "No module named 'lightgbm'",
+    "CAT": "No module named 'catboost'",
+}
 
 
-def test_family_mdp_family_declarations_complete():
-    """builtin 五族 .mdp_family 声明齐备（尾巴三并一：structure 直书 + regularizers 并入）。
+def _torch_present() -> bool:
+    """MLP 模块顶层牵 torch（[local] extra）：不在位即导不进——装载降级跳过（红线 5）。"""
+    return importlib.util.find_spec("torch") is not None
 
-    族目录与 [local] 重栈是否在位无关（#270）：五族节点模块都模块级零重栈导入，缺 torch 的
-    瘦装下 MLP 同样装载进目录——「缺 torch 时 MLP 优雅跳过」已随惰性化退役，能否执行归节点
-    可用性回调（local 缺 torch → 编译期拒绝）。"""
-    fams = registry.families()
-    assert set(fams) == {"XGB", "LGBM", "CAT", "RF", "MLP"}
-    for fam, entry in fams.items():
+
+# ── 替身（注册键跨模块唯一——桩名带 TREG 前缀）：.mdp_family 是节点函数上的手工尾巴 ──
+
+
+def _treg_plain(*args: object, **kwargs: object) -> None:
+    """未装饰的裸函数：旧实现 ``ep.load()`` 直取后会放行带声明的它。"""
+
+
+_treg_plain.mdp_family = dict(_GOOD_DECLARATION)
+
+
+@node(namespace="model")
+def TREG_GOOD(payload, **_):
+    """替身：合格声明（structure + machinery + fit_params）。"""
+
+
+TREG_GOOD.mdp_family = {
+    **_GOOD_DECLARATION,
+    "fit_params": lambda **overrides: {"early_stopping_rounds": 50, **overrides},
+}
+_TREG_FIT_PARAMS = TREG_GOOD.mdp_family["fit_params"]
+
+
+@node(namespace="model")
+def TREG_BAD(payload, **_):
+    """替身：声明由用例逐个注入（坏声明矩阵）。"""
+
+
+@node(namespace="other")
+def TREG_WRONGNS(payload, **_):
+    """替身：装饰在别的 namespace，声明却写成 model.TREG_WRONGNS。"""
+
+
+TREG_WRONGNS.mdp_family = dict(_GOOD_DECLARATION)
+
+
+@node(namespace="model")
+def TREG_REAL(payload, **_):
+    """替身：声明用别名键 model.TREG_ALIAS 指向它。"""
+
+
+TREG_REAL.mdp_family = dict(_GOOD_DECLARATION)
+
+
+@node(namespace="model", available_callback=lambda: "TREG 缺重栈")
+def TREG_UNAVAIL(payload, **_):
+    """替身：当前环境恒不可用（可用性回调带 str 原因）。"""
+
+
+# ── adapter 缝位：向 model 词表注入 entry point ─────────────────────────────
+
+
+def _ep(monkeypatch, name: str, obj: object) -> EntryPoint:
+    """指向内存假模块的 entry point（声明名 = ``model.<name>``）：``ep.load()`` 走生产
+    实现（import_module + getattr），对象原样取回。"""
+    module = types.ModuleType(f"_treg_fake_{name.lower()}")
+    module.__dict__["obj"] = obj
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return EntryPoint(f"model.{name}", f"{module.__name__}:obj", "mflowy.builtin_plugins")
+
+
+def _inject(monkeypatch, *ghosts: str, **eps: EntryPoint) -> None:
+    """向 model 词表注入 entry point（patch 唯一 adapter 位）：真 adapter 外包一层，
+    注入条目的解析走生产同一条加载门（``discover._checked``——``ep.load()`` 后按同一
+    node_key 查注册表），其余键原样委托。``ghosts`` = 词表有名、解析即 miss 的名字。"""
+    from mflowy.driver import discover
+
+    real = discover._DEFAULT_CATALOG
+
+    def _injected(key: str) -> EntryPoint | None:
+        ns, name = split_node_key(key)
+        return eps.get(name) if ns == "model" else None
+
+    class _Injected:
+        def list_all(self) -> dict[str, list[str]]:
+            grouped = {ns: list(names) for ns, names in real.list_all().items()}
+            grouped["model"] = sorted([*grouped.get("model", []), *eps, *ghosts])
+            return grouped
+
+        def node(self, key: str) -> Resolved:
+            ns, name = split_node_key(key)
+            if ns == "model" and name in ghosts:  # 枚举期目录变更（TOCTOU）：表里有名、目录已 miss
+                raise CatalogMiss(ns, name, self.list_all()["model"])
+            ep = _injected(key)
+            if ep is not None:
+                loaded = _checked(ep, key, "node", NODE_REGISTRY)
+                return Resolved(loaded, loaded.available())
+            return real.node(key)
+
+        def find_edge(self, edge_name: str):
+            return real.find_edge(edge_name)
+
+        def entry(self, key: str) -> EntryPoint | None:
+            return _injected(key) or real.entry(key)
+
+    monkeypatch.setattr(discover, "_DEFAULT_CATALOG", _Injected())
+
+
+# ── 清单枚举：经唯一 adapter 解析、只含当前环境可用的方法 ──────────────────
+
+
+def test_modeling_methods_lists_builtin_declarations():
+    """builtin 五族 ``.mdp_family`` 声明齐备（尾巴三并一：structure 直书 + regularizers
+    并入）且逐条过准入校验；torch 不在位的环境 MLP 导不进——装载降级跳过，期望集随之
+    二分。条目只含 ``mdp_family``（``pyfunc`` 自 #141 起无生产消费方）；model 词表里
+    不带 ``.mdp_family`` 的节点（loader / statistics）对会话不可见。"""
+    methods = registry.modeling_methods()
+    expected = {"XGB", "LGBM", "CAT", "RF"} | ({"MLP"} if _torch_present() else set())
+    assert set(methods) == expected
+    for fam, entry in methods.items():
+        assert set(entry) == {"mdp_family"}, fam
         meta = entry["mdp_family"]
         # 尾巴三并一后：structure（相容声明）+ regularizers（正则面）+ machinery
         # （会话直调的 estimator 机器）；LGBM 另有 fit_params
@@ -44,68 +155,98 @@ def test_family_mdp_family_declarations_complete():
         assert isinstance(st["scaling_need"], bool), fam
         assert st["min_samples"] >= 20, fam
     # 语义锚：树系原生类别 / sklearn 系需编码 / MLP 需缩放
-    assert fams["XGB"]["mdp_family"]["structure"]["cat_support"] == "native"
-    assert fams["RF"]["mdp_family"]["structure"]["cat_support"] == "encode"
-    assert fams["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
-    # 声明即入目录：model 词表里不带 .mdp_family 的节点对会话不可见
-    assert callable(fams["RF"]["pyfunc"])
+    assert methods["XGB"]["mdp_family"]["structure"]["cat_support"] == "native"
+    assert methods["RF"]["mdp_family"]["structure"]["cat_support"] == "encode"
+    if "MLP" in methods:  # 无 torch 环境 MLP 已降级跳过
+        assert methods["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
 
 
-def test_families_degrades_on_missing_extra(monkeypatch, caplog):
-    """M6（#49）缺依赖优雅降级：ep.load() 撞 ImportError → 该族跳过 + warning，其余族照常。"""
-    import logging
+def test_only_available_methods_in_thin_local(thin_local):
+    """瘦装 + local：XGB/LGBM/CAT 缺库不可用——不进清单，另出不可用视图带原生原因
+    （原因原样透传，不包装）。"""
+    methods = registry.modeling_methods()
+    assert not set(_TREE_REASONS) & set(methods)
+    assert {"RF"} <= set(methods)
+    assert registry.unavailable_methods() == _TREE_REASONS
 
-    from mflowy.driver import discover
 
-    class _BrokenEp:
-        value = "mflowy.model.model.mlp:pyfunc"  # 条目路径标注随 warning 出账
+def test_thin_install_under_non_local_provider_lists_all(thin_local, monkeypatch):
+    """非 local provider（remote / 自定义）：三族照常可用、全进清单——判定 provider
+    优先，缺库不构成不可用（计算在容器或远端完成）。"""
+    import mflowy.model.job_provider as jp
+    from mflowy.model.job_provider.protocol import JobProvider
 
-        def load(self):
-            raise ModuleNotFoundError("No module named 'torch'")
+    jp.set_job_provider(cast("JobProvider", object()))  # 覆盖单例：执行模式已非 local
+    methods = registry.modeling_methods()
+    assert {"XGB", "LGBM", "CAT", "RF"} <= set(methods)
+    assert registry.unavailable_methods() == {}
 
-    real = discover.namespace_nodes
 
-    def fake(ns):
-        table = dict(real(ns))
-        table["MLP"] = _BrokenEp()  # type: ignore[reportArgumentType]  # 负例：损坏 entry point 注入（ImportError 降级路径）
-        return table
+@pytest.mark.parametrize(
+    ("declared", "obj", "hint"),
+    [
+        ("TREG_PLAIN", _treg_plain, "未装饰"),
+        ("TREG_WRONGNS", TREG_WRONGNS, "other__TREG_WRONGNS"),
+        ("TREG_ALIAS", TREG_REAL, "model__TREG_REAL"),
+    ],
+    ids=["undecorated", "wrong-namespace", "alias-key"],
+)
+def test_declarations_get_node_refuses_are_rejected(monkeypatch, declared, obj, hint):
+    """旧实现 ``ep.load()`` 直取会放行 ``get_node`` 会拒的族（未装饰 / 错 namespace /
+    别名键）——过得了开局准入、下一步才炸；清单经 ``get_node`` 三步门后在同一处拒绝
+    （``DeclarationMismatch`` fail-loud，带实际注册键候选）。"""
+    _inject(monkeypatch, **{declared: _ep(monkeypatch, declared, obj)})
+    with pytest.raises(DeclarationMismatch, match=declared) as rejected:
+        registry.modeling_methods()
+    assert hint in str(rejected.value)
+    with pytest.raises(DeclarationMismatch, match=declared):  # 不可用视图与清单同一次枚举、同一道门
+        registry.unavailable_methods()
 
-    monkeypatch.setattr(discover, "namespace_nodes", fake)
+
+def test_good_declaration_is_admitted(monkeypatch):
+    """合格声明照常入清单（structure/regularizers/machinery/fit_params 全形态——
+    fit_params 与 LGBM 同形：``(**overrides) -> dict`` 的 fit kwargs 工厂；regularizers
+    可缺省 = 无正则旋钮的族）。"""
+    _inject(monkeypatch, TREG_GOOD=_ep(monkeypatch, "TREG_GOOD", TREG_GOOD))
+    methods = registry.modeling_methods()
+    assert methods["TREG_GOOD"]["mdp_family"]["fit_params"] is _TREG_FIT_PARAMS
+
+
+def test_unavailable_declared_method_is_listed_with_its_reason(monkeypatch):
+    """已声明但不可用的方法不进清单，原因（str 形态同样原样透传）进不可用视图。"""
+    monkeypatch.setattr(TREG_UNAVAIL, "mdp_family", dict(_GOOD_DECLARATION), raising=False)
+    _inject(monkeypatch, TREG_UNAVAIL=_ep(monkeypatch, "TREG_UNAVAIL", TREG_UNAVAIL))
+    assert "TREG_UNAVAIL" not in registry.modeling_methods()
+    assert registry.unavailable_methods()["TREG_UNAVAIL"] == "TREG 缺重栈"
+
+
+def test_import_failure_skips_method_with_warning(monkeypatch, caplog):
+    """缺依赖优雅降级（红线 5）：``get_node`` 抛 ``ImportError``（读不到声明）→ 该方法
+    跳过 + warning（带条目路径），其余方法照常——无 torch 环境开得了 RF 会话。"""
+    _inject(
+        monkeypatch,
+        TREG_BROKEN=EntryPoint("model.TREG_BROKEN", "no_such_module_for_registry_test:fn", "mflowy.builtin_plugins"),
+    )
     with caplog.at_level(logging.WARNING):
-        fams = registry.families()
-    assert "MLP" not in fams and {"RF", "XGB", "LGBM", "CAT"} <= set(fams)
-    assert any("MLP" in r.getMessage() and "mflowy.model.model.mlp" in r.getMessage() for r in caplog.records), [
-        r.getMessage() for r in caplog.records
-    ]
+        methods = registry.modeling_methods()
+        unavailable = registry.unavailable_methods()
+    assert "TREG_BROKEN" not in methods and "TREG_BROKEN" not in unavailable
+    assert {"RF", "XGB"} <= set(methods)
+    assert any(
+        "TREG_BROKEN" in r.getMessage() and "no_such_module_for_registry_test:fn" in r.getMessage()
+        for r in caplog.records
+    ), [r.getMessage() for r in caplog.records]
 
 
-# ── #58 族目录准入校验：坏声明在聚合期 fail-loud（附声明义务指引） ───────────
+def test_catalog_miss_during_enumeration_propagates(monkeypatch):
+    """枚举中段目录 miss（如 TOCTOU——词表有名、解析即 miss）fail-loud 透传：
+    ``CatalogMiss`` 虽是 ``ImportError`` 子类，也不是「坏节点降级」。"""
+    _inject(monkeypatch, "TREG_GHOST")
+    with pytest.raises(CatalogMiss, match="TREG_GHOST"):
+        registry.modeling_methods()
 
 
-def _patch_family(monkeypatch, name: str, mdp_family):
-    """向 model 词表注入一个带任意 .mdp_family 声明的假族（其余真族照常）。"""
-    from mflowy.driver import discover
-
-    real = discover.namespace_nodes
-
-    class _Ep:
-        value = f"mflowy.model.model.fake_family:{name}"
-
-        def load(self):
-            fn = lambda *a, **k: None  # noqa: E731
-            if mdp_family is not None:
-                fn.mdp_family = mdp_family
-            return fn
-
-    def fake(ns):
-        table = dict(real(ns))
-        table[name] = cast("EntryPoint", _Ep())  # 结构替身：假族 entry point 注入（仅 .value/.load 面）
-        return table
-
-    monkeypatch.setattr(discover, "namespace_nodes", fake)
-
-
-_GOOD_STRUCTURE = {"cat_support": "native", "scaling_need": False, "min_samples": 30}
+# ── #58 准入校验：坏声明在聚合期 fail-loud（附声明义务指引） ───────────────
 
 
 @pytest.mark.parametrize(
@@ -142,29 +283,35 @@ _GOOD_STRUCTURE = {"cat_support": "native", "scaling_need": False, "min_samples"
         "not-mapping",
     ],
 )
-def test_families_admission_rejects_bad_declaration(monkeypatch, bad_declaration, expect_hint):
-    """坏 .mdp_family 在 families() 聚合期 raise（带声明义务指引）——不留到会话中途裸 KeyError。"""
-    _patch_family(monkeypatch, "FAKE_BAD", bad_declaration)
+def test_bad_declaration_fails_loud_with_duty_hint(monkeypatch, bad_declaration, expect_hint):
+    """坏 ``.mdp_family`` 在聚合期 raise（带声明义务指引）——不留到会话中途裸 KeyError。"""
+    monkeypatch.setattr(TREG_BAD, "mdp_family", bad_declaration, raising=False)
+    _inject(monkeypatch, TREG_BAD=_ep(monkeypatch, "TREG_BAD", TREG_BAD))
 
     with pytest.raises((TypeError, ValueError), match=expect_hint):
-        registry.families()
+        registry.modeling_methods()
 
 
-def test_families_admission_accepts_good_declaration(monkeypatch):
-    """合格声明照常入目录（structure/regularizers/machinery/fit_params 全形态——
-    fit_params 与 LGBM 同形：``(**overrides) -> dict`` 的 fit kwargs 工厂；
-    regularizers 可缺省 = 无正则旋钮的族）。"""
-    _fit_params = lambda **overrides: {"early_stopping_rounds": 50, **overrides}  # noqa: E731
-    _patch_family(
-        monkeypatch,
-        "FAKE_OK",
-        {"structure": dict(_GOOD_STRUCTURE), "machinery": lambda *a: None, "fit_params": _fit_params},
-    )
+def test_unavailable_method_with_bad_declaration_still_fails_loud(monkeypatch):
+    """准入校验对读得到的声明一律生效——坏声明不因该方法暂不可用而潜伏（执行模式一
+    切换即炸的延迟雷）。"""
+    monkeypatch.setattr(TREG_UNAVAIL, "mdp_family", {"structure": dict(_GOOD_STRUCTURE)}, raising=False)
+    _inject(monkeypatch, TREG_UNAVAIL=_ep(monkeypatch, "TREG_UNAVAIL", TREG_UNAVAIL))
 
+    with pytest.raises(ValueError, match="machinery"):
+        registry.modeling_methods()
+
+
+def test_valid_structure_matrix():
+    """invalid 组合（encode 系族 + passthrough 类别列）被预过滤；合法组合放行。"""
     fams = registry.families()
-
-    assert "FAKE_OK" in fams
-    assert fams["FAKE_OK"]["mdp_family"]["fit_params"] is _fit_params
+    has_cat = True
+    assert not registry.valid_structure(("passthrough", "passthrough", "RF"), has_cat, fams)
+    assert not registry.valid_structure(("passthrough", "passthrough", "MLP"), has_cat, fams)
+    assert registry.valid_structure(("ordinal", "passthrough", "RF"), has_cat, fams)
+    assert registry.valid_structure(("passthrough", "standard", "XGB"), has_cat, fams)
+    # 无类别列时编码槽一律坍缩为 passthrough
+    assert not registry.valid_structure(("onehot", "standard", "XGB"), has_cat=False, fams=fams)
 
 
 def test_build_ct_covers_every_fe_option():
