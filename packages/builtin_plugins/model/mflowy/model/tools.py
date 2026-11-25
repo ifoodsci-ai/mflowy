@@ -24,20 +24,13 @@ from .templates import MODELING_TEMPLATE, count_model_steps, parse_steps_fragmen
 
 
 def _session():
-    """建模会话引擎惰性导入（瘦装降级面，#216 裁定/#217 + #218）：session 顶层
-    重栈 import 已惰性化——瘦装可 import、配置动作可用；本 catch 保留为瘦装 +
-    local provider 的**永久降级路径**（session 模块自身的意外缺依赖——提示单源
-    extras.LOCAL_INSTALL_HINT，与会话计算动作同文）。importlib 相对导入 = 测试缝位
-    （全栈环境注入缺依赖替身）。"""
-    import importlib
+    """建模会话引擎惰性导入（#216 裁定/#217 + #218）：session 顶层
+    重栈 import 已惰性化——瘦装可 import、配置动作可用；本 helper 只把引擎 import
+    推迟到首个会话工具调用（import 本模块不牵会话引擎）。import 失败原生上抛，
+    不包装（#273：CLI 对任何异常打 ``Error: {e}``——原生 ImportError 即提示）。"""
+    from .session import ModelingSession
 
-    try:
-        module = importlib.import_module(".session", __package__)
-        return module.ModelingSession()  # #236 ⑨ 实体面（模块级薄门面退役）
-    except ModuleNotFoundError as e:
-        from .extras import LOCAL_INSTALL_HINT
-
-        raise RuntimeError(f"建模会话引擎导入失败（{e}）——{LOCAL_INSTALL_HINT}") from e
+    return ModelingSession()  # #236 ⑨ 实体面（模块级薄门面退役）
 
 
 def validate_modeling_steps(
