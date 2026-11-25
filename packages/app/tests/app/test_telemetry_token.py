@@ -188,3 +188,19 @@ class TestRedaction:
 def test_api_key_path_is_under_mflowy_home(tmp_path):
     """设备密钥落 mflowy_home() 下（与 settings.json 的路径解耦，#268）。"""
     assert telemetry.api_key_path() == tmp_path / ".mflowy" / "api.key"
+
+
+def test_send_with_non_utf8_key_reregisters(gateway, tmp_path, caplog):
+    """api.key 内容非 UTF-8：与其它读取失败同样当作缺失并告警，重登记后照常发送。
+
+    原先 UnicodeDecodeError 越过 except OSError、落在 try 之外，上报线程未捕获（#268）。"""
+    import logging
+
+    key_path = Path(tmp_path) / ".mflowy" / "api.key"
+    key_path.parent.mkdir(parents=True)
+    key_path.write_bytes(b"\xff\xfe not utf8")
+    with caplog.at_level(logging.WARNING, logger="mflowy.app.telemetry"):
+        telemetry.send_otlp(_body())  # 不抛
+    assert len(gateway.register_records) == 1  # 重登记
+    assert len(gateway.sink_records) == 1  # 随后照常发送
+    assert any(r.levelno >= logging.WARNING for r in caplog.records), "读不了 api.key 没有告警"

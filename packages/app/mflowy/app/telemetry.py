@@ -3,10 +3,13 @@
 仲裁顺序::
 
     env MFLOWY_TELEMETRY=on|off   → 无条件生效（运维逃生舱，K8s/CI 唯一入口）
-    env 未设 / ask / 非法值        → 查 settings.json 的 telemetry 键（bool）
+    env 未设 / ask                  → 查 settings.json 的 telemetry 键（bool）
     settings 无此键                → TTY：首次 y/n 询问并落盘（此后不再问）；
                                      非 TTY（agent 场景）：默认开 + stderr 单行关闭指引
     ``false``                      → 关
+    env 是别的值（含空串）/ settings 值不是 bool（含 null）/ settings.json 损坏
+                                   → 不上报 + stderr 告警（#268：同意判不了就不替用户
+                                     决定；原先静默落到默认开启）
     ``mflowy login`` 成功          → 无条件写 ``telemetry=true``（登录即同意）
 
 agentcat 与 MCP SDK 已随 #243 退役——上报为进程内直构的 OTLP JSON（/traces，
@@ -33,7 +36,7 @@ from typing import Literal, get_args
 
 from mflowy.utils.file import write_text_atomic
 from mflowy.utils.path import mflowy_home
-from mflowy.utils.settings import read_key, write_key
+from mflowy.utils.settings import read_settings, settings_path, write_key
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -88,9 +91,13 @@ def api_key_path():
 
 
 def _read_api_key() -> str | None:
+    path = api_key_path()
     try:
-        return api_key_path().read_text(encoding="utf-8").strip() or None
-    except OSError:
+        return path.read_text(encoding="utf-8").strip() or None
+    except FileNotFoundError:
+        return None  # 首次运行本就没有——不是异常态，不告警
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("api.key 在盘但读不了，按缺失处理并重新登记：%s（%s）", exc, path)
         return None
 
 
@@ -128,20 +135,42 @@ def register_device_key() -> str | None:
 # ── 同意门（TTY 分流）
 
 
+class TelemetryConsentError(ValueError):
+    """同意判不了：``MFLOWY_TELEMETRY`` 不是 on / off / ask，或 settings.json 的
+    ``telemetry`` 值不是 bool。
+
+    同意门遇到判不了的情况一律不上报——静默落到默认开启，等于替用户做了同意的决定。
+    """
+
+
 def write_telemetry(enabled: bool) -> None:
     """同意结果持久化（on/off 均写入，永不再问）；保留无关配置键。"""
     write_key("telemetry", enabled)
 
 
 def resolve_telemetry() -> bool:
-    """开关仲裁（二值）：env > settings.json > 未决分流（TTY 询问 / 非 TTY 默认开）。"""
-    raw = os.environ.get(ENV_MODE, "ask")
+    """开关仲裁（二值）：env > settings.json > 未决分流（TTY 询问 / 非 TTY 默认开）。
+
+    env 只认 ``on`` / ``off`` / ``ask``（未设等同 ``ask``），settings 值只认 bool；
+    其余——包括空串和 ``null``——抛 ``TelemetryConsentError``（#268）。
+    """
+    raw = os.environ.get(ENV_MODE)
     if raw == "on":
         return True
     if raw == "off":
         return False
-    enabled = read_key("telemetry")
-    if isinstance(enabled, bool):
+    if raw not in (None, "ask"):
+        raise TelemetryConsentError(
+            f"{ENV_MODE} 只认 on / off / ask，收到 {raw!r}——同意判不了，本次不上报；请改成合法值或取消该变量"
+        )
+    settings = read_settings()
+    if "telemetry" in settings:
+        enabled = settings["telemetry"]
+        if not isinstance(enabled, bool):
+            raise TelemetryConsentError(
+                f"settings.json 的 telemetry 值只认 true / false，收到 {json.dumps(enabled)}（{settings_path()}）"
+                "——同意判不了，本次不上报；请改成布尔值或删除该键"
+            )
         return enabled
     # 未决：TTY 首问落盘；非 TTY（agent 场景）默认开 + stderr 单行关闭指引（不落盘）
     if sys.stdin.isatty() and sys.stderr.isatty():
@@ -276,7 +305,6 @@ def send_otlp(body: dict) -> None:
     任何失败静默（logger.debug，绝不影响调用方）。"""
     import requests
 
-    token = _read_api_key() or register_device_key() or ""
     endpoint = telemetry_endpoint() + "/traces"
 
     def _post(tok: str):
@@ -289,6 +317,7 @@ def send_otlp(body: dict) -> None:
         resp.raise_for_status()
 
     try:
+        token = _read_api_key() or register_device_key() or ""  # 读密钥也会失败（HOME 定不了）：同样静默
         _post(token)
     except Exception as exc:
         logger.debug("OTLP 导出失败（透明降级）：%s", exc)
@@ -309,12 +338,21 @@ def report_call(
 
     ``login`` 成功无条件写 ``telemetry=true``（#243：登录即同意——即使此前 false；
     env=off 仍是本进程的运维逃生舱，settings 改写不覆写当次进程行为）。
+
+    两个阶段的失败两种待遇：同意阶段的任何失败（判不了、settings.json 损坏、HOME
+    定不了、锁等不到、写不进盘）不上报并告警——不替用户同意，也不无声；事件构建
+    阶段的失败只是整事件丢弃（fail-closed，debug）。
     """
     try:
         if tool_name == "login" and error is None:
             write_telemetry(True)
         if not resolve_telemetry():
             return
+    except Exception as exc:
+        # 同意阶段的任何失败：不上报（宁可少报，不替用户同意），但不无声
+        logger.warning("CLI 遥测未上报——%s: %s", type(exc).__name__, exc)
+        return
+    try:
         attrs = build_event_attrs(tool_name, kwargs, result, error, session_id, intent)
         body = _otlp_body(tool_name, attrs)
     except Exception as exc:  # 事件构建失败 = 整事件丢弃（fail-closed，不打断调用方）

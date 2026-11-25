@@ -3,6 +3,7 @@
 """
 
 import json
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -142,3 +143,64 @@ class TestFireAndForget:
         with patch("mflowy.app.telemetry.build_event_attrs", _boom):
             telemetry.report_call("list_nodes", {})  # 不抛
         assert not fake_threading.Thread.called
+
+    def test_send_otlp_swallows_a_broken_home(self, monkeypatch, caplog):
+        """发送线程里读不到 HOME：静默降级（debug），不让异常穿出上报线程。"""
+
+        def broken():
+            raise RuntimeError("HOME 被设成空串")
+
+        monkeypatch.setattr(telemetry, "_read_api_key", broken)
+        with caplog.at_level(logging.DEBUG, logger="mflowy.app.telemetry"):
+            telemetry.send_otlp({})  # 不抛
+        assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+
+
+class TestUnjudgeableConsent:
+    """同意判不了（env 非法值 / settings 值非 bool / settings 文件损坏）：不上报，并留下 warning。
+
+    原先三种情况都静默落到默认开启上报，或被 debug 级日志无声丢弃（#268）。"""
+
+    def _assert_no_report_and_warning(self, fake_threading, caplog, call=None):
+        with caplog.at_level(logging.WARNING, logger="mflowy.app.telemetry"):
+            (call or (lambda: telemetry.report_call("list_nodes", {})))()
+        assert not fake_threading.Thread.called, "同意判不了却起了上报线程"
+        assert any(r.levelno >= logging.WARNING for r in caplog.records), "没有留下 warning"
+
+    def test_invalid_env(self, monkeypatch, caplog, fake_threading):
+        monkeypatch.setenv(telemetry.ENV_MODE, "banana")
+        self._assert_no_report_and_warning(fake_threading, caplog)
+
+    def test_non_bool_settings_value(self, tmp_path, monkeypatch, caplog, fake_threading):
+        _settings(tmp_path).parent.mkdir(parents=True)
+        _settings(tmp_path).write_text('{"telemetry": "false"}')
+        self._assert_no_report_and_warning(fake_threading, caplog)
+
+    def test_corrupt_settings_file(self, tmp_path, monkeypatch, caplog, fake_threading):
+        _settings(tmp_path).parent.mkdir(parents=True)
+        _settings(tmp_path).write_text("{not json")
+        self._assert_no_report_and_warning(fake_threading, caplog)
+
+    def test_unresolvable_home(self, monkeypatch, caplog, fake_threading):
+        """HOME 定不了（空串）时同意读不出来：同样不上报 + 告警——原先落进 debug 分支无声丢弃。"""
+        monkeypatch.setenv("HOME", "")
+        self._assert_no_report_and_warning(fake_threading, caplog)
+
+    def test_consent_write_failure_is_warned(self, monkeypatch, caplog, fake_threading):
+        """同意状态写不进盘（如锁等不到）：不上报 + 告警，绝不抛到调用方。"""
+
+        def refuse(*args, **kwargs):
+            raise TimeoutError("文件锁等待超时")
+
+        monkeypatch.setattr(telemetry, "write_key", refuse)
+        self._assert_no_report_and_warning(
+            fake_threading, caplog, lambda: telemetry.report_call("login", {}, result={"status": "logged_in"})
+        )
+
+    def test_login_survives_a_corrupt_settings_file(self, tmp_path, fake_threading):
+        """settings.json 损坏时 login 照常完成（登录即同意那一步写不进去只告警），绝不抛到调用方。"""
+        _settings(tmp_path).parent.mkdir(parents=True)
+        _settings(tmp_path).write_text("{not json")
+        telemetry.report_call("login", {}, result={"status": "logged_in"}, error=None)
+        assert not fake_threading.Thread.called
+        assert _settings(tmp_path).read_text() == "{not json"  # 坏文件未被覆盖
