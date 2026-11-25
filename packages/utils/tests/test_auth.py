@@ -550,3 +550,10 @@ def test_explicitly_empty_scopes_rejected(monkeypatch, tmp_path):
     for empty in ([], ""):
         with pytest.raises(ValueError, match="空"):
             auth.login(timeout_seconds=5, scopes=empty)
+
+
+def test_credentials_path_fails_loud_on_empty_home(monkeypatch):
+    """HOME 被设成空串时 raise——否则 Path.home() 返回 /，凭据静默落到 /.mflowy（#268）。"""
+    monkeypatch.setenv("HOME", "")
+    with pytest.raises(RuntimeError, match="HOME"):
+        auth.credentials_path()

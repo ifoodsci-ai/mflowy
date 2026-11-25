@@ -2,7 +2,15 @@
 
 import json
 
+import pytest
 from mflowy.utils import settings
+
+
+def test_settings_path_fails_loud_on_empty_home(monkeypatch):
+    """HOME 被设成空串时 raise——否则 Path.home() 返回 /，配置根静默落到 /.mflowy（#268）。"""
+    monkeypatch.setenv("HOME", "")
+    with pytest.raises(RuntimeError, match="HOME"):
+        settings.settings_path()
 
 
 def test_read_missing_file_returns_empty(tmp_path, monkeypatch):

@@ -17,6 +17,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from .path import mflowy_home
 from .wraps import synchronized
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 def settings_path() -> Path:
     """配置根路径（测试经 HOME 隔离；不做 cache——path 求值廉价且免去缓存清理面）。"""
-    return Path.home() / ".mflowy" / "settings.json"
+    return mflowy_home() / "settings.json"
 
 
 def read_settings() -> dict:

@@ -32,7 +32,8 @@ import time
 from typing import Literal, get_args
 
 from mflowy.utils.file import write_text_atomic
-from mflowy.utils.settings import read_key, settings_path, write_key
+from mflowy.utils.path import mflowy_home
+from mflowy.utils.settings import read_key, write_key
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ def telemetry_endpoint() -> str:
 
 def api_key_path():
     """设备密钥落点（注册成功后常驻；测试经 HOME 隔离）。"""
-    return settings_path().parent / "api.key"
+    return mflowy_home() / "api.key"
 
 
 def _read_api_key() -> str | None:

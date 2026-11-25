@@ -181,3 +181,8 @@ class TestRedaction:
         with_meta = {a["key"] for a in telemetry.build_event_attrs("t", {}, session_id="s1", intent="清洗")}
         assert "mflowy.session_id" not in base and "mflowy.intent" not in base
         assert {"mflowy.session_id", "mflowy.intent"} <= with_meta
+
+
+def test_api_key_path_is_under_mflowy_home(tmp_path):
+    """设备密钥落 mflowy_home() 下（与 settings.json 的路径解耦，#268）。"""
+    assert telemetry.api_key_path() == tmp_path / ".mflowy" / "api.key"

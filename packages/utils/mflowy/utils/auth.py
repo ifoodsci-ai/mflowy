@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from mflowy.utils.file import write_text_atomic
+from mflowy.utils.path import mflowy_home
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ def pkce_pair() -> tuple[str, str]:
 
 
 def credentials_path() -> Path:
-    return Path.home() / ".mflowy" / "credentials.json"
+    return mflowy_home() / "credentials.json"
 
 
 @dataclass
