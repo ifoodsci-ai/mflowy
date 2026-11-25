@@ -124,7 +124,7 @@ def common_filter(...) -> pd.DataFrame: ...
 
 1. **身份声明**：`[project.entry-points."mflowy.builtin_plugins"]` 静态手写声明（0.2.0 起构建期 AST 扫描钩子退役，与第三方包同构）——name 即身份（节点 `namespace.node_name`，归组段与装饰器 `namespace=` 逐字一致在加载期按键比对 fail-loud，#140；边函数注册于 `edges` ns；忘声明是 CR 面——目录无名即不可达）
 2. **能力注册**：`node.py: @node` 内嵌 `validate_call`（签名即约束：`Annotated[T, "描述"]` 兼容旧约定、`Field(...)` 带约束、裸类型注入参数 is-instance 直通），构造 `Node`（fn/middlewares/param_schema/ns + 装饰期冻结反射核 upstreams_schema/param_fields/return_hint——`reflect.py` 工具包单源派生，编译/投影零活反射，#138 + `run` 调度链）注册进 `<node_key, Node>` 注册表（`node.NODE_REGISTRY`——#132 归居契约模块，装饰期零 import discover（含传递边）——fn 原样返回，直调不受影响）；`mlflow_log` 强制尾链（`builtin_middleware.py`——stop_on_error 已随 #59 血缘剪枝退役），每个 node 必在 mlflow run 内执行
-3. **目录与解析**：`discover.py` 按序读两组 entry points（`mflowy.builtin_plugins` 内置 + `mflowy.plugins` 第三方），`discover()/list_all()/entry()` 纯元数据零 import；`get_node`/`get_edge` 三步解析——注册表暖命中 → 目录查表 → 首载 `ep.load()` 后按同一键查注册表（发现表键 = 注册表键，#140 身份桥退役），load 后 miss = 「声明与注册不一致」fail-loud（未装饰/错 namespace/别名键统一一类，带 ep 与键上下文）
+3. **目录与解析**：`discover.py` 按序读两组 entry points（`mflowy.builtin_plugins` 内置 + `mflowy.plugins` 第三方），`discover()/list_all()/entry()` 纯元数据零 import；`get_node`/`get_edge` 三步解析——注册表暖命中 → 目录查表 → 首载 `ep.load()` 后按同一键查注册表（发现表键 = 注册表键，#140 身份桥退役），load 后 miss = 「声明与注册不一致」fail-loud（未装饰/错 namespace/别名键统一一类，带 ep 与键上下文）。`get_node` 返回 `(node, 可用性原因)` 二元组：解析点求值 `Node.available`（`@node(available_callback=...)` 声明，`None` = 可用），不可用节点照常解析出条目、拒绝归消费方（#261）
 4. **用户文档**：`module.py: get_node_info` 读装饰期冻结面——`param_schema`（`Annotated[T, "描述"]` → JSON Schema，纯用户可配参数）；参数边依赖经 `NodeInfo.upstream`（自 upstreams_schema 查询期派生：展平边函数的节点名，逐参数保留）独立下发——CLI help 即 API 文档
 
 **editable 陷阱**：entry points 元数据在 `uv sync` 时生效，新增插件模块或注册条目后必须重跑 `uv sync` 才会出现在 `list-nodes`。
@@ -176,6 +176,7 @@ flow:
 
 - **`disabled: true` 剪枝** = 编译期**必选依赖闭包**：disabled 节点出局，其必选消费者（single 末位者出局 / collect 全员出局）连锁出局；**可选依赖不传导**——幸存者剥除该绑定后经 MISSING 落回签名默认值（"disabled = 图中不存在"语义），collect 部分出局只收幸存成员。disabled 节点同样全解析（停用即"完整图的配置"，随时可开——悬空参数编译期如实暴露，不留陈账）。
 - **词表校验 fail-loud**：未知 `namespace.node_name` 编译期对目录校验（零 import），报错附 available 列表。
+- **不可用节点拒绝**：引用不可用节点（`available_callback` 报不可用——缺可选依赖且执行模式是 local）的 DAG 在编译期收集后一次抛 `NodeUnavailable`，禁止执行；`disabled` 节点豁免，`Context.node` 惰性直跑路径同拒。
 
 ### 模板与片段组合
 
@@ -274,7 +275,7 @@ uvx --from "mflowy[local]" --with mflowy-extra mflowy list-nodes
 - 参数边三层寻址：**边名（`@edge` 变换，注册于 `edges` ns）> 组名索引 > node_key 索引**——边名命中目录探针（`find_edge` 单次查 `edges` 桶，miss 返 None、导入失败透传）即绑变换；**组名索引优先于 node_key 索引**（表1 未命中才查表2）；零命中编译期 fail-raise（必选边）。类型不匹配的适配写 `@edge` 边函数（恒单值注入，编译期组装、声明序晚绑定），编译期做输入/输出注解一致性校验
 - 注入形态由注解决定：无类型签名（无注解 / 裸 `Iterator`，默认当 Iterator）或注解提及 `Iterator`（含 `Iterator[X] | None` 可选收集边）= 收集边（全量拉起 + 声明序迭代器，for/`list()` 消费）；裸类型 `X`（含 `X | None`）= 单值边（仅拉起末位命中直注 result，签名免 `next()`）；签名默认值 = 可选边（零命中省略参数，Python 默认值调用期原生生效）。撒谎 fail-loud：声明输出与实际值不符（节点输出/收集成员/边返回三处对称）运行期即报
 - 消费者以**组名**（`load`）或**节点名**（归组 `namespace__node`——`__` 连接符，如 `load__feather`；非归组裸节点名）寻址你的节点；返回注解不参与寻址（仅文档与构建期一致性校验）
-- 扩展单元 = namespace + 节点 + 边函数；`get_node_info` 的 `NodeInfo.upstream` 与 `list_nodes` 节点条目 `{name=node_key, upstream}` 均下发**结构化元数据**——`UpstreamMeta` 扁平投影（`via` 标注消费途经的边、`expect` 类型渲染、`required`/`default` 可选性；`name == via` 的边自指条目过滤，边信息由 edges 词表承载）；缺 extra 降级 `upstream=None`
+- 扩展单元 = namespace + 节点 + 边函数；`get_node_info` 的 `NodeInfo.upstream` 与 `list_nodes` 节点条目 `{name=node_key, upstream}` 均下发**结构化元数据**——`UpstreamMeta` 扁平投影（`via` 标注消费途经的边、`expect` 类型渲染、`required`/`default` 可选性；`name == via` 的边自指条目过滤，边信息由 edges 词表承载）；条目恒带 `available`，不可用带 `reason`（原生原因）——`upstream=None` = 读不到条目（import 失败/坏声明），`upstream` 照常 = 读得到但当前环境跑不了（#261）
 - 参考实现：`packages/builtin_plugins/`（mflowy-data / mflowy-model 两包；`@node`/`@edge` 装饰器 + pyproject `[project.entry-points]` 静态声明，抄走改 group 为 `mflowy.plugins` 即可）
 - SDK 面 = `driver/node.py`（@node 装饰器，#128）+ `driver/edge.py` 装饰器 + `driver/builtin_middleware.py` 尾链（规则引擎 SDK `driver/rule.py` 随 #120 整模块退役——菜单两域全灭） + 两域 `middlewares/` 遥测面；破坏性变更受 CHANGELOG 语义化版本约束
 

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 节点可用性机制——@node available_callback（#269，feat·BREAKING 随 0.2.0 门禁）
+
+伞票 #261 的核心 1。缺依赖 = 词表可见 + 执行拒绝：降级不再靠 import 失败这个偶然的锚
+（#217 靠「五族模块统一 import shap」，#218 惰性化把它移走，CI thin job 自此一直红）。
+
+- **可用性声明面**：`@node(available_callback=...)`——无参 callable，返回 `None` 表示可用，
+  `str`/`Exception` 为不可用原因（原样透传，不包装）；`Node.available` 恒为可调用；回调
+  自身抛出的异常原样上抛（含导入类：解析点在异常实例上打来源标记，词表枚举 / 方法清单 /
+  `get-node-info` / data 动作面的「import 失败 → 降级」分支据此放行——回调的报错不被吞成
+  「读不到条目」或「不可用」）。装饰期不求值、注册不因不可用而跳过
+- **解析点求值**：`discover.get_node` 返回具名二元组 `Resolved(node, reason)`（BREAKING：
+  返回形状由 `Node` 变为二元组，调用方取 `.node`）
+- **编译期拒绝**：Builder 收集全图不可用节点后一次抛 `NodeUnavailable`，DAG 不出、禁止
+  执行；`disabled` 节点豁免；`Context.node` 惰性直跑路径（`run()` 先过防线再绑定参数边，
+  上游不被拉起）与 data 会话 `apply` 预检同拒。退出码：查询面照常 0（不可用以条目字段
+  下发），编译拒绝 1
+- **词表如实标注**：`list-nodes` 条目恒带 `available`，不可用带 `reason`（仅不可用时在场）
+  ——回调节点保留 bindings，import 失败条目 `upstream=null`；`get-node-info` 对不可用节点
+  只回身份、`available=false` 与原生原因，不出 schema。两个分支统一，不再拼装安装句
+  （`requires` 标注照旧说该装哪个 extra）
+- **回调工厂**：`extras.check_model_runtime_available(*modules)`——可用 = 依赖就绪，或执行
+  模式不是 local；判定 provider 优先；`find_spec` 探测不加载库；XGB/LGBM/CAT 挂载
+- **CI 瘦装门**：改为两态断言——local 下三族 `available=false`、引用它们的 YAML 编译被拒；
+  mock provider 下同三族可用、同一份 YAML 可编译
+- `@edge` 零改动
+
 ### BREAKING：settings.json 跨进程租约文件锁 + 读侧 fail-loud——锁层·原子写·用户目录三处单源收敛（#268）
 
 - **默认追踪库按工作目录拆分**：`MLFLOW_TRACKING_URI` 未设时的默认库，从机器级

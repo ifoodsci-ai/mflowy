@@ -4,8 +4,9 @@ MFlowy 建模域包：建模训练 POMDP 的动作域——x_y / cv / x_transfor
 plot(model_evaluation + model_interpretability)。本地建模重栈（sklearn/lightgbm/xgboost/
 catboost/shap/optuna + torch，[deep] 真合并）住 `[local]` extra（uvx 安装需
 `--index https://download.pytorch.org/whl/cpu`）；瘦装（裸装聚合包，#243 单一安装形态）= 纯远程形态——
-`list-nodes` 对 model/cv/x_transformer/plot 四目录降级标注 `requires→local`，compute 走
-remote provider，modeling_* 会话工具 fail-loud 带安装提示。
+XGB/LGBM/CAT 经 `available_callback` 声明可用性（#261）：local 下 `list-nodes` 条目标
+`available=false`、原因原生（如 `No module named 'xgboost'`）并附 `requires→local`，引用它们的 DAG
+在编译期被拒；执行模式切到 remote provider 即可用。会话 `run_hpo` 的安装提示包装仍在（#273 退役）。
 
 ## 会话 POMDP 元素表（O/S/A/P·T/R）
 
@@ -30,7 +31,7 @@ findings 是真态的多对一投影——同聚合不同病灶不可分；u_inn
 - 共享件：`middlewares/`（log_cv / log_prediction / log_shap_explanation / log_task_evidence——
   副产物统一走中间件落 mlflow 工件）、`plot/`（评估/解释图，主题门面复用 `mflowy.utils.plot`）
 - 类型：`model/types.py`（MetricName / ModelPipeline / ModelLoader；TASKTYPE 再导出自 data）
-- 标注：`extras.py`（model/cv/x_transformer/plot 四顶层目录 → `[local]`——目录全标，标注 = import 失败时的安装提示，实可用节点不触发降级、无害）
+- 标注：`extras.py`（model/cv/x_transformer/plot 四顶层目录 → `[local]`——目录全标，标注 = 节点不可用时该装的 extra，与条目的 `available`/`reason` 并列下发）；`check_model_runtime_available(*modules)` 产出节点可用性回调（可用 = 依赖就绪，或执行模式不是 local；`find_spec` 探测不加载库，原因原生）
 - 判据：镜像路径有对应测试（`tests/`），`uv sync` 后 `list-nodes` 可见（新模块须重跑 `uv sync`）
 
 ## 族节点两行为派生（#62：extract_search_spaces 空否即判据）
