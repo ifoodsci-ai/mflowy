@@ -13,11 +13,11 @@ study db 路径 = 全工具锚（``<task_dir>/bo_studies/<study_name>/study.db``
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Annotated, Any
 
 import pandas as pd
+from mflowy.utils.file import write_atomic
 from pydantic import Field
 
 from . import study as _study
@@ -93,14 +93,6 @@ def _parse_band(band: list[float] | None) -> tuple[float, float] | None:
     if len(band) != 2 or band[0] >= band[1]:
         raise ValueError(f"band 须为 [lo, hi] 且 lo < hi——收到 {band!r}")
     return float(band[0]), float(band[1])
-
-
-def _write_atomic(path: Path, writer: Any) -> None:
-    """tmp+rename 原子落盘（红线 3）——writer 收 tmp 路径（to_csv/to_parquet 共用形状）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    writer(tmp)
-    os.replace(tmp, path)
 
 
 # ── ① 开局：init / continue / rebuild（#180 R1 + #182 R5 修订）────────────────
@@ -330,7 +322,7 @@ def bo_ask(
             [{"trial": number, **{c: None for c in schema}, **dict(params)} for number, params in picked]
         )
         csv_path = str(path.parent / f"ask_{picked[0][0]}_{picked[-1][0]}.csv")
-        _write_atomic(Path(csv_path), lambda tmp: ask_df.to_csv(tmp, index=False))
+        write_atomic(Path(csv_path), lambda tmp: ask_df.to_csv(tmp, index=False))
     return {
         "study_db": str(path),
         "n_asked": len(picked),
@@ -664,5 +656,5 @@ def bo_export_dataset(
         rows.append(row)
     df = pd.DataFrame(rows).reindex(columns=[*schema, "measured_value", "round", "replicate_of", "source"])
     out = Path(output_path)
-    _write_atomic(out, lambda tmp: df.to_parquet(tmp, index=False))
+    write_atomic(out, lambda tmp: df.to_parquet(tmp, index=False))
     return {"output_path": str(out), "n_rows": len(df), "columns": list(df.columns)}

@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import pickle
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,7 +55,7 @@ import pandas as pd
 from mflowy.data.types import TASKTYPE
 from mflowy.driver.pomdp import FinishVerdict, Observation
 from mflowy.driver.session import POMDPSession
-from mflowy.utils.file import write_bytes_atomic, write_text_atomic
+from mflowy.utils.file import write_atomic, write_bytes_atomic, write_text_atomic
 
 # 重栈链（registry / model._pipeline / model.study / model.types / model.utils）顶层
 # import 惰性化（#218）：瘦装环境可 import 本模块、start/observe/select_* 配置动作
@@ -1581,18 +1580,16 @@ def _record(log, m: dict, action: str, params: dict, note: str) -> dict:
 
 
 def _adopt_report(session_dir: Path, src: Path) -> dict:
-    """收编 π 产报告：复制进 deliverables/（tmp + rename 原子落盘——引擎写走引擎纪律）。
+    """收编 π 产报告：复制进 deliverables/（经原子写引擎——引擎写走引擎纪律）。
 
-    保留原文件名（π 命名有语义）；tmp 同目录保证 rename 原子（读者只见完整交付物）。
+    保留原文件名（π 命名有语义）；读者只见完整交付物。
     """
     import shutil
 
     out_dir = session_dir / "deliverables"
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / src.name
-    tmp = out_dir / f".{src.name}.tmp"
-    shutil.copyfile(src, tmp)
-    os.replace(tmp, dest)
+    write_atomic(dest, lambda tmp: shutil.copyfile(src, tmp))
     return {"file": f"deliverables/{src.name}", "source_pdf": str(src)}
 
 
