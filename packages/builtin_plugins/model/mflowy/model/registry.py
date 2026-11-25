@@ -126,7 +126,7 @@ def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
     名字取 ``list_all()``、逐个经 ``get_node`` 三步解析（#271——目录唯一 adapter 是
     枚举与解析的唯一姿势）：坏声明（``DeclarationMismatch``——未装饰 / 错 namespace /
     别名键）照常上抛；读不到声明（``get_node`` 抛 ``ImportError``，缺 extra 的重栈
-    模块）跳过 + warning（红线 5），其余方法照常。准入校验对读得到的声明一律生效
+    模块）跳过 + warning（红线 5），其余族照常。准入校验对读得到的声明一律生效
     ——可用与否只决定落哪一面，坏声明不因暂不可用而潜伏。
 
     返回 ``(可用 {方法名: {"mdp_family": 校验后 meta}}, 不可用 {方法名: 原生原因})``。
@@ -142,7 +142,7 @@ def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
             resolved = get_node(key)
         except CatalogMiss:
             raise  # 枚举中段目录 miss（如 TOCTOU）fail-loud 透传——miss 不是「坏节点降级」
-        except ImportError as e:  # 缺 extra 优雅降级（M6/#49，同 module.py 富化降级姿势）：跳过 + warning（带条目路径），其余方法照常——无 torch 环境开得了 RF 会话
+        except ImportError as e:  # 缺 extra 优雅降级（M6/#49，同 module.py 富化降级姿势）：跳过 + warning（带条目路径），其余族照常——无 torch 环境开得了 RF 会话
             ep = entry(key)  # 元数据视图（零 import）：条目路径随 warning 出账
             logger.warning(
                 "族 %s（%s）装载降级（import 失败：%s）——缺对应 extra？其余族照常", name, ep.value if ep else key, e
@@ -195,12 +195,12 @@ def family_meta(family: str) -> dict:
     try:
         resolved = get_node(node_key("model", family))
     except CatalogMiss as e:
-        raise ValueError(f"建模方法 {family!r} 不在目录（可用方法：{sorted(modeling_methods())}）") from e
+        raise ValueError(f"族 {family!r} 不在目录（可用族目录：{sorted(modeling_methods())}）") from e
     meta = getattr(resolved.node.fn, "mdp_family", None)
     if meta is None:
         raise ValueError(
-            f"节点 model.{family} 未声明 .mdp_family——对建模会话不可见"
-            f"（声明义务见 model README「族目录声明义务」节；可用方法：{sorted(modeling_methods())}）"
+            f"节点 model.{family} 未声明 .mdp_family——对会话不可见"
+            f"（声明义务见 model README「族目录声明义务」节；可用族目录：{sorted(modeling_methods())}）"
         )
     return _admit_family(family, meta)
 

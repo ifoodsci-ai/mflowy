@@ -128,12 +128,15 @@ def test_default_candidates_open_only_available_methods(reg_csv, thin_local):
 
 def test_explicit_unavailable_candidate_reports_native_reason(reg_csv, thin_local):
     """点名了当前环境不可用的方法：开局准入报原生原因（不再误报「不在已声明族目录」）
-    并带可用方法清单。"""
+    并带可用清单。"""
+    from mflowy.model.registry import modeling_methods
+
     df = pd.read_csv(reg_csv)
-    with pytest.raises(ValueError, match="候选 'XGB' 当前环境不可用：No module named 'xgboost'") as rejected:
+    with pytest.raises(ValueError) as rejected:
         CVCard.build(df, **_cv_card(candidates=[{"family": "RF", "baseline": True}, {"family": "XGB"}]))
-    assert "不在已声明族目录" not in str(rejected.value)
-    assert "'RF'" in str(rejected.value) and "可用方法" in str(rejected.value)
+    assert str(rejected.value) == (
+        f"候选 'XGB' 当前环境不可用：No module named 'xgboost'（可用族目录：{sorted(modeling_methods())}）"
+    )
 
 
 def test_undeclared_candidate_keeps_catalog_message(reg_csv, thin_local):

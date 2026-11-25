@@ -323,15 +323,15 @@ def test_family_meta_reads_declaration_of_unavailable_method(thin_local):
 
 
 def test_family_meta_fails_loud_for_undeclared_node():
-    """节点在目录、无 ``.mdp_family``（loader）= 对会话不可见：fail-loud 带可用方法清单。"""
+    """节点在目录、无 ``.mdp_family``（loader）= 对会话不可见：fail-loud 带可用族目录。"""
     with pytest.raises(ValueError, match="未声明") as rejected:
         registry.family_meta("loader")
     assert str(sorted(registry.modeling_methods())) in str(rejected.value)
 
 
 def test_family_meta_fails_loud_with_available_list_on_catalog_miss():
-    """目录 miss（插件被卸载 / 拼错）：带可用方法清单 fail-loud，原生 miss 留作 cause。"""
-    with pytest.raises(ValueError, match="可用方法") as rejected:
+    """目录 miss（插件被卸载 / 拼错）：带可用族目录 fail-loud，原生 miss 留作 cause。"""
+    with pytest.raises(ValueError, match="可用族目录") as rejected:
         registry.family_meta("NO_SUCH")
     assert isinstance(rejected.value.__cause__, CatalogMiss)
     assert str(sorted(registry.modeling_methods())) in str(rejected.value)

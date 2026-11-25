@@ -231,8 +231,8 @@ class CVCard:
             fam = c.get("family")
             if fam not in catalog:
                 blocked = unavailable_methods()
-                if fam in blocked:  # 点名了已声明但当前环境不可用的方法——报真实原因
-                    raise ValueError(f"候选 {fam!r} 当前环境不可用：{blocked[fam]}（可用方法：{sorted(catalog)}）")
+                if fam in blocked:  # 点名了已声明但当前环境不可用的族——报真实原因
+                    raise ValueError(f"候选 {fam!r} 当前环境不可用：{blocked[fam]}（可用族目录：{sorted(catalog)}）")
                 raise ValueError(f"候选 {fam!r} 不在已声明族目录 {sorted(catalog)}（.mdp_family 声明者）")
             entry = {
                 "family": fam,
