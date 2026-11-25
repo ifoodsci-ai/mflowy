@@ -104,3 +104,52 @@ def test_rf_declares_no_availability_callback(local_provider, monkeypatch):
     assert get_node("model__RF").reason is None  # priming
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
     assert get_node("model__RF").reason is None
+
+
+# ---------- MLP 与 SHAP 链挂载（#270——模块级零重栈导入后，回调才有机会运行） ----------
+
+_MLP_AND_SHAP_CHAIN = ("model__MLP", "shap__explanation", "shap__load", "plot__sample_waterfall")
+
+
+@pytest.mark.parametrize(
+    ("key", "missing", "first_missing"),
+    [
+        ("model__MLP", {"torch", "pytorch_lightning"}, "torch"),
+        ("model__MLP", {"pytorch_lightning"}, "pytorch_lightning"),
+        ("shap__explanation", {"shap"}, "shap"),
+        ("shap__load", {"shap"}, "shap"),
+        ("plot__sample_waterfall", {"shap"}, "shap"),
+    ],
+)
+def test_mlp_and_shap_chain_unavailable_in_local_without_lib(local_provider, monkeypatch, key, missing, first_missing):
+    """local 下缺库 → 解析出条目且带原生原因：原因 = 声明序里先缺的那个（MLP 两件都查）。"""
+    from mflowy.driver.discover import get_node
+
+    assert get_node(key).reason is None  # priming：模块加载与装饰先于替身
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if name not in missing else None)
+    resolved = get_node(key)
+    assert isinstance(resolved.reason, ModuleNotFoundError)
+    assert resolved.reason.name == first_missing
+    assert str(resolved.reason) == f"No module named '{first_missing}'"
+
+
+def test_non_local_provider_makes_mlp_and_shap_chain_available(monkeypatch):
+    """非 local（remote / 自定义 provider）：MLP 与 SHAP 链照常可用，不去探测依赖。"""
+    from mflowy.driver.discover import get_node
+
+    assert [get_node(k).reason for k in _MLP_AND_SHAP_CHAIN] == [None] * 4  # priming
+    jp.set_job_provider(cast("JobProvider", object()))
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: pytest.fail("非 local 下不应探测依赖"))
+    try:
+        assert [get_node(k).reason for k in _MLP_AND_SHAP_CHAIN] == [None] * 4
+    finally:
+        jp.set_job_provider(None)
+
+
+@pytest.mark.parametrize("key", ["plot__shap_summary", "plot__shap_dependence"])
+def test_shap_plot_consumers_declare_no_availability_callback(local_provider, monkeypatch, key):
+    """shap_summary / shap_dependence 运行期不调 shap：不声明回调——缺库也恒可用（不 import 就不声明）。"""
+    from mflowy.driver.discover import get_node
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert get_node(key).reason is None

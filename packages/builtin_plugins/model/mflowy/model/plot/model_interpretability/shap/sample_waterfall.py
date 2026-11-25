@@ -4,7 +4,8 @@
 按输出/类迭代出图（shap 组边消费——explanation/load 同契约皆可绑定）。
 
 模块级零 shap import（#270 瘦装面）：注解写结构契约 ``ShapExplanation``，
-``shap.plots.waterfall`` 在节点体内取。
+``shap.plots.waterfall`` 在节点体内取；节点体要用 shap，可用性经回调声明
+（local 缺 shap 即词表可见、编译期拒绝）。
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from mflowy.data.middlewares import log_plot
 from mflowy.driver.node import node
+from mflowy.model.extras import check_model_runtime_available
 from mflowy.utils.constants import RANDOM_STATE
 
 from ...utils import shap_values_to_df
@@ -24,7 +26,7 @@ from .contract import ShapExplanation, iter_output_blocks
 logger = logging.getLogger(__name__)
 
 
-@node(log_plot, namespace="plot")
+@node(log_plot, namespace="plot", available_callback=check_model_runtime_available("shap"))
 def sample_waterfall(
     shap: ShapExplanation,
     sample_idx: Annotated[int, "指定样本索引"] = 0,

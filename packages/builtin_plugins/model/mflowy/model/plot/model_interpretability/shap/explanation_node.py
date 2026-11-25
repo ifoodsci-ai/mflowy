@@ -10,7 +10,7 @@ shap 族 = 解释数据家（explanation 真算留痕 / load 引用重建——�
 log_shap_explanation 中间件随 run 落盘。
 
 模块级零 shap import（#270 瘦装面）：注解写结构契约 ``ShapExplanation``，``shap``
-在节点体内取。
+在节点体内取；节点体要用 shap，可用性经回调声明（local 缺 shap 即词表可见、编译期拒绝）。
 """
 
 from typing import Annotated
@@ -18,6 +18,7 @@ from typing import Annotated
 import numpy as np
 import pandas as pd
 from mflowy.driver.node import node
+from mflowy.model.extras import check_model_runtime_available
 from mflowy.model.middlewares import log_shap_explanation
 from mflowy.model.model.artifacts import ModelLoader
 from mflowy.utils.constants import RANDOM_STATE
@@ -27,7 +28,7 @@ from .contract import ShapExplanation, attach_annotations
 SHAP_NSAMPLES = 100
 
 
-@node(log_shap_explanation, namespace="shap")
+@node(log_shap_explanation, namespace="shap", available_callback=check_model_runtime_available("shap"))
 def explanation(
     model: ModelLoader,
     load: pd.DataFrame,

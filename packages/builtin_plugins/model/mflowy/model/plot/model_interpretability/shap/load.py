@@ -7,7 +7,7 @@ collect 边收齐后按**列签名分区**（``shap__`` 前缀列 = values 宽�
 重建裸 ``shap.Explanation``（属性注记同 explanation 节点），消费方与真算产物同形互换。
 
 模块级零 shap import（#270 瘦装面）：注解写结构契约 ``ShapExplanation``，``shap``
-在节点体内取。
+在节点体内取；节点体要用 shap，可用性经回调声明（local 缺 shap 即词表可见、编译期拒绝）。
 """
 
 from collections.abc import Iterator
@@ -15,6 +15,7 @@ from collections.abc import Iterator
 import numpy as np
 import pandas as pd
 from mflowy.driver.node import node
+from mflowy.model.extras import check_model_runtime_available
 
 from .contract import (
     CAT_PREFIX,
@@ -28,7 +29,7 @@ from .contract import (
 )
 
 
-@node(namespace="shap")
+@node(namespace="shap", available_callback=check_model_runtime_available("shap"))
 def load(
     load: Iterator[pd.DataFrame],
 ) -> ShapExplanation:
