@@ -60,7 +60,8 @@ from mflowy.utils.file import write_atomic, write_bytes_atomic, write_text_atomi
 # 重栈链（registry / model._pipeline / model.study / model.types / model.utils）顶层
 # import 惰性化（#218）：瘦装环境可 import 本模块、start/observe/select_* 配置动作
 # 可用——重栈（sklearn/optuna 随 mlflow/bo 传递、五族随 [local] extra）只在计算
-# 动作的真实消费点导入；瘦装+local provider 的计算失败走 extras.LOCAL_INSTALL_HINT。
+# 动作的真实消费点导入；瘦装+local provider 下缺重栈的族在 plan 渲染后的 Builder
+# 编译期被拒（NodeUnavailable 带原生原因，#261——不包装，#273）。
 
 logger = logging.getLogger(__name__)
 
@@ -957,14 +958,6 @@ def _select_fe(ss, o, m, board, log, params: dict) -> None:
 # ── 计算动作：run_hpo（增量搜索 + OOF 观察面） ─────────────────────────────
 
 
-def _machinery_of(family: str):
-    """两行为共享的 estimator 机器——machinery 存在性由族目录准入校验保证（#58 聚合期门）。"""
-    from mflowy.model import registry
-
-    meta = registry.families()[family]["mdp_family"]
-    return meta["machinery"], meta.get("fit_params")
-
-
 def _ensure_structure(m: dict, family: str) -> dict:
     """结构相容守卫 + 最小装配（encode 族 × 类别列 × cat 空槽 → run 自带 ordinal）。"""
     from mflowy.model import registry
@@ -994,7 +987,10 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     不再进程内直调）：渲染搜索 plan → ``provider.hyperparameters_search`` → 消费
     JobOutcome——finished（进程内 DAG / mock：LocalRunFace 本地库直读）或
     submitted（平台链：阻塞拉日志 → zip 解包 → 查询）。study 采用（``add_trial``
-    增量并入会话正典库）+ OOF 工件回读，账本条目两形态同形。"""
+    增量并入会话正典库）+ OOF 工件回读，账本条目两形态同形。
+
+    提交前不做依赖预检（#273）：local 下缺重栈的族由 plan 渲染后的 Builder 编译期
+    拒绝——``NodeUnavailable`` 带原生原因上抛（#261），安装哪个 extra 见词表 ``requires``。"""
     n_trials = params.get("n_trials", DEFAULT_N_TRIALS)
     platform_experiment_id = params.get("platform_experiment_id")
     unknown = set(params) - {"n_trials", "platform_experiment_id"}
@@ -1014,21 +1010,6 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     entry = m["models"].setdefault(key, _new_entry(key, family, fe))
     if entry["frozen"]:
         raise RuntimeError(f"combo `{key}` 已冻结（final_train_test 后同键不可再搜索——掐断用 test 反复挑参）")
-
-    from .job_provider import get_job_provider
-    from .job_provider.local import LocalJobProvider
-
-    provider = get_job_provider()
-    if isinstance(provider, LocalJobProvider):
-        # 瘦装 + local 永久降级路径（#217 ④/#218 ④）：重栈 import 预检——DAG 内失败
-        # 只余聚合 repr，提交前给安装提示（model_cls 工厂急切导入，无 fit）
-        machinery, _ = _machinery_of(family)
-        try:
-            machinery(_task(m), None)
-        except ModuleNotFoundError as e:
-            from .extras import LOCAL_INSTALL_HINT
-
-            raise RuntimeError(f"{LOCAL_INSTALL_HINT}（缺 {e.name}）") from e
 
     _run_hpo_provider(
         ss,
