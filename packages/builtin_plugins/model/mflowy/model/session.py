@@ -965,7 +965,7 @@ def _ensure_structure(m: dict, family: str) -> dict:
 
     meta = registry.family_meta(family)
     fe = m["cursor"]["F"]
-    if registry.valid_structure((fe["cat"], fe["num"], family), _has_cat(m), meta):
+    if registry.valid_structure((fe["cat"], fe["num"]), _has_cat(m), meta):
         return fe
     st = meta["structure"]
     if _has_cat(m) and fe["cat"] == "passthrough" and st["cat_support"] == "encode":

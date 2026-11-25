@@ -357,12 +357,12 @@ def test_valid_structure_matrix():
     读该方法自己的声明（``family_meta``），不经整本清单。"""
     has_cat = True
     rf, mlp, xgb = (registry.family_meta(f) for f in ("RF", "MLP", "XGB"))
-    assert not registry.valid_structure(("passthrough", "passthrough", "RF"), has_cat, rf)
-    assert not registry.valid_structure(("passthrough", "passthrough", "MLP"), has_cat, mlp)
-    assert registry.valid_structure(("ordinal", "passthrough", "RF"), has_cat, rf)
-    assert registry.valid_structure(("passthrough", "standard", "XGB"), has_cat, xgb)
+    assert not registry.valid_structure(("passthrough", "passthrough"), has_cat, rf)
+    assert not registry.valid_structure(("passthrough", "passthrough"), has_cat, mlp)
+    assert registry.valid_structure(("ordinal", "passthrough"), has_cat, rf)
+    assert registry.valid_structure(("passthrough", "standard"), has_cat, xgb)
     # 无类别列时编码槽一律坍缩为 passthrough
-    assert not registry.valid_structure(("onehot", "standard", "XGB"), has_cat=False, meta=xgb)
+    assert not registry.valid_structure(("onehot", "standard"), has_cat=False, meta=xgb)
 
 
 def test_fe_vocab_nodes_resolve_in_catalog():

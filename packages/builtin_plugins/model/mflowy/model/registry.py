@@ -22,8 +22,6 @@ logger = logging.getLogger(__name__)
 FE_CAT_NODES = {"ordinal": "ordinal_encoder", "onehot": "onehot_encoder", "target": "target_encoder"}
 FE_NUM_NODES = {"standard": "standard_scaler", "robust": "robust_scaler"}
 
-type Structure = tuple[str, str, str]  # (cat_encoder, num_scaler, family)
-
 
 def fe_vocab() -> dict[str, str]:
     """FE 动作词表：x_transformer 节点名 → 槽位（cat/num）。π 对词表内 FE 节点 apply
@@ -205,12 +203,12 @@ def family_meta(family: str) -> dict:
     return _admit_family(family, meta)
 
 
-def valid_structure(s: Structure, has_cat: bool, meta: Mapping) -> bool:
-    """结构合法性（相容性矩阵 = 各族 ``.mdp_family["structure"]`` 自声明）：无类别列时
-    编码槽必须 passthrough；cat_support="encode" 的族（无原生类别支持）存在类别列
-    时不吃 passthrough。``meta`` = 该方法自己的 ``.mdp_family``（``family_meta`` 产物）
-    ——单方法读取，不经整本清单。"""
-    cat_enc, _, _ = s
+def valid_structure(fe: tuple[str, str], has_cat: bool, meta: Mapping) -> bool:
+    """结构合法性（相容性矩阵 = 各族 ``.mdp_family["structure"]`` 自声明）：``fe`` = 光标
+    FE 槽位 ``(cat, num)``——无类别列时编码槽必须 passthrough；cat_support="encode" 的族
+    （无原生类别支持）存在类别列时不吃 passthrough。``meta`` = 该方法自己的 ``.mdp_family``
+    （``family_meta`` 产物）——单方法读取，不经整本清单。"""
+    cat_enc = fe[0]
     if not has_cat and cat_enc != "passthrough":
         return False
     return not (has_cat and cat_enc == "passthrough" and meta["structure"]["cat_support"] == "encode")

@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **单方法读取 `registry.family_meta(family)`**（过渡名——`family` → `method` 全链路
   改名归 #275）：会话面取声明（FE 守卫 / machinery / 结构装配）不再经过可用性过滤
   后的清单——开局可用、会话中途不可用的方法不产生裸 KeyError，配置动作照常；
-  `valid_structure` 第三参由整本清单改为该方法自己的元数据（**BREAKING** 签名面）。
+  `valid_structure` 入参由（结构三元组, has_cat, 整本清单）收为（FE 槽位二元组,
+  has_cat, 该方法自己的元数据），`Structure` 别名随之删除（**BREAKING** 签名面）。
   会话候选面不随可用性缩（`face` 只含可用归 #275）
 - **死簇删除**：`build_ct` 及只被它使用的 `CAT_ENCODERS` / `NUM_SCALERS`（生产调用方
   已随 #218 `a9d953ce` 删除）
