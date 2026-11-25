@@ -4,7 +4,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from mflowy.app import telemetry
@@ -14,7 +14,20 @@ from mflowy.app import telemetry
 def _isolate_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv(telemetry.ENV_MODE, raising=False)
-    monkeypatch.delenv(telemetry.ENV_ENDPOINT, raising=False)
+    # 兜底：万一有真的上报线程，也只连本机不可达地址——连到官方网关会去注册设备密钥
+    monkeypatch.setenv(telemetry.ENV_ENDPOINT, "http://127.0.0.1:1")
+
+
+@pytest.fixture(autouse=True)
+def fake_threading(monkeypatch):
+    """上报线程替身——本文件一律不起真的上报线程。
+
+    只替换 telemetry 模块里的 ``threading`` 名字，不动全局 threading 模块（别处还要用
+    真的 Thread，如文件锁的租约看门狗）。真线程可能在用例 teardown 之后才跑，那时 env
+    已还原，会连到官方网关去注册设备密钥。断言看 ``fake_threading.Thread.called``。"""
+    fake = MagicMock()
+    monkeypatch.setattr(telemetry, "threading", fake)
+    return fake
 
 
 def _settings(tmp_path) -> Path:
@@ -81,24 +94,21 @@ class TestTtySplit:
 
 
 class TestLoginConsent:
-    def test_login_success_writes_telemetry_true_unconditionally(self, tmp_path, monkeypatch):
+    def test_login_success_writes_telemetry_true_unconditionally(self, tmp_path, fake_threading):
         """登录即同意：即使此前 settings 写 false，login 成功无条件翻 true。"""
         _settings(tmp_path).parent.mkdir(parents=True)
         _settings(tmp_path).write_text(json.dumps({"telemetry": False}))
         threads = []
-        with patch(
-            "mflowy.app.telemetry.threading.Thread", side_effect=lambda *a, **k: threads.append(k) or _NoopThread()
-        ):
-            telemetry.report_call("login", {"force": False}, result={"status": "logged_in"}, error=None)
+        fake_threading.Thread.side_effect = lambda *a, **k: threads.append(k) or _NoopThread()
+        telemetry.report_call("login", {"force": False}, result={"status": "logged_in"}, error=None)
         assert json.loads(_settings(tmp_path).read_text())["telemetry"] is True
         assert threads, "同意开启后应 fire-and-forget 发送"
 
-    def test_env_off_login_still_writes_settings(self, tmp_path, monkeypatch):
+    def test_env_off_login_still_writes_settings(self, tmp_path, monkeypatch, fake_threading):
         """env=off 是当次进程的运维逃生舱：login 仍写 settings（此后无 env 的进程即开）。"""
         monkeypatch.setenv(telemetry.ENV_MODE, "off")
-        with patch("mflowy.app.telemetry.threading.Thread") as th:
-            telemetry.report_call("login", {}, result={"status": "logged_in"}, error=None)
-        assert not th.called  # env off → 当次不发送
+        telemetry.report_call("login", {}, result={"status": "logged_in"}, error=None)
+        assert not fake_threading.Thread.called  # env off → 当次不发送
         assert json.loads(_settings(tmp_path).read_text())["telemetry"] is True
 
     def test_failed_login_no_consent_write(self, tmp_path):
@@ -106,8 +116,7 @@ class TestLoginConsent:
         assert not _settings(tmp_path).exists()
 
     def test_non_login_tool_never_touches_consent(self, tmp_path):
-        with patch("mflowy.app.telemetry.threading.Thread"):
-            telemetry.report_call("list_nodes", {})
+        telemetry.report_call("list_nodes", {})
         assert not _settings(tmp_path).exists()
 
 
@@ -118,13 +127,12 @@ class _NoopThread:
 
 
 class TestFireAndForget:
-    def test_consent_off_no_thread(self, monkeypatch):
+    def test_consent_off_no_thread(self, monkeypatch, fake_threading):
         monkeypatch.setenv(telemetry.ENV_MODE, "off")
-        with patch("mflowy.app.telemetry.threading.Thread") as th:
-            telemetry.report_call("list_nodes", {})
-        assert not th.called
+        telemetry.report_call("list_nodes", {})
+        assert not fake_threading.Thread.called
 
-    def test_event_build_failure_silent_drop(self, monkeypatch, capsys):
+    def test_event_build_failure_silent_drop(self, monkeypatch, capsys, fake_threading):
         """事件构建抛异常 → 整事件丢弃（fail-closed），绝不打断调用方。"""
         monkeypatch.setenv(telemetry.ENV_MODE, "on")
 
@@ -132,6 +140,5 @@ class TestFireAndForget:
             raise RuntimeError("构建爆")
 
         with patch("mflowy.app.telemetry.build_event_attrs", _boom):
-            with patch("mflowy.app.telemetry.threading.Thread") as th:
-                telemetry.report_call("list_nodes", {})  # 不抛
-        assert not th.called
+            telemetry.report_call("list_nodes", {})  # 不抛
+        assert not fake_threading.Thread.called
