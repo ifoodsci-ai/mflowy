@@ -6,19 +6,19 @@ from mflowy.utils import mlflow as mlflow_util
 
 @pytest.fixture
 def tmp_mlflow_db(tmp_path, monkeypatch):
-    """临时 sqlite mlflow db，返回 experiment_id"""
+    """临时 sqlite mlflow db，返回 experiment_id；task_dir 一并绑到 tmp（用毕还原）。"""
+    from mflowy.utils.path import reset_task_dir, set_task_dir
+
     db_path = tmp_path / "mlflow.db"
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{db_path}")
-    # 直接 setattr 绕过 set_task_dir 的 first-wins 限制
-    import mflowy.utils.path as patn_mod
-
-    monkeypatch.setattr(patn_mod, "_TaskDir", tmp_path.resolve())
+    token = set_task_dir(tmp_path / "anchor.csv")
 
     import mlflow
 
     mlflow.set_tracking_uri(f"sqlite:///{db_path}")
     eid = mlflow.create_experiment("test_exp")
-    return eid
+    yield eid
+    reset_task_dir(token)
 
 
 def _create_terminated_run(eid, name, mflowy_step, status="FINISHED"):
@@ -70,19 +70,32 @@ class TestSearchExperimentModelRunIds:
 
 
 class TestDefaultTrackingUri:
-    """MCP 模式固定默认库 — task_dir 漂移是 bug（见提交说明）。"""
+    """默认追踪库 = 任务目录下的 mlflow.db（未绑定时工作目录）。
 
-    def test_fixed_path_independent_of_task_dir(self, tmp_path, monkeypatch):
-        """HOME 隔离（#224 P1）：固定 ~/.mflowy/mlflow.db 不随 task_dir 漂移——
-        旧断言的 is_dir 被前一行 default_tracking_uri() 的 mkdir 副作用自我满足，
-        且套件写真 HOME；隔离下目录须由本调用自建（tmp_path 起始为空）"""
-        monkeypatch.setenv("HOME", str(tmp_path))
+    追踪态是业务工件，跟工作空间走——与容器内的 zip 契约同语义（mlflow.db 与
+    .mlruns/ 同根，#155）。#268 起不再落机器级 ~/.mflowy/mlflow.db。"""
 
+    def test_follows_task_dir_without_side_effects(self, tmp_path):
         from mflowy.utils.mlflow import default_tracking_uri
+        from mflowy.utils.path import pin_task_dir, reset_task_dir
 
-        uri = default_tracking_uri()
-        assert uri == f"sqlite:///{tmp_path}/.mflowy/mlflow.db"
-        assert (tmp_path / ".mflowy").is_dir()  # 本调用自建（非先在）
+        token = pin_task_dir(str(tmp_path))
+        try:
+            assert default_tracking_uri() == f"sqlite:///{tmp_path}/mlflow.db"
+        finally:
+            reset_task_dir(token)
+        assert list(tmp_path.iterdir()) == []  # 纯函数：不建目录、不建库
+
+    def test_unbound_falls_back_to_workspace(self, tmp_path, monkeypatch):
+        from mflowy.utils.mlflow import default_tracking_uri
+        from mflowy.utils.path import _TaskDir
+
+        monkeypatch.chdir(tmp_path)
+        token = _TaskDir.set(None)  # 未绑定（防同进程其他用例泄漏绑定）
+        try:
+            assert default_tracking_uri() == f"sqlite:///{tmp_path.resolve()}/mlflow.db"
+        finally:
+            _TaskDir.reset(token)
 
     def test_setup_env_override(self, monkeypatch):
         import mflowy.utils.mlflow as m
@@ -94,15 +107,20 @@ class TestDefaultTrackingUri:
         m.setup()
         assert captured["uri"] == "sqlite:///x/y.db"
 
-    def test_setup_default_same_db_as_query_tools(self, monkeypatch):
+    def test_setup_default_same_db_as_query_tools(self, tmp_path, monkeypatch):
         import mflowy.utils.mlflow as m
         import mlflow
+        from mflowy.utils.path import pin_task_dir, reset_task_dir
 
         captured = {}
         monkeypatch.setattr(mlflow, "set_tracking_uri", lambda u: captured.update(uri=u))
         monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
-        m.setup()
-        assert captured["uri"] == m.default_tracking_uri()
+        token = pin_task_dir(str(tmp_path))  # 缺省库落 tmp——绝不落仓库根
+        try:
+            m.setup()
+            assert captured["uri"] == m.default_tracking_uri()
+        finally:
+            reset_task_dir(token)
 
 
 class TestArtifactShellContract:

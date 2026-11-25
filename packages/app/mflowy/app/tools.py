@@ -219,7 +219,8 @@ def _mlflow_client():
 
 
 def _tracking_client(tracking_uri: str | None):
-    """观察面 client 解析：缺省 = 机器默认库（全局 _mlflow_client）；给定 = 逐调用
+    """观察面 client 解析：缺省 = 默认追踪库（任务目录下的 mlflow.db，未绑定 task_dir 时为
+    当前工作目录——#268；全局 _mlflow_client）；给定 = 逐调用
     构造（零全局态，#159 §4），并推导工件根改写（sqlite 库文件所在目录）。"""
     if tracking_uri is None:
         return _mlflow_client(), None

@@ -187,8 +187,9 @@ def application_face(provider, tmp: str, sid: str, sessions_root: str) -> None:
 
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="mflowy_bench_")
-    # sqlite 隔离库（file store 已进 mlflow 维护模式；默认 ~/.mflowy/mlflow.db 是机器级共享
-    # 路径，任何其他环境写入都会毒化——P2 教训）。已设 MLFLOW_TRACKING_URI 则尊重
+    # sqlite 隔离库（file store 已进 mlflow 维护模式）。默认库是任务目录下的 mlflow.db
+    # （未绑定 task_dir 时为工作目录，#268）——从仓库根跑会把它落进仓库；bench 自带临时库，
+    # 共享库被别的环境写入会毒化（P2 教训）。已设 MLFLOW_TRACKING_URI 则尊重
     os.environ.setdefault("MLFLOW_TRACKING_URI", f"sqlite:///{tmp}/bench.db")
     from mflowy.model.job_provider import get_job_provider
 
