@@ -78,7 +78,7 @@ def _min_params(op: str, py_script: str) -> dict:
 @pytest.mark.parametrize("op", VOCAB, ids=str)
 def test_clean_op_runs_with_min_params_returns_new_df(op, py_script):
     """词表成员冒烟：最小合法参数跑通 + 新 df + 输入不变（INV-6）+ 参数面闭包。"""
-    node = get_node(f"clean__{op}")
+    node = get_node(f"clean__{op}").node
     params = _min_params(op, py_script)
 
     # 参数面闭包：冻结面必填字段（默认位 = Ellipsis）⊆ 夹具参数（新必填参数即红）

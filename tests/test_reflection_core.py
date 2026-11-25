@@ -9,7 +9,8 @@
   ``return_hint`` / ``param_fields``）≡ 查询期活反射；第四面 fields 与 model 域
   第四面（param_fields）消费面 family_param_defaults 的等价断言（#141 已落地）
 
-测试侧反射是观察者（钉签名契约），不在收敛面内；缺 extra 的目录项降级跳过（M6 语义）。
+测试侧反射是观察者（钉签名契约），不在收敛面。内置节点一律读得到条目（#261/#270：模块级零重栈导入，
+不再有靠 import 失败降级的）——对账用例装载失败即红，不 skip（静默跳过 = 假绿，同收集面守卫先例）。
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pathlib
 from typing import Annotated, get_origin, get_type_hints
 
 import pytest
-from mflowy.driver.discover import GROUPS, discover, get_edge, get_node
+from mflowy.driver.discover import GROUPS, Resolved, discover, get_edge, get_node
 from mflowy.driver.reflect import non_annotated_params
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -186,10 +187,8 @@ def test_builtin_catalog_nonempty():
 
 
 def _load(loader, key: str):
-    try:
-        return loader(key)
-    except ImportError as e:  # 缺 extra 的目录项降级跳过（M6：词表降级语义一致）
-        pytest.skip(f"{key} 装载降级（{e}）")
+    resolved = loader(key)  # 内置节点一律读得到条目（#261/#270）——装载失败或可用性回调抛错即红，不 skip
+    return resolved.node if isinstance(resolved, Resolved) else resolved  # 节点解析面返回二元组（#261）
 
 
 def _assert_core_matches(entry) -> None:

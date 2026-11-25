@@ -104,7 +104,9 @@ def make_machinery(fn, model_cls_of, fixed: dict | None = None, seed_key: str = 
 
     fixed = dict(fixed or {})
     sig_defaults = {
-        k: v for k, v in family_param_defaults(get_node(node_key("model", fn.__name__))).items() if k not in set(skip)
+        k: v
+        for k, v in family_param_defaults(get_node(node_key("model", fn.__name__)).node).items()
+        if k not in set(skip)
     }
 
     def machinery(task, x_preprocessors=None, seed=None, **overrides):

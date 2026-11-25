@@ -92,7 +92,7 @@ def family_face(family: str) -> dict:
     from mflowy.driver.discover import get_node
     from mflowy.model.model.utils import family_param_defaults
 
-    return family_param_defaults(get_node(node_key("model", family)))
+    return family_param_defaults(get_node(node_key("model", family)).node)
 
 
 def family_space_dims(family: str) -> frozenset[str]:
@@ -107,7 +107,7 @@ def family_space_dims(family: str) -> frozenset[str]:
     from mflowy.model.model.study import ContinuousSpace, DiscreteSpace
 
     spaces = (ContinuousSpace, DiscreteSpace)
-    entry = get_node(node_key("model", family))
+    entry = get_node(node_key("model", family)).node
     out: set[str] = set()
     for name, (annotation, _default) in entry.param_fields.items():
         ann = typing.get_args(annotation)[0] if typing.get_origin(annotation) is typing.Annotated else annotation
@@ -161,10 +161,10 @@ def build_ct(cat_encoder: str, num_scaler: str, spec: tuple[pd.DataFrame, pd.Dat
     kw = {"target": spec[1].columns[0]}
     triples = []
     if cat_encoder in FE_CAT_NODES:
-        fn = get_node(node_key("x_transformer", FE_CAT_NODES[cat_encoder])).fn
+        fn = get_node(node_key("x_transformer", FE_CAT_NODES[cat_encoder])).node.fn
         triples.append(fn(x_y=spec, **kw))
     if num_scaler in FE_NUM_NODES:
-        fn = get_node(node_key("x_transformer", FE_NUM_NODES[num_scaler])).fn
+        fn = get_node(node_key("x_transformer", FE_NUM_NODES[num_scaler])).node.fn
         triples.append(fn(x_y=spec, **kw))
     triples = [t for t in triples if len(t) == 3 and len(t[2]) > 0]
     return build_preprocessors(triples)

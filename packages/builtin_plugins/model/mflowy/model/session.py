@@ -1266,7 +1266,7 @@ def _statistics_tail(m: dict, run_id: str, artifact: str) -> dict:
     src_df = (
         pd.read_parquet(m["source_file"]) if m["source_file"].endswith(".parquet") else pd.read_csv(m["source_file"])
     )
-    fn = get_node(node_key("model", "statistics")).fn
+    fn = get_node(node_key("model", "statistics")).node.fn
     import mlflow
 
     # resume 跨实验 run 前对齐 fluent 活动实验（ensure_experiment 的 set_experiment

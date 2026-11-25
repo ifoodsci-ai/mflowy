@@ -20,6 +20,10 @@ adapter（``EntryPointCatalog``），是目录消费的唯一姿势。解析三�
 热更新赌注收窄：卸载/后组覆盖的即时可见让渡（暖命中驻留——进程内中途卸载或
 覆盖包比安装更罕见）。
 
+可用性在解析点求值（#261）：``get_node`` 返回 ``Resolved(node, reason)``——条目到手
+即调 ``Node.available``，原因原样透传（None = 可用）。不可用节点照常解析（注册不跳过），
+拒绝归消费方：Builder 编译期收集抛 ``NodeUnavailable``、词表如实标注。
+
 词表 miss 类型化：``CatalogMiss`` ⊂ ModuleNotFoundError =「能力没装」，与 ``ep.load()``
 的导入失败（裸 ModuleNotFoundError =「装了但导不进」）按类型二分——探针
 （``find_edge``）据此 miss 返 None 而不吞导入失败。``DeclarationMismatch`` ⊂
@@ -29,12 +33,14 @@ ValueError =「声明与注册不自洽」（③ load 后按键 miss）——词
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from importlib.metadata import EntryPoint, entry_points
+from typing import NamedTuple
 
 from .config import node_key, split_node_key
 from .edge import EDGE_REGISTRY, Edge
-from .node import NODE_REGISTRY, Node
+from .node import NODE_REGISTRY, Node, UnavailableReason
 
 logger = logging.getLogger(__name__)
 
@@ -204,11 +210,41 @@ def _checked[T: (Node, Edge)](ep: EntryPoint, key: str, kind: str, registry: dic
     return entry
 
 
-def _load_node(key: str) -> Node:
-    """三步解析（#137/#140）：①注册表暖命中 → ②目录查表（miss 语义不变）→ ③加载后按同一键查注册表。"""
-    if (warm := NODE_REGISTRY.get(key)) is not None:
-        return warm
-    return _checked(_resolve(key), key, "node", NODE_REGISTRY)
+class Resolved(NamedTuple):
+    """节点解析结果（#261）：注册表条目 + 解析点求值的可用性原因（None = 可用）。
+    ``reason`` 原样透传 ``Node.available`` 的返回（str / Exception），按次现算不缓存。"""
+
+    node: Node
+    reason: UnavailableReason | None
+
+
+_FROM_CALLBACK = "_mflowy_raised_by_available_callback"  # 来源标记：异常实例上的属性名
+
+
+def _availability(node: Node) -> UnavailableReason | None:
+    """解析点求值可用性（#261 裁定 2）：回调自身抛出的异常**原样上抛**——同一对象、同一类型，
+    导入类也不例外。只在异常实例上打来源标记（``raised_by_available_callback``）：消费方的
+    「import 失败 → 降级条目」分支据此认出它并放行，不把回调的报错吞成降级。"""
+    try:
+        return node.available()
+    except BaseException as e:
+        with contextlib.suppress(Exception):  # 极端：异常对象拒绝设属性——宁可少一个标记，不让标记盖掉原异常
+            setattr(e, _FROM_CALLBACK, True)
+        raise
+
+
+def raised_by_available_callback(e: BaseException) -> bool:
+    """异常是否出自节点的可用性回调（而非条目装载 / 词表 miss）——降级分支据此原样放行。"""
+    return getattr(e, _FROM_CALLBACK, False) is True
+
+
+def _load_node(key: str) -> Resolved:
+    """三步解析（#137/#140）：①注册表暖命中 → ②目录查表（miss 语义不变）→ ③加载后按同一键查注册表。
+    条目到手后求值可用性（#261）——不可用节点照常解析出条目，拒绝归消费方。"""
+    node = NODE_REGISTRY.get(key)  # ①注册表暖命中；miss → ②目录查表 + ③加载后按同一键查注册表
+    if node is None:
+        node = _checked(_resolve(key), key, "node", NODE_REGISTRY)
+    return Resolved(node, _availability(node))
 
 
 def _load_edge(key: str) -> Edge:
@@ -223,8 +259,8 @@ class EntryPointCatalog:
     miss 抛 CatalogMiss 带 Available 列表；目录面保持现算（安装即时可见），卸载/后组
     覆盖即时可见让渡于暖驻留。"""
 
-    def node(self, key: str) -> Node:
-        """节点目录访问：返回注册表 Node（调度面；原函数 = ``entry.fn``，#137 raw 面退役）。"""
+    def node(self, key: str) -> Resolved:
+        """节点目录访问：``(注册表 Node, 可用性原因)``（调度面；原函数 = ``entry.node.fn``，#137 raw 面退役）。"""
         return _load_node(key)
 
     def edge(self, edge_name: str) -> Edge:
@@ -264,8 +300,9 @@ def _grouped() -> dict[str, list[str]]:
 # ========== 门面（唯一 adapter 的便捷委托，目录消费的唯一姿势） ==========
 
 
-def get_node(key: str) -> Node:
-    """严格版：目录入口（查询键 = node_key）→ 注册表 Node。miss → CatalogMiss + available 列表"""
+def get_node(key: str) -> Resolved:
+    """严格版：目录入口（查询键 = node_key）→ ``(注册表 Node, 可用性原因)``。
+    miss → CatalogMiss + available 列表；不可用节点照常返回，``reason`` 非 None（#261）。"""
     return _DEFAULT_CATALOG.node(key)
 
 

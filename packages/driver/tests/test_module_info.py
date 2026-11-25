@@ -6,16 +6,21 @@ UpstreamMeta（via 标注边途经消费；name==via 的边自指条目过滤—
 """
 
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, cast
 
 import pytest
 from mflowy.driver.context import UpstreamMeta
-from mflowy.driver.discover import CatalogMiss
+from mflowy.driver.discover import CatalogMiss, Resolved
 from mflowy.driver.edge import edge
 from mflowy.driver.module import NodeEntry, get_node_info, list_nodes
-from mflowy.driver.node import node
+from mflowy.driver.node import Node, node
 from mflowy.driver.reflect import upstream_params
 from pydantic import Field
+
+
+def _entry(fn) -> Node:
+    """条目替身：冻结核面同源派生（裸桩结构上不满足 Node 协议——cast 标明替身身份）。"""
+    return cast("Node", SimpleNamespace(fn=fn, upstreams_schema=upstream_params(fn)))
 
 
 @node()
@@ -198,9 +203,7 @@ def test_list_nodes_degrades_bare_name_on_missing_extra(monkeypatch):
         def node(self, key):
             if "plotly_thing" in key:
                 raise ImportError("No module named 'plotly'")
-            return SimpleNamespace(
-                fn=_ok_node, upstreams_schema=upstream_params(_ok_node)
-            )  # 条目替身：冻结核面同源派生
+            return Resolved(_entry(_ok_node), None)  # 条目替身：冻结核面同源派生
 
         def find_edge(self, name):
             return None  # 无边函数——直连形态
@@ -227,7 +230,7 @@ def test_list_nodes_degrades_on_edge_import_failure(monkeypatch):
             return {"model": ["final_eval"]}
 
         def node(self, key):
-            return SimpleNamespace(fn=_node_w_edge, upstreams_schema=upstream_params(_node_w_edge))  # 节点本体可导入
+            return Resolved(_entry(_node_w_edge), None)  # 节点本体可导入
 
         def find_edge(self, name):
             raise ImportError("No module named 'sklearn'")  # 边函数住缺依赖模块
@@ -257,9 +260,7 @@ def test_list_nodes_degrades_on_declaration_mismatch(monkeypatch):
                 raise DeclarationMismatch(
                     "entry point mflowy.builtin_plugins:load.bad_decl 声明与注册不一致：加载后注册表无 node 键 'load__bad_decl'"
                 )
-            return SimpleNamespace(
-                fn=_ok_node, upstreams_schema=upstream_params(_ok_node)
-            )  # 条目替身：冻结核面同源派生
+            return Resolved(_entry(_ok_node), None)  # 条目替身：冻结核面同源派生
 
         def find_edge(self, name):
             return None
@@ -294,7 +295,7 @@ def test_list_nodes_miss_during_enumeration_propagates(monkeypatch):
         def node(self, key):
             if key == "load__ghost":
                 raise CatalogMiss("load", "ghost", ["ok"])  # 枚举期目录变更：表里有名、目录已 miss
-            return SimpleNamespace(fn=_ok_node, upstreams_schema=upstream_params(_ok_node))
+            return Resolved(_entry(_ok_node), None)
 
         def find_edge(self, name):
             return None

@@ -61,7 +61,7 @@ def _ns_info(table: dict, ns: str) -> NamespaceNodesInfo:
     nodes = []
     for node in sorted(table[ns]):
         try:
-            entry = get_node(node_key(ns, node))
+            entry = get_node(node_key(ns, node)).node
             # _upstream_metas 同在守卫区：其边探针 find_edge 的 ep.load() 同样可能撞缺 extra / 声明不一致
             metas = _upstream_metas(entry)
         except CatalogMiss:
@@ -96,7 +96,7 @@ def get_node_info(namespace: str, node_name: str) -> NodeInfo:
     内部组 node_key 查目录——词表边界翻译。schema 取注册表 ``Node.param_schema``
     （装饰期自签名派生，#126——派生逻辑单源居 reflect 工具包，#138）。
     """
-    entry = get_node(node_key(namespace, node_name))
+    entry = get_node(node_key(namespace, node_name)).node
     fn = entry.fn
     doc = fn.__doc__
     return NodeInfo(

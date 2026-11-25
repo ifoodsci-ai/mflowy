@@ -172,7 +172,7 @@ def get_node_info(
     - 校对参数拼写、类型、默认值
     - 当前环境缺 extra 依赖时返回 available=false 与所需 extra（参数详情不可得）
     """
-    from mflowy.driver.discover import CatalogMiss
+    from mflowy.driver.discover import CatalogMiss, raised_by_available_callback
     from mflowy.driver.module import get_node_info as _get
 
     requires = _requires(namespace, node_name)
@@ -181,6 +181,8 @@ def get_node_info(
     except CatalogMiss:
         raise  # 词表 miss（节点名打错）：带 Available 列表原音透传，不是「缺 extra」
     except ImportError as e:
+        if raised_by_available_callback(e):
+            raise  # 回调自身的报错原样上抛（#261 裁定 2）——不冒充「节点不可用」
         if requires is None:
             raise  # 与 extra 无关的导入失败，维持原报错
         return {

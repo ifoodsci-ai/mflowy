@@ -250,7 +250,7 @@ class Context:
         if self._handler is None:
             from .discover import get_node  # 惰性：词表兜底首查才拉目录（装饰路径零 discover，#132）
 
-            self._handler = get_node(self.conf.node_key)
+            self._handler = get_node(self.conf.node_key).node
         return self._handler
 
     @property

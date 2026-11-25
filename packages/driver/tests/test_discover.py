@@ -38,16 +38,17 @@ class TestCatalog:
         for step in _STEPS:
             assert step in all_modules, f"{step} has no registered modules"
             module = all_modules[step][0]
-            assert get_node(f"{step}__{module}" if step else module) is not None, f"{step}.{module} node not found"
+            assert get_node(f"{step}__{module}" if step else module).node is not None, f"{step}.{module} node not found"
 
     def test_all_plugins_resolve_to_callable_chain(self):
-        """目录中全部插件可解析为可调用调度链/边工厂（缺 extra 的环境会在此暴露）"""
+        """目录中全部插件可解析为可调用调度链/边工厂——读不到条目的坏声明/模块级缺依赖在此暴露；
+        重栈惰性导入的节点靠 available_callback 声明可用性（#261），这里照常解析"""
         for step, modules in list_all().items():
             module = modules[0]
             if step == "edges":
                 assert callable(get_edge(module).fn), f"edges.{module} fn 不可调"
             else:
-                h = get_node(f"{step}__{module}" if step else module)
+                h = get_node(f"{step}__{module}" if step else module).node
                 assert callable(h.fn) and callable(h.run), f"{step}.{module} 契约不完整（fn/run，#126 条目面）"
 
     def test_metadata_queries_zero_import(self):
@@ -196,7 +197,7 @@ class TestWarmPath:
             return x
 
         self._kill_discovery(monkeypatch)
-        assert get_node("load___warm_probe").fn is _warm_probe
+        assert get_node("load___warm_probe").node.fn is _warm_probe
         assert get_edge("_warm_edge").fn is _warm_edge  # 边同构（EDGE_REGISTRY 暖路径）
 
     def test_cold_then_warm_identity_roundtrip(self, monkeypatch):
@@ -205,7 +206,80 @@ class TestWarmPath:
             pytest.skip("无插件安装（driver-only 环境），真插件冷暖往返不适用")
         first = get_node("x_y")  # priming：冷解析（目录现算 + 加载 + 注册表查表）
         self._kill_discovery(monkeypatch)
-        assert get_node("x_y") is first  # 暖命中 = 首载条目（dict 直取，不再现算）
+        assert get_node("x_y").node is first.node  # 暖命中 = 首载条目（dict 直取，不再现算）
+
+
+class TestResolvedPair:
+    """#261：get_node 在解析点求值可用性，返回 (node, reason)——reason 原样透传回调结果、
+    不可用节点照常解析出条目（注册不跳过，拒绝归消费方）。"""
+
+    def test_available_node_resolves_with_none_reason(self):
+        @node(namespace="load")
+        def _pair_ok(**kw):
+            return "ok"
+
+        resolved = get_node("load___pair_ok")
+        assert resolved.node.fn is _pair_ok
+        assert resolved.reason is None
+
+    def test_unavailable_node_resolves_with_verbatim_reason(self):
+        missing = ModuleNotFoundError("No module named 'spark'", name="spark")
+
+        @node(namespace="load", available_callback=lambda: missing)
+        def _pair_no(**kw):
+            return "ok"
+
+        resolved = get_node("load___pair_no")
+        assert resolved.node.fn is _pair_no
+        assert resolved.reason is missing
+
+    def test_reason_is_evaluated_per_resolution_not_frozen(self):
+        """环境态按读取现算：进程内可用性翻转，下一次解析即反映（不缓存首读结果）。"""
+        flag = {"on": False}
+
+        @node(namespace="load", available_callback=lambda: "缺 spark" if flag["on"] else None)
+        def _pair_flip(**kw):
+            return "ok"
+
+        assert get_node("load___pair_flip").reason is None
+        flag["on"] = True
+        assert get_node("load___pair_flip").reason == "缺 spark"
+
+    def test_only_none_means_available(self):
+        """契约是「None 表示可用」而非真值：空串原因同样算不可用，原样透传。"""
+
+        @node(namespace="load", available_callback=lambda: "")
+        def _pair_blank(**kw):
+            return "ok"
+
+        assert get_node("load___pair_blank").reason == ""
+
+    def test_callback_raised_exception_propagates_same_object_with_origin(self, fake_entry_points):
+        """#261 裁定 2：回调自身抛出的异常原样上抛——同一对象、同一类型，导入类也不例外；
+        解析点只打来源标记（``raised_by_available_callback``），供「import 失败 → 降级条目」的
+        消费分支认出并放行。词表 miss 与条目装载失败抛的 ImportError 不带该标记。"""
+        boom = ModuleNotFoundError("No module named 'inside_callback'", name="inside_callback")
+
+        def _raise():
+            raise boom
+
+        @node(namespace="load", available_callback=_raise)
+        def _pair_boom(**kw):
+            return "ok"
+
+        with pytest.raises(ModuleNotFoundError) as ei:
+            get_node("load___pair_boom")
+        assert ei.value is boom  # 原样：同一对象，未包装、未换类型
+        assert discover_mod.raised_by_available_callback(ei.value)
+
+        fresh = EntryPointCatalog()
+        with pytest.raises(CatalogMiss) as miss:
+            fresh.node("load___no_such_node_for_origin_probe")
+        assert not discover_mod.raised_by_available_callback(miss.value)  # 词表 miss 不是回调抛的
+        fake_entry_points.append(_ep("load.boom_load", "mflowy.builtin_plugins.nope:fn"))
+        with pytest.raises(ModuleNotFoundError) as load_failure:
+            fresh.node("load__boom_load")
+        assert not discover_mod.raised_by_available_callback(load_failure.value)  # 条目装载失败不带标记
 
 
 class TestCatalogMiss:

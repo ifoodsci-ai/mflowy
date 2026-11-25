@@ -184,7 +184,7 @@ class Builder:
         nodes: list[Context] = []
         for item in items:
             ((key, conf),) = item.items()
-            entry = get_node(key)  # 词表 miss fail-loud（查询键=node_key，零拆装；每节点恰一次）
+            entry = get_node(key).node  # 词表 miss fail-loud（查询键=node_key，零拆装；每节点恰一次）
             nid = f"[{key}]"
             if conf.params:
                 # M1 名集 = 冻结核投影（#138：编译期零活反射，与 node 运行期防线同一 helper）
