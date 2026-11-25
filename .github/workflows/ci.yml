@@ -60,10 +60,11 @@ jobs:
   # ——零本地建模重栈（重栈全进 model 包 [local]）；bo 随 app 硬依赖牵入 optuna
   # （#175 硬依赖，by design——ask 恒本地故 bo 引擎属 CLI 面，torch 仍隔离）。
   # 环境级验证（#261 节点可用性：缺依赖 = 词表可见 + 编译期拒绝，不再靠 import 失败
-  # 降级）：零重栈自证（optuna 除外）+ bo 工具可用 + local 下三族 available=false
-  # （条目可见、bindings 在、原因原生）与 get_node_info 不可用形状 + 引用不可用节点的
-  # DAG 编译期被拒 + 非 local（mock provider）下同三族 available=true、同一份 YAML
-  # 可编译 + mock 受理即返 + CLI 冒烟；全量重栈环境见 test/typecheck 门（--all-extras）
+  # 降级）：零重栈自证（optuna 除外）+ bo 工具可用 + local 下重栈节点 available=false
+  # （XGB/LGBM/CAT/MLP/SHAP 链——条目可见、bindings 在、原因原生）与 get_node_info
+  # 不可用形状 + 引用不可用节点的 DAG 编译期被拒 + 内置节点条目全部可读（#270：
+  # 全词表无 upstream=null）+ 非 local（mock provider）下同重栈节点 available=true、
+  # 同一份 YAML 可编译 + mock 受理即返 + CLI 冒烟；全量重栈环境见 test/typecheck 门（--all-extras）
   thin:
     name: thin (bare install, remote-ready)
     runs-on: ubuntu-latest
@@ -100,7 +101,7 @@ jobs:
           import importlib.util
           import os
 
-          # 瘦装不装重栈：节点经 available_callback 声明可用性（#261）——缺依赖 = 词表可见 +
+          # 瘦装不装重栈：节点经 available_callback 声明可用性（#261/#270）——缺依赖 = 词表可见 +
           # 编译期拒绝。sklearn 经 mlflow 传递随行；optuna 随 bo 硬依赖牵入（#210，by design）。
           for mod in ("lightgbm", "xgboost", "catboost", "shap", "torch"):
               assert importlib.util.find_spec(mod) is None, f"瘦装环境不应装重栈 {mod}"
@@ -112,11 +113,25 @@ jobs:
           STEPS = open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read()
           ns = next(n for n in list_nodes(namespace="model") if n["namespace"] == "model")
           by = {e["name"]: e for e in ns["nodes"]}
-          # 三族（重栈惰性导入）：条目可见、bindings 在、available=false、原因原生
-          for fam, lib in (("XGB", "xgboost"), ("LGBM", "lightgbm"), ("CAT", "catboost")):
-              e = by[f"model__{fam}"]
+          # 重栈节点（模块级零重栈导入）：条目可见、bindings 在、available=false、原因原生
+          # （MLP 查 torch / pytorch_lightning 两件，先缺的 torch 为原因；SHAP 链 = 三个用 shap 的节点）
+          catalog = list_nodes()
+          entries = {e["name"]: e for info in catalog for e in info["nodes"]}
+          for key, lib in (
+              ("model__XGB", "xgboost"),
+              ("model__LGBM", "lightgbm"),
+              ("model__CAT", "catboost"),
+              ("model__MLP", "torch"),
+              ("shap__explanation", "shap"),
+              ("shap__load", "shap"),
+              ("plot__sample_waterfall", "shap"),
+          ):
+              e = entries[key]
               assert isinstance(e["upstream"], list) and e["available"] is False, e
               assert e["reason"] == f"No module named {lib!r}", e
+          # 内置节点全部读得到条目（#270 收口：不再有靠 import 失败降级的）——全词表无 upstream=null
+          unreadable = [name for name, e in entries.items() if e["upstream"] is None]
+          assert not unreadable, f"瘦装下读不到条目的节点：{unreadable}"
           # RF 的模块级依赖只有 sklearn（硬依赖）：不声明回调，恒可用
           assert by["model__RF"]["available"] is True and "reason" not in by["model__RF"], by["model__RF"]
           requires = ns.get("requires", {})
@@ -131,11 +146,32 @@ jobs:
               "reason": "No module named 'xgboost'",
               "requires": "local",
           }, info
+          # 会话面只出可用（#271/#275）：local 下方法清单只剩 RF，缺省候选不指派 baseline；
+          # 点名 XGB 开局即拒并报原生原因
+          import pandas as pd
+
+          from mflowy.model.protocol import CVCard
+          from mflowy.model.registry import modeling_methods, unavailable_methods
+
+          assert sorted(modeling_methods()) == ["RF"], modeling_methods()
+          assert sorted(unavailable_methods()) == ["CAT", "LGBM", "MLP", "XGB"], unavailable_methods()
+          frame = pd.DataFrame({"x": range(30), "y": range(30)})
+          card = CVCard.build(frame, target="y", task="regression", metric="mae", cv=3)
+          assert [(c["method"], c["baseline"]) for c in card.candidates] == [("RF", False)], card.candidates
+          try:
+              CVCard.build(frame, target="y", task="regression", metric="mae", cv=3, candidates=[{"method": "XGB"}])
+          except ValueError as e:
+              assert "No module named 'xgboost'" in str(e), e
+          else:
+              raise AssertionError("点名当前环境不可用的方法须在开局被拒")
           # 引用不可用节点的 DAG 在编译期被拒（禁止执行）
           res = validate_modeling_steps(STEPS)
           assert res["valid"] is False, res
           assert "model__XGB" in res["error"] and "No module named 'xgboost'" in res["error"], res
-          print("瘦装可用性契约成立：XGB/LGBM/CAT 在 local 下不可用（词表可见 + 编译期拒绝），RF 可用；bo 工具在场")
+          print(
+              "瘦装可用性契约成立：XGB/LGBM/CAT/MLP/SHAP 链在 local 下不可用（词表可见 + 编译期拒绝），"
+              "RF 可用，内置节点条目全部可读；bo 工具在场"
+          )
           PY
       - name: remote 提交路径（mock provider 受理——零重栈提交自证）
         run: |
@@ -160,16 +196,25 @@ jobs:
 
                   return JobOutcome.submitted(job_id="mock-job", platform_experiment_id="mock-exp")
           PY
-          # 两态之二（#261）：非 local 下同三族 available=true、schema 完整，同一份 YAML 可编译
+          # 两态之二（#261）：非 local 下同重栈节点 available=true、schema 完整，同一份 YAML 可编译
           MFLOWY_JOB_PROVIDER=mock_provider:MockProvider PYTHONPATH="$RUNNER_TEMP/mockprov" uv run python - <<'PY'
           import os
 
-          from mflowy.app.tools import get_node_info
+          from mflowy.app.tools import get_node_info, list_nodes
           from mflowy.model.tools import validate_modeling_steps
 
           info = get_node_info("model", "XGB")
           assert info["available"] is True and "reason" not in info, info
           assert "n_estimators" in info["parameters_schema"]["properties"], info
+          # MLP 与 SHAP 链同态（#270）：available=true、不出 reason，MLP schema 完整
+          entries = {e["name"]: e for info in list_nodes() for e in info["nodes"]}
+          for key in ("model__MLP", "shap__explanation", "shap__load", "plot__sample_waterfall"):
+              assert entries[key]["available"] is True and "reason" not in entries[key], entries[key]
+          assert "hidden_dims" in get_node_info("model", "MLP")["parameters_schema"]["properties"]
+          # 会话面随之放开（#271）：方法清单五个内置方法全含
+          from mflowy.model.registry import modeling_methods
+
+          assert sorted(modeling_methods()) == ["CAT", "LGBM", "MLP", "RF", "XGB"], modeling_methods()
           res = validate_modeling_steps(open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read())
           assert res["valid"] is True, res
           PY
