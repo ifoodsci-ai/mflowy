@@ -92,15 +92,19 @@ def _requires(namespace: str, node_name: str) -> str | None:
 def sessions_gc(
     root: Annotated[
         str | None,
-        Field(description="显式会话根目录（跨锚回收旧根时指定；缺省扫当前任务锚 anchor/*_sessions——无锚落 ~/.mflowy）"),
+        Field(
+            description="显式会话根目录（跨锚回收旧根时指定；缺省扫当前任务锚 anchor/*_sessions——未绑定 task_dir 时落工作目录）"
+        ),
     ] = None,
-    ttl_days: Annotated[int, Field(description="过期天数（mtime 锚 manifest.json；缺省 30）")] = 30,
+    ttl_days: Annotated[
+        int, Field(description="过期天数（mtime 锚 observation.json，缺失时回退 manifest.json；缺省 30）")
+    ] = 30,
     dry_run: Annotated[bool, Field(description="只列不删（缺省 True——agent 手里的删除工具安全缺省）")] = True,
 ) -> dict:
     """回收 POMDP 会话目录（clean/modeling 会话共用的生命周期基座；状态无关，按龄清理）。
 
     缺省扫描面 = 当前任务锚下 ``*_sessions``（#207：会话根跟 task_dir 走，回收
-    面同锚；无锚直接 import 落 ~/.mflowy——与旧扫描路径逐字相同）。
+    面同锚；未绑定 task_dir 时落工作目录，#268）。
 
     何时使用 sessions_gc：
     - 回收泄漏的弃置会话（活/死/损坏一律按 mtime 龄期，不读 manifest 内容）

@@ -1,9 +1,10 @@
-"""会话根锚定链契约（#207/#208）：task_dir 锚 > 缺省 ~/.mflowy；env 退役（BREAKING）。
+"""会话根锚定链契约（#207/#208）：task_dir 锚 > 缺省工作目录；env 退役（BREAKING）。
 
 三钉（#208）：①锚定（MFLOWY_TASK_DIR 钉住 / 锚参数推导——同 ContextVar 绑定机制）
-时会话落 ``<anchor>/clean_sessions``；②无锚（直接 import）落
-``~/.mflowy/clean_sessions``（旧缺省路径逐字相同）；③旧会话按绝对路径
-``POMDPSession.open`` 仍可达（零迁移零回退——session_id 发现限当前锚定语境）。
+时会话落 ``<anchor>/clean_sessions``；②无锚（直接 import）落工作目录下的
+``clean_sessions``（#268：会话是业务工件，兜底是 ``mflowy_workspace()`` 而非
+``~/.mflowy``）；③旧会话按绝对路径 ``POMDPSession.open`` 仍可达（零迁移零回退——
+session_id 发现限当前锚定语境）。
 """
 
 from pathlib import Path
@@ -46,17 +47,16 @@ class TestAnchorChain:
         finally:
             reset_task_dir(token)
 
-    def test_no_anchor_falls_back_to_home_default(self, tmp_path, monkeypatch, no_anchor):
-        """②无锚（直接 import）落 ~/.mflowy/clean_sessions——旧缺省路径逐字相同。"""
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        assert cs._root() == tmp_path / ".mflowy" / "clean_sessions"
+    def test_no_anchor_falls_back_to_workspace(self, tmp_path, monkeypatch, no_anchor):
+        """②无锚（直接 import）落工作目录下的 clean_sessions。"""
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        monkeypatch.chdir(workspace)
+        assert cs._root() == workspace / "clean_sessions"
         observation_json, s = CleaningSession().load_or_start(
             file_path=_csv(tmp_path), prior=CARD, max_steps=3
         )  # 端到端钉
-        assert (
-            Path(observation_json).is_file()
-            and Path(observation_json).parent.parent == tmp_path / ".mflowy" / "clean_sessions"
-        )
+        assert Path(observation_json).is_file() and Path(observation_json).parent.parent == workspace / "clean_sessions"
 
     def test_old_session_reachable_by_absolute_path(self, tmp_path, no_anchor):
         """③旧会话绝对路径直开跨锚仍可达（#226 ②：绝对寻址有意锚无关）；
@@ -78,5 +78,5 @@ class TestAnchorChain:
     def test_env_override_retired(self, tmp_path, monkeypatch, no_anchor):
         """env MFLOWY_CLEAN_SESSIONS 已退役（#207 BREAKING）——设值不再生效。"""
         monkeypatch.setenv("MFLOWY_CLEAN_SESSIONS", str(tmp_path / "elsewhere"))
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        assert cs._root() == tmp_path / ".mflowy" / "clean_sessions"
+        monkeypatch.chdir(tmp_path)
+        assert cs._root() == tmp_path / "clean_sessions"

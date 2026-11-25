@@ -15,6 +15,9 @@ superpowers
 *.log
 catboost_info
 lightning_logs
+# 会话根随任务锚落位（#268：未绑定 task_dir 时锚 = 工作目录）——从仓库里直接跑会在锚下出现
+clean_sessions
+modeling_sessions
 .coverage
 coverage.xml
 
