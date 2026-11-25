@@ -11,7 +11,7 @@ import pandas as pd
 import pytorch_lightning as pl
 import torch
 from mflowy.utils.constants import RANDOM_STATE
-from mflowy.utils.path import task_dir
+from mflowy.utils.path import task_anchor
 from pytorch_lightning.callbacks import EarlyStopping
 from sklearn.base import BaseEstimator
 from torch import nn
@@ -29,11 +29,8 @@ from .utils import as_y_frame, validate_input
 
 
 def _lightning_root() -> Path:
-    """lightning 落盘锚（M10）：任务目录优先，兜底 ``~/.mflowy``——仓库根/包根零运行产物。"""
-    try:
-        return task_dir() / "lightning_logs"
-    except ValueError:  # 任务目录未设（直跑/测试场景）——兜底用户级目录，绝不落 cwd
-        return Path.home() / ".mflowy" / "lightning_logs"
+    """lightning 落盘锚（M10）：跟随任务锚——task_dir 已设锚其下，未设落工作目录（#268）。"""
+    return task_anchor() / "lightning_logs"
 
 
 logger = logging.getLogger(__name__)

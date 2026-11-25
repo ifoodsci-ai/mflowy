@@ -18,6 +18,18 @@ from mflowy.model.model._mlp import MLPEstimator
 from mflowy.model.model.types import TASKTYPE
 
 
+@pytest.fixture(autouse=True)
+def _task_dir_bound_to_tmp(tmp_path):
+    """把任务锚钉到 tmp：真实训练把 lightning 日志落到任务锚下，未绑定时落工作目录（#268）——
+    从仓库根跑这个文件，仓库根下就会长出 lightning_logs/。显式测「未绑定」的用例自己置空
+    ContextVar，不受这个夹具影响。"""
+    from mflowy.utils.path import pin_task_dir, reset_task_dir
+
+    token = pin_task_dir(str(tmp_path))
+    yield tmp_path
+    reset_task_dir(token)
+
+
 def _tail_one_data(n: int = 33):
     """n % batch_size == 1 的回归数据（33 % 16 = 1）——尾批恰好 1 条。"""
     rng = np.random.default_rng(42)
@@ -50,13 +62,14 @@ def test_build_loader_drop_last_contract():
     assert len(small) == 1  # 全量不足一批：守卫生效，唯一批保留
 
 
-def test_lightning_root_never_falls_to_cwd(tmp_path, monkeypatch):
-    """M10 落盘锚：任务目录已设 → 锚其下；未设 → ~/.mflowy 兜底——绝不落 cwd/包根。
+def test_lightning_root_follows_task_anchor(tmp_path, monkeypatch):
+    """M10 落盘锚跟随任务锚：task_dir 已设 → 锚其下；未设 → 工作目录（#268：业务
+    输出路径的兜底不再落 ~/.mflowy）。
 
-    未设态经 monkeypatch 模拟（raise ValueError）——套件内其他用例可能遗留
-    task_dir ContextVar（resolve_data_ref 设计上 set 不 reset），真实未设态不可依赖。"""
+    未设态经 ContextVar 显式置空模拟——套件内其他用例可能遗留 task_dir 绑定
+    （resolve_data_ref 设计上 set 不 reset），真实未设态不可依赖。"""
     from mflowy.model.model import _mlp
-    from mflowy.utils.path import reset_task_dir, set_task_dir
+    from mflowy.utils.path import _TaskDir, reset_task_dir, set_task_dir
 
     token = set_task_dir(tmp_path / "input.csv")
     try:
@@ -64,9 +77,9 @@ def test_lightning_root_never_falls_to_cwd(tmp_path, monkeypatch):
     finally:
         reset_task_dir(token)
 
-    def _unset():
-        raise ValueError("任务目录未设")
-
-    monkeypatch.setattr(_mlp, "task_dir", _unset)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert _mlp._lightning_root() == tmp_path / ".mflowy" / "lightning_logs"
+    monkeypatch.chdir(tmp_path)
+    token = _TaskDir.set(None)
+    try:
+        assert _mlp._lightning_root() == tmp_path.resolve() / "lightning_logs"
+    finally:
+        _TaskDir.reset(token)
