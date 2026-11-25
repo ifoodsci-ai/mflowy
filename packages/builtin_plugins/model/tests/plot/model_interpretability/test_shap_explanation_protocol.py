@@ -49,3 +49,12 @@ def test_producer_and_consumer_share_one_annotation(producer, consumer):
     (edge, *rest) = [e.hint for e in get_node(consumer).node.upstreams_schema if e.name == "shap"]
     assert returns is ShapExplanation and edge is ShapExplanation and not rest, (producer, consumer)
     verify_output_hint(f"{consumer}.shap", edge, returns)  # 不兼容才抛
+
+
+def test_third_party_concrete_annotation_is_refused_with_protocol_guidance():
+    """#270 的 BREAKING 面：SHAP 链的声明类型是协议——第三方节点若仍注解具体类
+    ``shap.Explanation``，接内置生产方即编译期类型不兼容；报错须指明协议这一侧。"""
+    with pytest.raises(TypeError, match="不兼容") as rejected:
+        verify_output_hint("third_party.shap", shap.Explanation, ShapExplanation)
+    message = str(rejected.value)
+    assert "ShapExplanation" in message and "协议" in message

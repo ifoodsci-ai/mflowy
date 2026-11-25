@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### MLP 与 SHAP 链惰性化并挂可用性回调（#270，refactor）
+
+伞票 #261 的核心 2。MLP 与 SHAP 链此前在模块级 import 重栈（torch / shap），瘦装下
+`ep.load()` 在装饰器执行之前就 ImportError——#269 的可用性回调没有机会运行，词表条目
+只剩「读不到条目」的降级形状。本票把它们惰性化到「依赖缺失时 import 不报错」并挂上回调：
+内置节点不再有靠 import 失败降级的。
+
+- **MLP**：超参词表 `ACTIVATION` / `OPTIMIZER` 迁 `model/types.py`（纯枚举面），`mlp` 节点
+  模块改从 `.types` 取词表、不再顶层引 torch 实现件 `_neural_network`；`_neural_network`
+  原地再导出——旧 pickle 按原模块路径引用枚举，旧产物照常可加载（同一对象，非副本）
+- **SHAP 链**：`shap/contract.py` 定义 `ShapExplanation`（`@runtime_checkable` Protocol，
+  成员 `values` / `data` / `feature_names`）——生产方（explanation / load 的返回注解）、消费方
+  （shap_summary / shap_dependence / sample_waterfall 的 `shap` 边注解）与契约函数共用同一
+  对象，编译期类型门照常；契约模块与五个节点模块全部零模块级 `import shap`，节点体内的
+  shap 调用改函数内导入
+- **挂回调**：`model.MLP` → `check_model_runtime_available("torch", "pytorch_lightning")`；
+  `shap.explanation` / `shap.load` / `plot.sample_waterfall` → `check_model_runtime_available("shap")`。
+  `plot.shap_summary` / `plot.shap_dependence` 运行期不调 shap，不声明
+- **词表变化**：瘦装 + local 下这四个节点的条目从 `upstream=null`（import 失败）变为 bindings
+  在、`available=false`、`reason` 原生（`No module named 'torch'` / `'shap'`）；`shap` 边与
+  explanation / load 的 `expect` 渲染串由 `Explanation` 变为 `ShapExplanation`。各节点
+  `param_schema` 逐字节不变
+- **族目录**：瘦装下 `registry.families()` 不再因 import 失败跳过 MLP（五族齐）——候选能否
+  执行归节点可用性（编译期拒绝）；会话面「只出可用」另归 #275
+- **CI 瘦装门**：local 断言扩到 MLP 与三个 SHAP 节点的回调形状，并断言全词表无
+  `upstream=null`；mock provider 态对四个节点对称断言
+- 文档：`log_shap_explanation` 中间件 docstring 改述为事实（文件里并无「缺 extra 跳过 +
+  warning」的降级路径——缺 shap 时上游节点在编译期被拒，中间件不可达）；model README
+  瘦装一节与类型行同步；AGENTS.md「新插件节点」补签名注解的反射核约束
+
 ### ImportError 包装退役（#273，chore·BREAKING）
 
 用户裁定：ImportError 作为原生提示足以，不过度包装。三处存量包装（#217/#218 引入）的共同
@@ -32,7 +62,9 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 
 - **o.actions 只含可执行算子**：`_clean_actions` 经 `get_node` 逐个求值可用性，不可用
   （节点回调报缺依赖）与读不到条目（import 失败 / 坏声明）的 clean 节点不进动作面——
-  它们在 `list-nodes` 里以 `available=false` 可见。此前是纯元数据投影，不判可用性
+  它们在 `list-nodes` 里以 `available=false` 可见；读不到条目的另记一条 warning（不静默
+  消失，同 driver 词表枚举 / model 方法清单的降级姿势）。可用性回调自身抛出的异常（含
+  导入类）原样上抛，不被动作面过滤吞掉（#261 裁定 2）。此前是纯元数据投影，不判可用性
 - `apply` 预检遇不可用节点在吃步之前拒绝（`NodeUnavailable`，#269 已落地）
 - data README「π 可见面 = clean 词表全集」与 data-clean skill 同步改述
 

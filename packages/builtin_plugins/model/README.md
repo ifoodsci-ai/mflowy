@@ -4,9 +4,11 @@ MFlowy 建模域包：建模训练 POMDP 的动作域——x_y / cv / x_transfor
 plot(model_evaluation + model_interpretability)。本地建模重栈（sklearn/lightgbm/xgboost/
 catboost/shap/optuna + torch，[deep] 真合并）住 `[local]` extra（uvx 安装需
 `--index https://download.pytorch.org/whl/cpu`）；瘦装（裸装聚合包，#243 单一安装形态）= 纯远程形态——
-XGB/LGBM/CAT 经 `available_callback` 声明可用性（#261）：local 下 `list-nodes` 条目标
-`available=false`、原因原生（如 `No module named 'xgboost'`）并附 `requires→local`，引用它们的 DAG
-在编译期被拒（含会话 `run_hpo` 渲染的 plan——报 `NodeUnavailable`，同样带原生原因）；执行模式切到
+用到重栈的节点经 `available_callback` 声明可用性（#261/#270）：XGB/LGBM/CAT、MLP（torch / pytorch_lightning）、
+SHAP 链的 shap.explanation / shap.load / plot.sample_waterfall（plot.shap_summary 与 plot.shap_dependence 运行期
+不调 shap，不声明）。节点模块一律模块级零重栈导入（重栈只在节点体内取），瘦装下条目全部读得到：local 下
+`list-nodes` 条目标 `available=false`、原因原生（如 `No module named 'xgboost'`）并附 `requires→local`，引用它们的
+DAG 在编译期被拒（含会话 `run_hpo` 渲染的 plan——报 `NodeUnavailable`，同样带原生原因）；执行模式切到
 remote provider 即可用。缺依赖的错误一律原生、不包装（#273）：该装哪个 extra 由词表条目的 `requires`
 标注说。
 
@@ -28,11 +30,15 @@ findings 是真态的多对一投影——同聚合不同病灶不可分；u_inn
 - 动作族：`model/`（XGB/LGBM/CAT/RF/MLP/loader——全部返回 ModelLoader，组寻址契约单一）、
   `x_transformer/`（编码 ×5 + 数值变换 ×8）、`cv/`（types.py 契约叶子 + split 参数构建 + load 引用加载——契约与节点同族居住）、
   `plot/model_interpretability/shap/`（shap 族：explanation 真算留痕 + load 引用重建——构建/引用分家，
-  契约 = 裸 shap.Explanation + 属性注记，消费方走 `shap` 组边）、
+  产物 = 裸 shap.Explanation + 属性注记，消费方走 `shap` 组边；节点注解写结构契约 `ShapExplanation`——
+  `contract.py` 的 `@runtime_checkable` Protocol，生产方 / 消费方 / 契约函数同一对象，整条链零 shap import，#270；
+  第三方 SHAP 链节点的注解同样写该协议——仍注解 `shap.Explanation` 接内置节点会在编译期报类型不兼容，#270 BREAKING）、
   非归组 `x_y.py`（任务目标划分 + 任务类型推理）/ `model/predict.py`（model 上游边消费，零 run_id 耦合；`search_input` 已随 bo 域真迁移，#175）
 - 共享件：`middlewares/`（log_cv / log_prediction / log_shap_explanation / log_task_evidence——
   副产物统一走中间件落 mlflow 工件）、`plot/`（评估/解释图，主题门面复用 `mflowy.utils.plot`）
-- 类型：`model/types.py`（MetricName / ModelPipeline / ModelLoader；TASKTYPE 再导出自 data）
+- 类型：`model/types.py`（纯枚举面：SubTask / MetricName + MLP 超参词表 ACTIVATION / OPTIMIZER；TASKTYPE 再导出自 data；
+  #270 起词表居此——`mlp` 节点模块顶层 import 它，瘦装零 torch，`_neural_network` 再导出保旧 pickle 路径）、
+  产物契约 `model/artifacts.py`（ModelPipeline / ModelLoader，携 sklearn 基类）
 - 标注：`extras.py`（model/cv/x_transformer/plot 四顶层目录 → `[local]`——目录全标，标注 = 节点不可用时该装的 extra，与条目的 `available`/`reason` 并列下发）；`check_model_runtime_available(*modules)` 产出节点可用性回调（可用 = 依赖就绪，或执行模式不是 local；`find_spec` 探测不加载库，原因原生）
 - 判据：镜像路径有对应测试（`tests/`），`uv sync` 后 `list-nodes` 可见（新模块须重跑 `uv sync`）
 

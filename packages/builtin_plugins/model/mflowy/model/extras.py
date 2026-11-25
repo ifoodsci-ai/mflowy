@@ -20,6 +20,7 @@ def _find_spec(module: str):
     不动 stdlib ``importlib.util.find_spec`` 的全局。"""
     return importlib.util.find_spec(module)
 
+
 _EXTRA_OF_DIR = {
     "model": "local",
     "cv": "local",
@@ -46,9 +47,10 @@ def check_model_runtime_available(*modules: str) -> AvailableCallback:
 
     判定 provider 优先：非 local（remote / 自定义 provider）即可用，不去探测依赖
     （计算在容器或远端完成）。local 下逐个 ``find_spec``——只查可发现性、不加载库；
-    缺哪个返回哪个的**原生** ``ModuleNotFoundError``。provider 解析失败（坏 spec）
-    同样作为原因返回：节点确实不可用。原因不包装，安装哪个 extra 由词表的 ``requires``
-    标注说。
+    缺哪个返回哪个的**原生** ``ModuleNotFoundError``。**执行模式判不了**同样作为原因
+    返回（节点确实不可用；词表查询不因它崩掉）：坏值 / 坏 spec → ``ValueError``，
+    settings.json 在盘但读不了、HOME 定位不了 → ``RuntimeError``（#268）。原因不包装，
+    安装哪个 extra 由词表的 ``requires`` 标注说。其余异常（回调自身的缺陷）原样上抛。
 
     用法：``@node(namespace="model", available_callback=check_model_runtime_available("xgboost"))``
     """
@@ -60,7 +62,7 @@ def check_model_runtime_available(*modules: str) -> AvailableCallback:
         try:
             if not isinstance(get_job_provider(), LocalJobProvider):
                 return None
-        except ValueError as e:  # 坏 spec：格式错 / 模块不可导入 / 类不存在
+        except (ValueError, RuntimeError) as e:  # 执行模式判不了：坏值/坏 spec / settings.json 读不了 / HOME 定位不了
             return e
         for module in modules:
             try:
