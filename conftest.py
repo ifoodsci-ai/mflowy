@@ -376,12 +376,17 @@ def mflowy_cli(tmp_path, tmp_path_factory) -> MflowyCli:
 _REPO_ROOT = Path(__file__).resolve().parent
 
 
+def example_source(task: str) -> Path:
+    """``examples/<task>/<task>.py`` 生成器脚本路径（``examples/`` 非 package）。"""
+    return _REPO_ROOT / "examples" / task / f"{task}.py"
+
+
 def load_example_generator(task: str) -> ModuleType:
-    """按路径加载 ``examples/<task>/<task>.py``（``examples/`` 非 package）——生成器契约钉
-    与 CLI 测试公共件共用的唯一加载器；模块按 task 名登记进 ``sys.modules``。"""
+    """按路径加载 ``examples/<task>/<task>.py``——生成器契约钉与 CLI 测试公共件共用的唯一
+    加载器；模块按 task 名登记进 ``sys.modules``。"""
     import importlib.util
 
-    path = _REPO_ROOT / "examples" / task / f"{task}.py"
+    path = example_source(task)
     spec = importlib.util.spec_from_file_location(task, path)
     assert spec is not None and spec.loader is not None  # 文件存在即非 None；fail-loud 转显式断言
     mod = importlib.util.module_from_spec(spec)
@@ -390,18 +395,36 @@ def load_example_generator(task: str) -> ModuleType:
     return mod
 
 
+def _e2e_source(task: str, name: str, suffix: str) -> Path:
+    """``examples/<task>/e2e/<name><suffix>`` 定位——缺文件 fail-loud 带路径。"""
+    path = _REPO_ROOT / "examples" / task / "e2e" / f"{name}{suffix}"
+    if not path.is_file():
+        raise FileNotFoundError(f"e2e 参数单源件不存在：{path}")
+    return path
+
+
 @pytest.fixture
 def e2e_params() -> Callable[..., dict]:
     """读 ``examples/<task>/e2e/<name>.json``——CLI 测试的参数与 mock 状态单源：``e2e_mock``
-    与 ``e2e`` 两类用例同读同一批文件，不各自内联。缺文件 fail-loud 带路径。"""
+    与 ``e2e`` 两类用例同读同一批文件，不各自内联。"""
 
     def _load(task: str, name: str) -> dict:
-        path = _REPO_ROOT / "examples" / task / "e2e" / f"{name}.json"
-        if not path.is_file():
-            raise FileNotFoundError(f"e2e 参数单源件不存在：{path}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(_e2e_source(task, name, ".json").read_text(encoding="utf-8"))
 
     return _load
+
+
+@pytest.fixture
+def e2e_steps() -> Callable[..., str]:
+    """读 ``examples/<task>/e2e/<name>.yaml`` 文本，``{examples_dir}`` 替换为该任务示例目录的
+    绝对路径——建模步骤片段里的生成器引用须绝对（CLI 每次调用的 cwd 不定）。``root``
+    改寻址根（远程容器片段：同一占位符换容器内路径，片段本体不另存一份）。"""
+
+    def _read(task: str, name: str, *, root: str | None = None) -> str:
+        path = _e2e_source(task, name, ".yaml")
+        return path.read_text(encoding="utf-8").replace("{examples_dir}", root or str(path.parents[1]))
+
+    return _read
 
 
 @pytest.fixture
@@ -418,3 +441,10 @@ def example_data(tmp_path) -> Callable[..., Path]:
         return path
 
     return _land
+
+
+@pytest.fixture(scope="session")
+def example_script() -> Callable[..., Path]:
+    """``examples/<task>/<task>.py`` 生成器脚本路径——片段经 ``{examples_dir}`` 引用的那个文件
+    （文件同步类用例的清单项）。"""
+    return example_source

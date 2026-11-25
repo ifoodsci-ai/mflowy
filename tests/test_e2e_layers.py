@@ -153,6 +153,25 @@ class TestExampleSourceFixtures:
         assert "purity" in frame.columns
         assert int(frame["T3"].isna().sum()) == 31  # 传感器故障缺失随生成器种子确定性复现
 
+    def test_e2e_steps_substitutes_examples_dir(self, e2e_steps):
+        examples_iris = Path(__file__).resolve().parents[1] / "examples" / "iris"
+
+        text = e2e_steps("iris", "modeling_steps")
+
+        assert "{examples_dir}" not in text
+        assert f'source: "{examples_iris / "iris.py"}:load"' in text  # 生成器引用绝对化：CLI 每次调用的 cwd 不定
+
+    def test_e2e_steps_missing_file_fails_loud_with_path(self, e2e_steps):
+        with pytest.raises(FileNotFoundError, match=r"examples/iris/e2e/no_such\.yaml"):
+            e2e_steps("iris", "no_such")
+
+    def test_e2e_steps_root_reroutes_addressing_root(self, e2e_steps, example_script):
+        """远程容器片段 = 同一占位符换寻址根（remote 模块消费——该模块缺省不选入，行为在此钉）。"""
+        text = e2e_steps("iris", "modeling_steps", root="/user-data/uploads")
+
+        assert f'source: "/user-data/uploads/{example_script("iris").name}:load"' in text
+        assert "{examples_dir}" not in text
+
 
 @pytest.mark.e2e
 class TestMflowyCliFixture:
