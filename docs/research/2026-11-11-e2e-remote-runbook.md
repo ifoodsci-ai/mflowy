@@ -93,7 +93,7 @@
 - zip 内容断言（hpo 形态）：`mlflow.db` + `.mlruns/` 树 + run 工件树内 `study.db`（#244 直驻——工件根即居所，dot-dir 活写已退役）
 - 重下载 → 原子替换（内容最新、无旧文件残留、幂等）
 - `get_run(tracking_uri="sqlite:///<target_dir>/{J1}/mlflow.db")` → 查到 J1 模型步 run，**取 run_id 供 S6**；返回工件路径已从 `file:///user-data/workspace/...` 改写为 `<target_dir>/{J1}/...` 本地路径（db 所在目录推导、单参式；不匹配前缀原样透传）
-- `get_experiment`/`get_run` 不传 tracking_uri → 机器默认库，既有行为回归不变
+- `get_experiment`/`get_run` 不传 tracking_uri → 缺省追踪库（任务目录下的 `mlflow.db`，未绑定 task_dir 时为脚本 cwd 的临时目录——#268 起不再是机器级 `~/.mflowy/mlflow.db`；首次查询即建库，Default 实验在）
 
 **负向**：target_dir 不存在 → fail-loud（相对 target_dir 按执行 cwd 解析——#243 收敛，单测锚 `test_route_anchors.py`）。
 

@@ -88,7 +88,8 @@ precommit:
 DIABETES_STEPS = $(abspath examples/diabetes/diabetes.yaml)
 PAYLOAD = uv run python scripts/_e2e_payload.py
 
-# e2e 追踪隔离（一次性冒烟不写机器级默认库 ~/.mflowy/mlflow.db——P2-7 污染教训；
+# e2e 追踪隔离（一次性冒烟不写默认追踪库——#268 起默认库是任务目录/工作目录下的
+# mlflow.db，此前是机器级 ~/.mflowy/mlflow.db；P2-7 污染教训；
 # recipe 以 shell 默认值形式注入，已设 MLFLOW_TRACKING_URI 则尊重）。:= 单次展开
 # （惰性 ?= 会让 $(shell mktemp) 每条 recipe 重新求值 → modeling 与查询各命中各库）
 ifeq ($(origin E2E_TRACKING), undefined)
@@ -149,8 +150,9 @@ e2e-remote-tools:
 # 指标下限）与 e2e-remote（平台契约）；diabetes 全链段已随 #249 裁定退役（覆盖由 bench 承接）
 e2e: e2e-info e2e-statistic e2e-cli
 
-# 启动 MLflow UI
-DB_PATH := $(HOME)/.mflowy/mlflow.db
+# 启动 MLflow UI——看默认追踪库：任务目录（设了 MFLOWY_TASK_DIR 则是它）下的 mlflow.db，
+# 与 CLI 未设 MLFLOW_TRACKING_URI 时的解析一致（#268；此前是机器级 ~/.mflowy/mlflow.db）
+DB_PATH := $(if $(MFLOWY_TASK_DIR),$(MFLOWY_TASK_DIR),$(CURDIR))/mlflow.db
 DB_URI ?= sqlite:///$(DB_PATH)
 ui:
 	uv run mlflow ui --host 0.0.0.0 --backend-store-uri $(DB_URI)

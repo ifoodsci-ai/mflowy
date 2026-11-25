@@ -41,6 +41,7 @@ MFlowy 的 CLI 遥测遵循「**明确同意、数据只发往配置端点（默
 | `true` / `false` | 按键值生效（`false` = 关） |
 | env `on` / `off` | 显式设置即视为操作员授权/拒绝，**无条件优先于** settings.json（只影响本次及后续启动的生效值，不回写文件；K8s/CI 等无交互场景的唯一入口） |
 | `mflowy login` 成功 | **无条件写 `telemetry=true`**（登录即同意） |
+| env 是 `on` / `off` / `ask` 之外的值，或 `telemetry` 值不是布尔，或 settings.json 损坏 | **不上报** + stderr 告警——同意判不了，不替你决定（#268） |
 
 ## 设备密钥
 
@@ -48,8 +49,8 @@ MFlowy 的 CLI 遥测遵循「**明确同意、数据只发往配置端点（默
 
 ## 关闭 / 撤回同意
 
-- 环境变量 `MFLOWY_TELEMETRY=off`（最高优先级，立即生效于下次启动）
-- 或编辑 `~/.mflowy/settings.json`：`{"telemetry": false}` 后重启
+- 环境变量 `MFLOWY_TELEMETRY=off`（最高优先级，下次调用即生效）
+- 或编辑 `~/.mflowy/settings.json`：`{"telemetry": false}`（下次调用即生效——设置文件每次调用现读）
 
 ## 风险边界（务必阅读）
 

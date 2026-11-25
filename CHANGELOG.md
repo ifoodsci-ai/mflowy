@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### BREAKING：settings.json 跨进程租约文件锁 + 读侧 fail-loud——锁层·原子写·用户目录三处单源收敛（#268）
+
+- **默认追踪库按工作目录拆分**：`MLFLOW_TRACKING_URI` 未设时的默认库，从机器级
+  `~/.mflowy/mlflow.db` 变为任务目录下的 `mlflow.db`（未绑定 task_dir 时为当前
+  工作目录），与容器内的 zip 契约同语义。旧库经 `MLFLOW_TRACKING_URI` 或查询工具
+  的 `tracking_uri` 参数指向即可；`make ui` 的库路径随之跟随任务目录（未绑定
+  task_dir 时为当前工作目录）
+- **两个空间、两个单源**：`mflowy_home()`（mflowy 自己的空间 `~/.mflowy`）与
+  `mflowy_workspace()`（当前工作目录，业务工作空间未绑定任务目录时的落点）取代散落的
+  `Path.home() / ".mflowy"` 与 `Path.cwd()`。会话锚、默认追踪库、lightning 日志在未绑定
+  task_dir 时的兜底，从 `~/.mflowy` 改为工作目录；`.gitignore` 跟进会话根目录（`clean_sessions` / `modeling_sessions`）。
+  HOME 被设成空串时 fail-loud（`Path.home()` 此时
+  不报错而返回 `/`）；容器的 `MFLOWY_TASK_DIR` 空串按未设置处理
+- **settings.json 坏文件 fail-loud**：在盘但不可用（坏 JSON / 顶层非对象 /
+  非 UTF-8 / 无权限读）抛 `CorruptSettingsError` 并带路径，`write_key` 拒绝在
+  坏文件上写入（原先会把原内容清空）。文件缺失仍是未配置
+- **settings.json 落盘权限 0600**：`write_key` 写出的文件只给属主读写（此前跟随
+  umask）——里面有遥测同意与执行模式，与同目录的凭据文件同款
+- **同意门与值校验收紧**：`MFLOWY_TELEMETRY` 只认 on / off / ask，settings 的
+  `telemetry` 值只认 bool——其余不上报 + stderr 告警（原先静默落到默认开启）。
+  `job_provider` 值须为非空字符串（`null` 等同未配置）、settings 的 `env` 键须为对象，
+  其余报错并指出文件与键；加载失败的报错指向真正的出处，不再写死 env 名
+- **跨进程文件锁 `lock_file`**（`mflowy.utils.file`）：锁文件 `<目标>.lock`、
+  等待上限 `wait`、租约 `lease`（到期由看门狗替持有方放锁，等待方接管，持有方
+  退出时抛 `LockLeaseExpired`）、续期回柄；`lock_path` 显式给定锁文件路径（会话
+  提交锁的 `.commit.lock` 用它），`filesynchronized` 装饰器。`write_key` 换上它——
+  原线程锁挡不住同机两个进程的读-改-写：两进程各写 150 次的契约用例，换锁前实测
+  只余 96 / 105。
+  凭据锁与会话提交锁委派同一锁层，各自自带的 flock / msvcrt 实现删除；会话
+  提交锁获得租约，`commit_lock()` yield 续期回柄。租约在临界区内过期时：无异常
+  在途则退出抛 `LockLeaseExpired`，有异常在途则原异常照常穿出并带一条 note（CLI 的
+  错误输出随 `Error:` 回显）
+- **原子写引擎**：`write_atomic`——唯一 tmp 名、失败清理、`mode` 权限参数、
+  writer 收 tmp 路径的形态。tmp+rename 的实现收敛到这一处（原 `write_bytes_atomic`
+  固定 tmp 名、失败留残片；流式下载、zip 打包、sqlite 重建、目录换位这类分段落盘
+  不在此列），进程级 `os.umask` 删除
+- **测试**：根 conftest 做会话级 HOME 隔离，真实 `~/.mflowy` 不再被用例触达；
+  同意门测试不再连真实遥测网关
+
 ### 债清理批次二（#254/#255/#257/#258）
 
 - **镜像测试补齐×4（#254）**：numerical_binner / log_prediction / hash_encoder /
