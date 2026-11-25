@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from functools import wraps
+from pathlib import Path
+
+from mflowy.utils.file import DEFAULT_LEASE_SECONDS, DEFAULT_WAIT_SECONDS, lock_file
 
 
 def synchronized(lock=None):
@@ -44,6 +48,31 @@ def synchronized_once(lock=None):
                         result = func(*args, **kwargs)
                         done = True
             return result
+
+        return wrapper
+
+    return decorator
+
+
+def filesynchronized[**P, R](
+    file: Callable[[], str | Path], *, lease: float = DEFAULT_LEASE_SECONDS, wait: float | None = DEFAULT_WAIT_SECONDS
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """``synchronized`` 的文件锁变体：临界区以 ``<file()>.lock`` 跨进程互斥，并带租约。
+
+    CLI 是唯一入口（#243），每次调用一个进程——线程锁防不住同机两个进程的
+    「读、改、写」交错。``file`` 是无参可调用、每次调用现求值：传 Path 会在装饰
+    那一刻定死路径，测试经替换路径函数隔离就盖不住锁。``lease`` / ``wait`` 语义同
+    ``lock_file``：持有超过 ``lease`` 没续期则调用返回之际抛 ``LockLeaseExpired``
+    （被装饰的函数自己抛了异常则原异常穿出、带一条 note）；等锁超过 ``wait`` 抛 ``TimeoutError``。
+    """
+    if not callable(file):
+        raise TypeError("filesynchronized 的 file 须为无参可调用（每次调用现求值路径），收到不可调用对象")
+
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            with lock_file(file(), lease=lease, wait=wait):
+                return func(*args, **kwargs)
 
         return wrapper
 
