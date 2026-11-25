@@ -197,7 +197,9 @@ def get_node_info(
     - 当前环境不可用的节点（缺依赖，且执行模式是 local）只回 available=false、reason
       （原生原因）与所需的 requires——参数详情不出；装好 extra 或切到 remote 再查
 
-    可用节点带 available=true；不可用节点引用进 DAG 会在编译期被拒。
+    可用节点带 available=true；节点声明了附带说明（@node 的 extra，如 model 域的
+    design_hint——机器面验证门的判据）时一并下发为 extra。不可用节点引用进 DAG 会在
+    编译期被拒。
     """
     from mflowy.driver.discover import CatalogMiss, raised_by_available_callback
     from mflowy.driver.module import get_node_info as _get
@@ -216,6 +218,8 @@ def get_node_info(
     if not info["available"]:
         return _unavailable_info(namespace, node_name, info["reason"], requires)
     info.pop("reason")  # reason 仅不可用时在场
+    if not info["extra"]:
+        info.pop("extra")  # extra 仅节点声明了附带说明时在场
     if requires:
         info["requires"] = requires
     return info

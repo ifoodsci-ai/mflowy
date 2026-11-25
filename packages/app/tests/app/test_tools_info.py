@@ -179,6 +179,38 @@ def test_list_nodes_marks_unavailable_entry(monkeypatch):
     assert thunky == {**ok, "name": "load__thunky", "available": False, "reason": "No module named 'spark'"}
 
 
+def test_get_node_info_exposes_extra_for_available_nodes(monkeypatch):
+    """#272：可用节点把 extra 作为普通字典下发；没声明 extra 的节点不带该键；不可用节点不带。"""
+
+    import mflowy.driver.discover as discover_mod
+    from mflowy.driver.discover import Resolved
+    from mflowy.driver.node import NODE_REGISTRY, node
+
+    @node(namespace="load", extra={"design_hint": {"k": "v"}})
+    def _app_extra(payload, **_):
+        """带附带说明的节点。"""
+
+    @node(namespace="load")
+    def _app_plain(payload, **_):
+        """没有附带说明的节点。"""
+
+    real = discover_mod._DEFAULT_CATALOG
+    missing = ModuleNotFoundError("No module named 'spark'", name="spark")
+    nodes = {k: NODE_REGISTRY[k] for k in ("load___app_extra", "load___app_plain")}  # 条目，不是函数
+    monkeypatch.setattr(
+        discover_mod,
+        "_DEFAULT_CATALOG",
+        _CatalogStandIn(
+            real, lambda key: Resolved(nodes[key], missing if key.endswith("_extra") and flag[0] else None)
+        ),
+    )
+    flag = [False]
+    assert get_node_info("load", "_app_extra")["extra"] == {"design_hint": {"k": "v"}}
+    assert "extra" not in get_node_info("load", "_app_plain")
+    flag[0] = True
+    assert "extra" not in get_node_info("load", "_app_extra")
+
+
 def test_get_node_info_available_carries_flag_and_no_reason():
     """#261：可用节点的查询结果带 available=true，不带 reason。"""
     info = get_node_info("model", "XGB")

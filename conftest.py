@@ -103,6 +103,7 @@ class _FnCatalog:
             upstreams_schema=upstream_params(fn),
             return_hint=return_hint(fn),
             available=lambda: None,  # 裸桩恒可用（#261 契约面：Node.available 恒为可调用）
+            extra=MappingProxyType({}),  # 裸桩无附带说明（#272 契约面：Node.extra 只读映射）
         )
         return cast("Node", stub)  # 裸桩结构上不满足 Node 协议——cast 标明替身身份
 

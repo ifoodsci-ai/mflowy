@@ -13,7 +13,8 @@ kind / default repr / expect 渲染，**查询期派生、零活反射**（投�
 """
 
 import logging
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .config import address_kind, node_key
@@ -72,9 +73,10 @@ def _ns_info(table: dict, ns: str) -> NamespaceNodesInfo:
     查询撞坏声明直接暴露）。
 
     可用性如实标注（#261）：解析点求值的原因原样进 ``reason``——读得到但当前环境
-    跑不了的节点 bindings 照常、``available=False``，并记一条 warning（stderr 诊断；
-    结构化结果走 ``available``/``reason`` 字段）。回调自身的缺陷（抛出任何异常，导入类也
-    一样）原样上抛、不降级：那是插件 bug，不冒充「节点不可用」或「读不到条目」。
+    跑不了的节点 bindings 照常、``available=False``。原因只走结构化条目这一条通道，不另记
+    warning（红线 4：条目在场，没有「静默消失」要补；上面降级分支的 warning 是给丢了 bindings
+    的条目的）。回调自身的缺陷（抛出任何异常，导入类也一样）原样上抛、不降级：那是插件
+    bug，不冒充「节点不可用」或「读不到条目」。
     """
     nodes = []
     for node in sorted(table[ns]):
@@ -95,7 +97,6 @@ def _ns_info(table: dict, ns: str) -> NamespaceNodesInfo:
             nodes.append(NodeEntry(key, None, available=False, reason=str(own) if own is not None else str(e)))
             continue
         if resolved.reason is not None:
-            logger.warning("节点 %s.%s 当前环境不可用（%s）", ns, node, resolved.reason)
             nodes.append(NodeEntry(key, metas, available=False, reason=str(resolved.reason)))
             continue
         nodes.append(NodeEntry(key, metas))
@@ -119,6 +120,9 @@ class NodeInfo:
     # 原因原样进 reason（str）；消费面（工具层）据此只回身份、available=false 与 reason
     available: bool = True
     reason: str | None = None
+    # 附带说明（#272）：节点 @node(extra=...) 声明的只读映射的普通字典拷贝（JSON 类型）；
+    # 不可用节点与未声明的节点为空——消费面只在非空时下发
+    extra: dict = field(default_factory=dict)
 
 
 def get_node_info(namespace: str, node_name: str) -> NodeInfo:
@@ -154,6 +158,7 @@ def get_node_info(namespace: str, node_name: str) -> NodeInfo:
         (doc or "").strip().splitlines()[0] if doc and doc.strip() else "",
         _upstream_metas(entry),
         entry.param_schema,
+        extra=deepcopy(dict(entry.extra)),  # 与注册表条目零共享：Node.extra 只冻结顶层，嵌套对象不能经查询结果被改到
     )
 
 

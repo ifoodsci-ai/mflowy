@@ -5,7 +5,7 @@
 UpstreamMeta（via 标注边途经消费；name==via 的边自指条目过滤——#59）。
 """
 
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Annotated, cast
 
 import pytest
@@ -13,14 +13,27 @@ from mflowy.driver.context import UpstreamMeta
 from mflowy.driver.discover import CatalogMiss, Resolved
 from mflowy.driver.edge import edge
 from mflowy.driver.module import NodeEntry, get_node_info, list_nodes
-from mflowy.driver.node import Node, node
+from mflowy.driver.node import NODE_REGISTRY, Node, node
 from mflowy.driver.reflect import upstream_params
 from pydantic import Field
 
 
+class _OneNode:
+    """adapter 缝位替身：只改节点解析，其余委托原目录。"""
+
+    def __init__(self, real, node):
+        self._real, self._node = real, node
+
+    def node(self, key):
+        return self._node(key)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
 def _entry(fn) -> Node:
     """条目替身：冻结核面同源派生（裸桩结构上不满足 Node 协议——cast 标明替身身份）。"""
-    return cast("Node", SimpleNamespace(fn=fn, upstreams_schema=upstream_params(fn)))
+    return cast("Node", SimpleNamespace(fn=fn, upstreams_schema=upstream_params(fn), extra=MappingProxyType({})))
 
 
 @node()
@@ -285,7 +298,8 @@ def test_list_nodes_degrades_on_declaration_mismatch(monkeypatch):
 )
 def test_list_nodes_marks_callback_unavailable_with_bindings_kept(monkeypatch, caplog, reason, expected):
     """#261：读得到但当前环境跑不了的节点——bindings 照常（YAML 索引不丢），``available=false``
-    带原样原因（str / Exception 都按 str 下发），并记一条 warning；可用条目缺省 available=True。"""
+    带原样原因（str / Exception 都按 str 下发）；可用条目缺省 available=True。原因只走结构化条目
+    这一条通道，不另记 warning（红线 4——条目在场，无「静默消失」可补）。"""
     import logging
 
     import mflowy.driver.discover as discover_mod
@@ -321,7 +335,25 @@ def test_list_nodes_marks_callback_unavailable_with_bindings_kept(monkeypatch, c
             reason=expected,
         ),
     ]
-    assert any("load.thunky" in r.getMessage() and expected in r.getMessage() for r in caplog.records)
+    assert not [r for r in caplog.records if "thunky" in r.getMessage()], [r.getMessage() for r in caplog.records]
+
+
+def test_get_node_info_extra_is_deep_copy_of_registry_entry():
+    """#272：查询面下发的 ``extra`` 与注册表条目零共享——``Node.extra`` 只冻结顶层，嵌套是纯 JSON 数据；
+    调用方改自己手里的嵌套对象，不得改到机器面验证门读的那份（design_hint）。"""
+    from typing import cast
+
+    from mflowy.driver.discover import get_node
+
+    def _hint(extra) -> dict:
+        return cast("dict", extra["design_hint"])  # 嵌套是纯 JSON 数据（object）——测试里收窄成 dict 读写
+
+    original = _hint(get_node("model__RF").node.extra)["cat_support"]
+    info = get_node_info("model", "RF")
+    assert _hint(info.extra)["cat_support"] == original
+    _hint(info.extra)["cat_support"] = "MUTATED"
+    assert _hint(get_node("model__RF").node.extra)["cat_support"] == original
+    assert _hint(get_node_info("model", "RF").extra)["cat_support"] == original
 
 
 def test_unavailable_node_keeps_own_reason_when_edge_probe_fails(monkeypatch, caplog):
@@ -395,6 +427,30 @@ def test_list_nodes_callback_defect_propagates_unwrapped(monkeypatch, make_defec
     with pytest.raises(type(defect)) as ei:
         module.list_nodes(namespace="load")
     assert ei.value is defect
+
+
+def test_get_node_info_carries_extra_only_when_declared(fake_plugins, monkeypatch):
+    """#272：可用节点的查询结果带 extra（原样内容）；没声明的为空；不可用节点不出 extra。"""
+    import mflowy.driver.discover as discover_mod
+
+    @node(namespace="load", extra={"design_hint": {"k": "v"}})
+    def _tmi_extra(payload, **_):
+        """带附带说明的节点。"""
+
+    @node(namespace="load")
+    def _tmi_plain(payload, **_):
+        """没有附带说明的节点。"""
+
+    fake_plugins.setdefault("load", {})["tmi_extra"] = _tmi_extra
+    fake_plugins.setdefault("load", {})["tmi_plain"] = _tmi_plain
+    assert get_node_info("load", "tmi_extra").extra == {"design_hint": {"k": "v"}}
+    assert get_node_info("load", "tmi_plain").extra == {}
+
+    entry = NODE_REGISTRY["load___tmi_extra"]  # 装饰落注册表的真条目
+    real = discover_mod._DEFAULT_CATALOG
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _OneNode(real, lambda key: Resolved(entry, "缺 spark")))
+    unavailable = get_node_info("load", "tmi_extra")
+    assert unavailable.available is False and unavailable.extra == {}
 
 
 def test_list_nodes_unknown_namespace_raises_catalog_miss():

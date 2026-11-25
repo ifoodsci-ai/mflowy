@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import math
+from types import MappingProxyType
 from typing import Annotated
 
 import pytest
@@ -39,6 +41,11 @@ def _tnode_frozen(
 
 @node(namespace="load", available_callback=lambda: "缺 spark")
 def _tnode_unavailable(j: Annotated[int, "n"] = 1) -> int:
+    return j
+
+
+@node(namespace="load", extra={"design_hint": {"cat_support": "native", "tags": [1, 2]}})
+def _tnode_extra(j: Annotated[int, "n"] = 1) -> int:
     return j
 
 
@@ -94,6 +101,66 @@ class TestAvailableCallback:
 
         assert NODE_REGISTRY["load___tnode_falsy_cb"].available is cb
         assert NODE_REGISTRY["load___tnode_falsy_cb"].available() == "缺 spark"
+
+
+class TestExtra:
+    """附带说明面（#272）：``@node(extra=...)`` 存进条目成为只读的 ``Node.extra``——值须 JSON
+    可编码（工具输出走 JSON），装饰期深拷贝后冻结，缺省空映射。装饰器层面的拼错键照常
+    TypeError（不设 ``**kwargs`` 兜底——拼错的 ``available_callback`` 不会被静默吞进 extra）。"""
+
+    def test_extra_exposed_read_only(self):
+        extra = NODE_REGISTRY["load___tnode_extra"].extra
+        assert extra == {"design_hint": {"cat_support": "native", "tags": [1, 2]}}
+        with pytest.raises(TypeError):
+            extra["x"] = 1  # type: ignore[index]  # 只读负例：断言 TypeError
+
+    def test_extra_is_isolated_from_author_object(self):
+        hint = {"tags": [1]}
+
+        @node(namespace="load", extra={"design_hint": hint})
+        def _tnode_extra_copy(**kw):
+            return 1
+
+        hint["tags"].append(2)  # 作者手里的对象之后怎么改，都不影响条目
+        assert NODE_REGISTRY["load___tnode_extra_copy"].extra == {"design_hint": {"tags": [1]}}
+
+    def test_undeclared_extra_is_empty(self):
+        assert NODE_REGISTRY["load___tnode_frozen"].extra == {}
+
+    def test_non_json_value_rejected_at_decoration(self):
+        with pytest.raises(TypeError, match="JSON"):
+            node(namespace="load", extra={"machinery": lambda: None})  # type: ignore[dict-item]
+
+    def test_mistyped_decorator_kwarg_is_not_silently_swallowed(self):
+        with pytest.raises(TypeError):
+            node(namespace="load", extar={"a": 1})  # type: ignore[call-arg]
+
+    def test_frozen_mapping_extra_still_goes_through_json_gate(self):
+        """已冻结形态（MappingProxyType）不是免检通道：值不可 JSON 编码照样在 node() 调用期拒绝。"""
+        with pytest.raises(TypeError, match="JSON"):
+            node(namespace="load", extra=MappingProxyType({"machinery": lambda: None}))  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("bad", [0, "", False, []], ids=["int", "str", "bool", "list"])
+    def test_falsy_non_mapping_extra_rejected(self, bad):
+        """非映射的假值不被静默当成空——extra 须为 mapping（fail-loud）。"""
+        with pytest.raises(TypeError, match="mapping"):
+            node(namespace="load", extra=bad)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "bad", [{1: "a"}, {"a": {1: "x"}}, {"a": [{2: "x"}]}], ids=["top-level", "nested-dict", "in-list"]
+    )
+    def test_non_str_key_rejected_not_coerced(self, bad):
+        """键须为 str（各层）：JSON 往返会把非 str 键转成字符串——``{1: "a"}`` 与 ``{"1": "b"}`` 撞键
+        即静默覆盖。装饰期先拒并点名（红线 1）。"""
+        with pytest.raises(TypeError, match="键须为 str"):
+            node(namespace="load", extra=bad)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf], ids=["nan", "inf", "-inf"])
+    def test_non_finite_float_rejected(self, bad):
+        """NaN / Infinity 不是合法 JSON：``json.dumps`` 缺省会放行并写出 ``NaN`` 字面量——工具输出即
+        坏 JSON。闸按严格 JSON 裁决。"""
+        with pytest.raises(TypeError, match="JSON"):
+            node(namespace="load", extra={"a": bad})
 
 
 class TestReflectionCoreFrozen:
