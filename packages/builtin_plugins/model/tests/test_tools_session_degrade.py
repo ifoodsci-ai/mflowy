@@ -55,9 +55,9 @@ def test_session_warm_path_passthrough():
 
 
 def test_session_import_pulls_no_family_stack():
-    """瘦装面（#218）：import mflowy.model.session 零牵五族重栈模块（族装载随
-    registry.families() 惰性 + 降级跳过）——session 顶层惰性化的行为契约，子进程
-    干净 sys.modules 实证（全栈环境不因装了重栈而放宽判据）。"""
+    """瘦装面（#218）：import mflowy.model.session 零牵五族重栈模块（方法清单随
+    registry.modeling_methods() 惰性现查 + 降级跳过）——session 顶层惰性化的行为契约，
+    子进程干净 sys.modules 实证（全栈环境不因装了重栈而放宽判据）。"""
     import subprocess
     import sys
 

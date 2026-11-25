@@ -16,16 +16,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 
-import pandas as pd
-from mflowy.model.model._split import build_preprocessors
-
 logger = logging.getLogger(__name__)
 
-# 结构因子档位（x_transformer 目录的离散投影：编码 4 × 缩放 3；passthrough = 不加该槽）
-CAT_ENCODERS = ("passthrough", "ordinal", "onehot", "target")
-NUM_SCALERS = ("passthrough", "standard", "robust")
-
-# 槽位 → x_transformer 节点名（FE 动作词表与 build_ct 的单一映射源）
+# 槽位 → x_transformer 节点名（FE 动作词表的单一映射源；装配随 plan 渲染走 DAG——会话不直调）
 FE_CAT_NODES = {"ordinal": "ordinal_encoder", "onehot": "onehot_encoder", "target": "target_encoder"}
 FE_NUM_NODES = {"standard": "standard_scaler", "robust": "robust_scaler"}
 
@@ -210,49 +203,6 @@ def family_meta(family: str) -> dict:
             f"（声明义务见 model README「族目录声明义务」节；可用方法：{sorted(modeling_methods())}）"
         )
     return _admit_family(family, meta)
-
-
-def families() -> dict[str, dict]:
-    """族目录（过渡期保留——消费方迁 ``modeling_methods`` / ``family_meta`` 后随 #271 删除）：
-    ``namespace_nodes`` + ``ep.load()`` 直取，绕过注册表与 ``get_node``。"""
-    from mflowy.driver.discover import namespace_nodes
-
-    fams: dict[str, dict] = {}
-    for node, ep in sorted(namespace_nodes("model").items()):
-        try:
-            fn = ep.load()
-        except ImportError as e:  # 缺 extra 优雅降级（M6/#49，同 module.py 富化降级姿势）：跳过 + warning（带条目路径），其余族照常——无 torch 环境开得了 RF 会话
-            logger.warning("族 %s（%s）装载降级（import 失败：%s）——缺对应 extra？其余族照常", node, ep.value, e)
-            continue
-        meta = getattr(fn, "mdp_family", None)
-        if meta is None:
-            continue
-        fams[node] = {"pyfunc": fn, "mdp_family": _admit_family(node, meta)}
-    return fams
-
-
-def build_ct(cat_encoder: str, num_scaler: str, spec: tuple[pd.DataFrame, pd.DataFrame, object]):
-    """结构 → ColumnTransformer：FE 槽位节点经运行期词表现查装配（#58 机械单源——
-    槽位→节点名映射 ``FE_CAT/NUM_NODES`` 是唯一真源，词表/DAG/装配同一解析面）。
-
-    空槽（该 dtype 无列）自动坍缩为 passthrough；全 passthrough 返回 None
-    （可选边语义，与手工流 x_preprocessors 为 None 一致）。
-    """
-    from mflowy.driver.config import node_key
-    from mflowy.driver.discover import get_node
-
-    # target= 统一携带（会话恒单目标）：target_encoder 的必需参数从 spec 的 y 面取；
-    # 其余 FE 节点 ``**_`` 兜底静默——词表内节点签名演进不破装配面
-    kw = {"target": spec[1].columns[0]}
-    triples = []
-    if cat_encoder in FE_CAT_NODES:
-        fn = get_node(node_key("x_transformer", FE_CAT_NODES[cat_encoder])).node.fn
-        triples.append(fn(x_y=spec, **kw))
-    if num_scaler in FE_NUM_NODES:
-        fn = get_node(node_key("x_transformer", FE_NUM_NODES[num_scaler])).node.fn
-        triples.append(fn(x_y=spec, **kw))
-    triples = [t for t in triples if len(t) == 3 and len(t[2]) > 0]
-    return build_preprocessors(triples)
 
 
 def valid_structure(s: Structure, has_cat: bool, meta: Mapping) -> bool:

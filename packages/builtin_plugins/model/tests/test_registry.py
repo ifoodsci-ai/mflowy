@@ -365,27 +365,13 @@ def test_valid_structure_matrix():
     assert not registry.valid_structure(("onehot", "standard", "XGB"), has_cat=False, meta=xgb)
 
 
-def test_build_ct_covers_every_fe_option():
-    """#58 US11：FE 词表每个档位都能装配——槽位→节点名映射唯一真源（词表/DAG/
-    装配同一解析面），新增编码/缩放档漏注册节点即红（CatalogMiss fail-loud）。"""
-    import pandas as pd
+def test_fe_vocab_nodes_resolve_in_catalog():
+    """FE 词表每个档位的节点都在目录里可解析——槽位→节点名映射与 x_transformer 词表
+    同一解析面，新增编码/缩放档漏注册节点即红（``CatalogMiss`` fail-loud）。"""
+    from mflowy.driver.config import node_key
+    from mflowy.driver.discover import get_node
 
-    # x_y 物化后的 dtype 面（数值 float / 类别 category——x_transformer 列检测的前提）
-    X = pd.DataFrame(
-        {
-            "num": [1.0, 2.0, 3.0, 4.0],
-            "cat": pd.Series(["a", "b", "a", "b"], dtype="category"),
-        }
-    )
-    y = pd.DataFrame({"t": [0.0, 1.0, 0.0, 1.0]})
-    spec = (X, y, "regressor")
-
-    for cat in registry.CAT_ENCODERS:
-        for num in registry.NUM_SCALERS:
-            ct = registry.build_ct(cat, num, spec)
-            if cat == "passthrough" and num == "passthrough":
-                assert ct is None  # 全空槽 = 可选边语义
-            else:
-                assert ct is not None, (cat, num)
-
-    assert registry.build_ct("passthrough", "passthrough", spec) is None
+    for slots in (registry.FE_CAT_NODES, registry.FE_NUM_NODES):
+        for node_name in slots.values():
+            resolved = get_node(node_key("x_transformer", node_name))
+            assert resolved.node.ns == "x_transformer", node_name
