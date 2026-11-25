@@ -44,8 +44,18 @@ def test_corrupt_file_fails_loud_with_its_path(settings_file):
     local（#268）。"""
     for broken in ("{not json", '["a list"]', "42", "null", ""):
         settings_file.write_text(broken, encoding="utf-8")
-        with pytest.raises(settings.CorruptSettingsError, match=r"settings\.json"):
+        with pytest.raises(settings.CorruptSettingsError) as excinfo:
             settings.read_settings()
+        assert str(settings_file) in str(excinfo.value)  # 文案开头的 settings.json 只是文件名——带路径才算
+
+
+def test_non_object_error_quotes_only_the_head_of_the_file(settings_file):
+    """顶层写成了一个大数组：报错只摘开头，不把整个文件内容嵌进文案。"""
+    settings_file.write_text(json.dumps(list(range(100_000))), encoding="utf-8")
+    with pytest.raises(settings.CorruptSettingsError) as excinfo:
+        settings.read_settings()
+    assert len(str(excinfo.value)) < 500
+    assert "…" in str(excinfo.value)
 
 
 def test_non_utf8_file_fails_loud(settings_file):

@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 
-from .settings import read_key
+from .settings import read_settings, settings_path
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +42,20 @@ def apply_font_group() -> None:
     解析序：环境变量 ``MFLOWY_PLOT_FONT_GROUP`` > ``~/.mflowy/settings.json``
     的 ``env`` 键（键名对齐环境变量名）> 缺省 arial_heiti。未知值 fail-loud
     （候选清单）——font_group 原为 log_plot 私有参数、未知值静默回退属
-    红线 1 违例，随本设置退役为全局配置。
+    红线 1 违例，随本设置退役为全局配置。``env`` 键不是对象同样 fail-loud（``null``
+    也算）：按未配置处理会让用户写进 settings 的设置静默失效（#268）。
     """
     raw = os.environ.get(ENV_PLOT_FONT_GROUP)
     if raw is None:
-        env_cfg = read_key("env")
-        raw = env_cfg.get(ENV_PLOT_FONT_GROUP) if isinstance(env_cfg, dict) else None
+        settings = read_settings()
+        if "env" in settings:  # 键缺失 = 未配置；键在则必须是对象
+            env_cfg = settings["env"]
+            if not isinstance(env_cfg, dict):
+                raise ValueError(
+                    f"settings.json 的 env 键须为对象（键名对齐环境变量名，如 {ENV_PLOT_FONT_GROUP}），"
+                    f"收到 {env_cfg!r}：{settings_path()}——请改成对象或删除该键"
+                )
+            raw = env_cfg.get(ENV_PLOT_FONT_GROUP)
     fonts = SANS_SERIF if raw is None else FONT_GROUPS.get(raw)
     if fonts is None:
         raise ValueError(

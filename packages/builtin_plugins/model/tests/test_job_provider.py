@@ -51,6 +51,57 @@ def test_class_missing(monkeypatch):
         jp.get_job_provider()
 
 
+@pytest.fixture
+def settings_file(tmp_path, monkeypatch):
+    """settings_path 缝：settings.json 落 tmp，不读开发机上真实的那个（#268）。"""
+    import mflowy.utils.settings as settings
+
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "settings_path", lambda: path)
+    return path
+
+
+class TestSettingsValueValidation:
+    """settings.json 的 job_provider 值校验（#268）。
+
+    原先非字符串或空白时静默落回 local——把本该远程受理的任务放到本地跑。"""
+
+    @pytest.mark.parametrize("bad", [123, ["remote"], {"name": "remote"}, True, "", "   "])
+    def test_bad_value_fails_loud(self, monkeypatch, settings_file, bad):
+        import json
+
+        monkeypatch.delenv("MFLOWY_JOB_PROVIDER", raising=False)
+        settings_file.write_text(json.dumps({"job_provider": bad}), encoding="utf-8")
+        with pytest.raises(ValueError) as excinfo:
+            jp.resolve_provider_spec()
+        message = str(excinfo.value)
+        assert "job_provider" in message and str(settings_file) in message  # 指得出是哪个文件的哪个键
+        assert "local" in message and "remote" in message  # 候选清单随报
+        assert "MFLOWY_JOB_PROVIDER" not in message  # 值来自 settings，不把 env 名写死进报错
+
+    def test_null_value_means_unconfigured(self, monkeypatch, settings_file):
+        monkeypatch.delenv("MFLOWY_JOB_PROVIDER", raising=False)
+        settings_file.write_text('{"job_provider": null}', encoding="utf-8")
+        assert jp.resolve_provider_spec() == "local"
+
+    def test_load_error_from_settings_names_the_settings_file(self, monkeypatch, settings_file):
+        """值来自 settings.json 时，加载失败的报错指向 settings.json，而不是写死的 env 名。"""
+        import json
+
+        monkeypatch.delenv("MFLOWY_JOB_PROVIDER", raising=False)
+        settings_file.write_text(json.dumps({"job_provider": "no.such.module:Cls"}), encoding="utf-8")
+        with pytest.raises(ValueError) as excinfo:
+            jp.get_job_provider()
+        assert str(settings_file) in str(excinfo.value)
+        assert "MFLOWY_JOB_PROVIDER" not in str(excinfo.value)
+
+    def test_load_error_from_env_names_the_env(self, monkeypatch):
+        """值来自 env 时，报错照旧指向那个 env 变量。"""
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "no.such.module:Cls")
+        with pytest.raises(ValueError, match="MFLOWY_JOB_PROVIDER"):
+            jp.get_job_provider()
+
+
 def _reg_csv(tmp_path) -> str:
     """小回归夹具：可分信号，搜索即出非平凡 θ*。"""
     import numpy as np
