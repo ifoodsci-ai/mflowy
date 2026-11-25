@@ -95,22 +95,86 @@ def test_cv_card_build_validates_candidates(reg_csv):
 
 
 def test_cv_card_default_candidates_first_is_baseline(reg_csv):
-    """缺省路径：candidates 空 = 全部已声明族开放（字典序、首个 baseline）——校验可过。
+    """缺省路径：candidates 空 = 全部当前环境可用的已声明方法开放（字典序、首个 baseline）
+    ——校验可过。
 
     回归防线：缺省条目全 baseline=False 会被"baseline 恰一"校验拒（无 model-research-review
     候选的开局整体不可用）。
     """
-    from mflowy.model.registry import families
+    from mflowy.model.registry import modeling_methods
 
     df = pd.read_csv(reg_csv)
     card = CVCard.build(df, target="target", task="regression", metric="mae", cv=3)
-    fams = sorted(families())
-    assert [c["family"] for c in card.candidates] == fams
-    assert [c["baseline"] for c in card.candidates] == [i == 0 for i in range(len(fams))]
+    methods = sorted(modeling_methods())
+    assert [c["family"] for c in card.candidates] == methods
+    assert [c["baseline"] for c in card.candidates] == [i == 0 for i in range(len(methods))]
+
+
+# ── 开局准入 × 可用性（#271）：清单只含当前环境可用的方法 ───────────────────
+
+
+def test_default_candidates_open_only_available_methods(reg_csv, thin_local):
+    """瘦装 + local：缺省候选只开放当前环境可用的方法（XGB/LGBM/CAT 缺库不可用——不开放），
+    字典序、首个 baseline 照旧。"""
+    from mflowy.model.registry import modeling_methods
+
+    df = pd.read_csv(reg_csv)
+    card = CVCard.build(df, target="target", task="regression", metric="mae", cv=3)
+    available = sorted(modeling_methods())
+    assert not {"XGB", "LGBM", "CAT"} & set(available)
+    assert [c["family"] for c in card.candidates] == available
+    assert [c["baseline"] for c in card.candidates] == [i == 0 for i in range(len(available))]
+
+
+def test_explicit_unavailable_candidate_reports_native_reason(reg_csv, thin_local):
+    """点名了当前环境不可用的方法：开局准入报原生原因（不再误报「不在已声明族目录」）
+    并带可用方法清单。"""
+    df = pd.read_csv(reg_csv)
+    with pytest.raises(ValueError, match="候选 'XGB' 当前环境不可用：No module named 'xgboost'") as rejected:
+        CVCard.build(df, **_cv_card(candidates=[{"family": "RF", "baseline": True}, {"family": "XGB"}]))
+    assert "不在已声明族目录" not in str(rejected.value)
+    assert "'RF'" in str(rejected.value) and "可用方法" in str(rejected.value)
+
+
+def test_undeclared_candidate_keeps_catalog_message(reg_csv, thin_local):
+    """未声明的方法（不在清单也不在不可用视图）：文案维持「不在已声明族目录」。"""
+    df = pd.read_csv(reg_csv)
+    with pytest.raises(ValueError, match="候选 'NO_SUCH' 不在已声明族目录"):
+        CVCard.build(df, **_cv_card(candidates=[{"family": "RF", "baseline": True}, {"family": "NO_SUCH"}]))
+
+
+def test_no_available_method_reports_unavailable_reasons(reg_csv, monkeypatch):
+    """当前环境一个可用方法都没有：空清单拒绝同时报出各方法的不可用原因——不留一句
+    空的「可用族目录：[]」让人无从下手。"""
+    from mflowy.driver import discover
+    from mflowy.driver.discover import Resolved
+
+    real = discover._DEFAULT_CATALOG
+
+    class _AllUnavailable:
+        """真 adapter 外包一层：每个节点恒不可用（声明照读得到）。"""
+
+        def list_all(self):
+            return real.list_all()
+
+        def node(self, key):
+            return Resolved(real.node(key).node, "缺重栈")
+
+        def find_edge(self, edge_name):
+            return real.find_edge(edge_name)
+
+        def entry(self, key):
+            return real.entry(key)
+
+    monkeypatch.setattr(discover, "_DEFAULT_CATALOG", _AllUnavailable())
+    df = pd.read_csv(reg_csv)
+    with pytest.raises(ValueError, match=r"可用族目录：\[\]；当前环境不可用：.*'RF': '缺重栈'"):
+        CVCard.build(df, target="target", task="regression", metric="mae", cv=3)
 
 
 def test_start_default_candidates_open_all_families(sessions_root, reg_csv):
-    """开局不带 candidates（无 model-research-review 先验）走缺省全族开放面。"""
+    """开局不带 candidates（无 model-research-review 先验）走缺省开放面：全部当前环境
+    可用的已声明方法（全栈环境即全族）。"""
     observation_json, s = ModelingSession().load_or_start(
         file_path=reg_csv, cv_card=CV_CARD, card={"domain": "t", "target": "target"}, task="regression", metric="mae"
     )

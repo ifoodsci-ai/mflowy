@@ -120,7 +120,8 @@ def _validate_hints(family: str, hints) -> dict:
 class CVCard:
     """建模会话的评估协议。字段与 modeling_load_or_start 的冻结 protocol 分量一一对应。
 
-    candidates 空 = 全部已声明族开放（缺省，字典序、首个为 baseline）；model-research-review
+    candidates 空 = 全部当前环境可用的已声明方法开放（缺省，字典序、首个为 baseline；
+    瘦装 + local 下缺重栈的方法不开放，点名即拒绝并报原生原因）；model-research-review
     剧本产出收窄清单（文献先验第一轮淘汰 + baseline 锚点 + 空间 hints + 候选 seed）。
     预算 = 单一 max_steps（π 自行分配：跑哪些候选、搜多深——n_trials 是深度旋钮）。
     """
@@ -129,7 +130,7 @@ class CVCard:
     cv: int  # inner CV 折数——缺省仅由 build 签名持有（#83 单源，字段无第二份拷贝）
     max_steps: int  # 单一预算：只有计算动作（run_hpo/final_train_test）吃步——缺省仅由 build 签名持有
     metric: MetricName | None = None  # None = 任务自动选（infer_metric）
-    candidates: tuple[dict, ...] = ()  # 空 = 全部已声明族开放（首个 baseline）
+    candidates: tuple[dict, ...] = ()  # 空 = 全部当前环境可用的已声明方法开放（首个 baseline）
     goal: str = ""  # 建模成功判据（业务口径，区别于 data-prior-survey 建档问卷的研究目标）
     # 外部基线对标（建模域先验面，#169/#170）：结构化 dict {value, metric, source_text,
     # source}——校验单源 _validate_external_baseline；渲染面等「波动主导差距」挂层
@@ -165,8 +166,9 @@ class CVCard:
         ① task↔target dtype（分类目标须低基数/类别、回归目标须数值）；
         ② metric↔task（指标任务域匹配，None 自动选）；
         ③ cv↔数据事实（2–10 折；分类时 cv ≤ 最小类计数）；
-        ④ 预算与候选机械校验（max_steps ≥ 1；候选 ⊆ 已声明族目录、baseline 恰一、
-        hints ⊆ 签名声明空间）——引擎不判断先验的科学性。
+        ④ 预算与候选机械校验（max_steps ≥ 1；候选 ⊆ 当前环境可用的已声明方法——点名
+        不可用方法报原生原因、baseline 恰一、hints ⊆ 签名声明空间）——引擎不判断先验
+        的科学性。
 
         external_baseline 结构化对标（#169/#170 建模域先验）由
         `_validate_external_baseline` 校验（口径同域 + 权威度白名单 fail-loud）。
@@ -212,20 +214,25 @@ class CVCard:
         if max_steps < 1:
             raise ValueError(f"预算 max_steps 须 ≥ 1（只有计算动作吃步，π 自行分配），got {max_steps}")
 
-        from mflowy.model.registry import families
+        from mflowy.model.registry import modeling_methods, unavailable_methods
 
-        catalog = families()
+        catalog = modeling_methods()  # 只含当前环境可用的已声明方法（#271）
         raw_cands = (
             list(candidates)
             if candidates
             else [{"family": f, "baseline": i == 0} for i, f in enumerate(sorted(catalog))]
         )
         if not raw_cands:
-            raise ValueError(f"candidates 不可为空清单（可用族目录：{sorted(catalog)}）")
+            blocked = unavailable_methods()  # 有声明、无可用：原因随拒绝出账（不留一句空清单）
+            detail = f"；当前环境不可用：{blocked}" if blocked else ""
+            raise ValueError(f"candidates 不可为空清单（可用族目录：{sorted(catalog)}{detail}）")
         normalized: list[dict] = []
         for c in raw_cands:
             fam = c.get("family")
             if fam not in catalog:
+                blocked = unavailable_methods()
+                if fam in blocked:  # 点名了已声明但当前环境不可用的方法——报真实原因
+                    raise ValueError(f"候选 {fam!r} 当前环境不可用：{blocked[fam]}（可用方法：{sorted(catalog)}）")
                 raise ValueError(f"候选 {fam!r} 不在已声明族目录 {sorted(catalog)}（.mdp_family 声明者）")
             entry = {
                 "family": fam,
