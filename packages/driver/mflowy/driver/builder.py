@@ -34,7 +34,7 @@ from .context import Context, Upstream, UpstreamMeta
 from .dag import DAG, lineage_closure
 from .discover import find_edge, get_node
 from .edge import Edge
-from .node import Node, raise_if_params_collide
+from .node import Node, NodeUnavailable, UnavailableReason, raise_if_params_collide
 from .reflect import edge_hint, param_edge_names, verify_output_hint
 
 logger = logging.getLogger(__name__)
@@ -179,12 +179,21 @@ class Builder:
         唯一居所在构造器。
 
         disabled 节点同样全解析（停用即"完整图的配置"，随时可开——悬空参数编译期
-        如实暴露，不留陈账）。"""
+        如实暴露，不留陈账）。
+
+        可用性拒绝（#261）：解析点求值的原因逐节点收集，编译收尾一次 ``NodeUnavailable``
+        ——DAG 不出、禁止执行（实验不建、节点不跑）。收集期间照常完整编译（参数/边
+        校验不让位，其它编译错误仍按声明序先到先抛）。``disabled`` 优先：停用节点豁免
+        可用性检查（随后被剪枝，不进 DAG）。"""
         table = NodeTable()
         nodes: list[Context] = []
+        unavailable: dict[str, UnavailableReason] = {}
         for item in items:
             ((key, conf),) = item.items()
-            entry = get_node(key).node  # 词表 miss fail-loud（查询键=node_key，零拆装；每节点恰一次）
+            resolved = get_node(key)  # 词表 miss fail-loud（查询键=node_key，零拆装；每节点恰一次）
+            entry = resolved.node
+            if resolved.reason is not None and not conf.disabled:
+                unavailable[key] = resolved.reason
             nid = f"[{key}]"
             if conf.params:
                 # M1 名集 = 冻结核投影（#138：编译期零活反射，与 node 运行期防线同一 helper）
@@ -206,6 +215,8 @@ class Builder:
             )
             table.add(ctx)
             nodes.append(ctx)
+        if unavailable:
+            raise NodeUnavailable(unavailable)
         return nodes
 
     def _resolve_upstreams(

@@ -76,6 +76,14 @@ class NodeUnavailable(Exception):
         super().__init__(f"节点当前环境不可用，禁止编译与执行：{lines}")
 
 
+def raise_if_unavailable(key: str, reason: UnavailableReason | None) -> None:
+    """不可用即拒绝（#261）：单点消费的运行期防线——``Context.node`` 惰性直跑路径与会话
+    apply 预检共用（编译期的 Builder 走收集形态，文案同源 ``NodeUnavailable``）。
+    只有 ``None`` 表示可用：空串原因同样不可用。"""
+    if reason is not None:
+        raise NodeUnavailable({key: reason})
+
+
 def raise_if_params_collide(edge_names: frozenset[str], params: dict[str, object], node_id: str) -> None:
     """YAML params 键 ∩ 参数边名 → raise（M1）：同名键会静默覆盖参数边绑定值，宁可拒绝。
 
