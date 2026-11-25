@@ -1,0 +1,35 @@
+{
+  "rows": 40,
+  "study_name": "e2e_soft_sensor",
+  "model_run_id": "e2e-model-run",
+  "target_column": "purity",
+  "id_column": "sample_id",
+  "direction": "maximize",
+  "search_space": {
+    "feed_flow": {"kind": "continuous", "low": 100.0, "high": 140.0},
+    "pressure": {"kind": "continuous", "low": 2.8, "high": 3.6},
+    "catalyst_age": {"kind": "continuous", "low": 5.0, "high": 175.0},
+    "product_grade": {"kind": "discrete", "choices": ["A", "B"]}
+  },
+  "seed": 42,
+  "n_candidates": 6,
+  "batch_size": 4,
+  "gates": {"positive_gate": 100, "negative_gate": 3},
+  "window_gate": {"k": 3, "m": 2},
+  "mock_study": {
+    "params": [
+      {"feed_flow": 105.0, "pressure": 2.9, "catalyst_age": 20.0, "product_grade": "A"},
+      {"feed_flow": 120.0, "pressure": 3.2, "catalyst_age": 90.0, "product_grade": "B"},
+      {"feed_flow": 135.0, "pressure": 3.5, "catalyst_age": 160.0, "product_grade": "A"}
+    ],
+    "scenarios": {
+      "silence": {"gates": {}, "labels": ["close", "close"]},
+      "positive_gate": {"gates": {"positive_gate": 2}, "labels": ["close", "close"]},
+      "window_gate": {
+        "gates": {"negative_gate": 6, "window_k": 3, "window_m": 2},
+        "labels": ["close", "severe_mismatch", "severe_mismatch"]
+      },
+      "negative_gate": {"gates": {}, "labels": ["severe_mismatch", "severe_mismatch", "severe_mismatch"]}
+    }
+  }
+}
