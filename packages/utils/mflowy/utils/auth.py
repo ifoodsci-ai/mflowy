@@ -23,21 +23,19 @@ import logging
 import os
 import platform
 import secrets
-import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from mflowy.utils.file import write_text_atomic
+from mflowy.utils.file import lock_file, write_text_atomic
 from mflowy.utils.path import mflowy_home
 
 logger = logging.getLogger(__name__)
@@ -47,9 +45,12 @@ ENV_BASE_URL = "MFLOWY_BASE_URL"  # 平台地址逃生舱：生产/自建网关�
 DEFAULT_BASE_URL = "http://localhost:30080"  # 本地 gateway NodePort；生产经 env 覆盖
 
 _CALLBACK_PATH = "/callback"
-# 锁等待上限须大于单次 HTTP 超时（30s）：持锁者的合法刷新不该让等锁者伪失败，
-# 只在持有者真正卡死（>45s）时才 fail-loud
-_LOCK_TIMEOUT_SECONDS = 45.0
+# 凭据锁的时长：等待上限与租约时长是同一个值（#268 裁定）。45s 盖得住一次正常的刷新
+# （HTTP 超时 30s），但它不是合法刷新时长的上界——urllib 的超时按单个 socket 操作计
+# （连接、读各算一次，DNS 解析不计）。在途刷新一旦超过 45s，看门狗放锁，此后进来
+# 刷新的进程会拿同一个 refresh token 再发一次，触发服务端复用检测（全端下线）。
+# 这是租约锁用在含网络调用的临界区上的固有边界；要根除，得让凭据锁不参与租约接管
+_CREDENTIALS_LOCK_SECONDS = 45.0
 _EXPIRY_SKEW_SECONDS = 30.0  # access 视为过期的提前量（时钟漂移/请求在途）
 
 _NOT_LOGGED_IN = "未登录：请先调用 login 工具完成平台授权"
@@ -204,46 +205,15 @@ def _clear() -> None:
     credentials_path().unlink(missing_ok=True)
 
 
-if sys.platform == "win32":
-    import msvcrt
+def _credentials_lock(seconds: float = _CREDENTIALS_LOCK_SECONDS):
+    """刷新/落盘临界区互斥——委派共享锁层 ``lock_file``。
 
-    def _lock_acquire(fd: int) -> None:
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-
-    def _lock_release(fd: int) -> None:
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-else:
-    import fcntl
-
-    def _lock_acquire(fd: int) -> None:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def _lock_release(fd: int) -> None:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-
-
-@contextmanager
-def _credentials_lock(timeout: float = _LOCK_TIMEOUT_SECONDS):
-    """刷新/落盘临界区互斥：轮换竞态会触发服务端复用检测（全端下线）。"""
-    lock_path = credentials_path().with_name(credentials_path().name + ".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-    deadline = time.monotonic() + timeout
-    try:
-        while True:
-            try:
-                _lock_acquire(fd)
-                break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"凭据锁竞争超时（>{timeout:g}s）：另一 mflowy 进程正持有锁") from None
-                time.sleep(0.05)
-        yield
-    finally:
-        try:
-            _lock_release(fd)
-        finally:
-            os.close(fd)
+    轮换竞态会触发服务端复用检测（全端下线），所以刷新与落盘必须互斥。锁文件是
+    ``credentials.json.lock``；等待上限与租约同为 ``seconds``。临界区里只有一次 HTTP
+    调用、不续期——正常刷新远小于这个时长；超过它的在途刷新是已知边界，说明见
+    ``_CREDENTIALS_LOCK_SECONDS``。
+    """
+    return lock_file(credentials_path(), lease=seconds, wait=seconds)
 
 
 # ── HTTP transport（JSON 体；测试缝 = 模块级单点）────────────────────────────
