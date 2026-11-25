@@ -6,6 +6,7 @@ import logging
 from typing import Annotated
 
 from mflowy.driver.node import node
+from mflowy.model.extras import check_model_runtime_available
 from mflowy.model.model._split import TrainSplit
 from mflowy.model.model.study import ContinuousSpace, DiscreteSpace
 from mflowy.utils.constants import RANDOM_STATE
@@ -24,7 +25,7 @@ def _model_cls():
     return model_cls
 
 
-@node(namespace="model")
+@node(namespace="model", available_callback=check_model_runtime_available("catboost"))
 def CAT(
     train_split: TrainSplit,
     x_preprocessors: ColumnTransformer | None = None,

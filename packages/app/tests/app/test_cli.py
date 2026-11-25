@@ -314,6 +314,37 @@ class TestDispatchIntegration:
         assert ei.value.code == 1
         assert "No module named 'xgboost'" in capsys.readouterr().err
 
+    def test_query_exits_zero_with_unavailable_entries(self, monkeypatch, capsys):
+        """#261 裁定 5：查询面（list-nodes）在节点不可用时照常退出码 0——不可用以条目字段
+        （available=false + 原生 reason）如实下发，不是报错。"""
+        import mflowy.model.job_provider as jp
+        from mflowy.app.tools import list_nodes
+        from mflowy.model import extras
+
+        real_find_spec = extras._find_spec
+        monkeypatch.setattr(extras, "_find_spec", lambda name: None if name == "xgboost" else real_find_spec(name))
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")  # 瘦装 + local：XGB 不可用
+        monkeypatch.setenv("MFLOWY_TELEMETRY", "off")
+        jp.set_job_provider(None)
+        try:
+            _patch_eps(monkeypatch, list_nodes=list_nodes)
+            monkeypatch.setattr("sys.argv", ["mflowy", "list-nodes"])
+            with pytest.raises(SystemExit) as ei:
+                cli.main()
+        finally:
+            jp.set_job_provider(None)
+        assert ei.value.code == 0
+        out = capsys.readouterr().out
+        assert '"available": false' in out and "No module named 'xgboost'" in out
+
+    def test_query_result_echoed_stdout(self, monkeypatch, capsys):
+        _patch_eps(monkeypatch, q=lambda: [{"step": "load"}])
+        monkeypatch.setattr("sys.argv", ["mflowy", "q"])
+        with pytest.raises(SystemExit) as ei:
+            cli.main()
+        assert ei.value.code == 0
+        assert '"step": "load"' in capsys.readouterr().out
+
 
 class TestGroupedHelp:
     def test_bare_and_help_print_grouped_listing(self, monkeypatch, capsys):

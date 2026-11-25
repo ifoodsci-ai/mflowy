@@ -62,3 +62,45 @@ def test_broken_provider_spec_is_returned_as_reason(monkeypatch):
         jp.set_job_provider(None)
     assert isinstance(reason, ValueError)
     assert "PYTHONPATH" in str(reason)
+
+
+# ---------- 三族节点挂载（XGB / LGBM / CAT——重栈惰性导入的三族） ----------
+
+
+@pytest.mark.parametrize(
+    ("family", "module"),
+    [("XGB", "xgboost"), ("LGBM", "lightgbm"), ("CAT", "catboost")],
+)
+def test_tree_family_node_unavailable_in_local_without_lib(local_provider, monkeypatch, family, module):
+    """local 下缺库 → 解析出条目且带原生原因（注册不跳过，拒绝归消费方）。"""
+    from mflowy.driver.discover import get_node
+
+    assert get_node(f"model__{family}").reason is None  # priming：模块加载与装饰先于替身
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if name != module else None)
+    resolved = get_node(f"model__{family}")
+    assert resolved.node.fn.__name__ == family
+    assert isinstance(resolved.reason, ModuleNotFoundError)
+    assert resolved.reason.name == module
+
+
+def test_non_local_provider_makes_tree_family_available(monkeypatch):
+    """非 local（remote / 自定义 provider）：三族照常可用，不去探测依赖。"""
+    from mflowy.driver.discover import get_node
+
+    for family in ("XGB", "LGBM", "CAT"):
+        assert get_node(f"model__{family}").reason is None  # priming
+    jp.set_job_provider(cast("JobProvider", object()))
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: pytest.fail("非 local 下不应探测依赖"))
+    try:
+        assert [get_node(f"model__{f}").reason for f in ("XGB", "LGBM", "CAT")] == [None, None, None]
+    finally:
+        jp.set_job_provider(None)
+
+
+def test_rf_declares_no_availability_callback(local_provider, monkeypatch):
+    """RF 的模块级依赖只有 sklearn（硬依赖）：不声明回调，任何环境下都可用。"""
+    from mflowy.driver.discover import get_node
+
+    assert get_node("model__RF").reason is None  # priming
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert get_node("model__RF").reason is None
