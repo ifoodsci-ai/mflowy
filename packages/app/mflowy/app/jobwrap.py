@@ -86,14 +86,18 @@ def _wrap(args: list[str]) -> int:
 
 
 def _wrap_task_dir() -> Path:
-    """wrap 的 task_dir 锚：容器契约 env（镜像烧 MFLOWY_TASK_DIR）优先，缺省 cwd。
+    """wrap 的 task_dir 锚：容器契约 env（镜像烧 MFLOWY_TASK_DIR）优先，缺省工作目录。
 
-    不经 ContextVar——继承解包发生在 run_tool 钉锚**之前**，ContextVar 此时恒空
-    （S6 全链实测：unpack 先于 pin 必炸 ValueError）。
+    env 设成空串按未设置处理——与 runner 的钉住判定同口径（#268）。不经 ContextVar——
+    继承解包发生在 run_tool 钉锚**之前**，ContextVar 此时恒空（S6 全链实测：unpack
+    先于 pin 必炸 ValueError）。
     """
     import os
 
-    return Path(os.environ.get("MFLOWY_TASK_DIR", Path.cwd()))
+    from mflowy.utils.path import mflowy_workspace
+
+    env = os.environ.get("MFLOWY_TASK_DIR")
+    return Path(env) if env else mflowy_workspace()
 
 
 def _unpack_inherit(job_id: str) -> None:

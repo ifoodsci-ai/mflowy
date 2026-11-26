@@ -11,6 +11,7 @@ ctx.run 传递 context。
 """
 
 import inspect
+import os
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -72,12 +73,36 @@ def task_dir_or_none() -> Path | None:
     return _TaskDir.get()
 
 
+def mflowy_home() -> Path:
+    """mflowy 自己的空间 ``~/.mflowy``（凭据、settings.json、api.key……平台状态跟人走）。
+
+    全仓 ``Path.home() / ".mflowy"`` 的单源；每调用现读（HOME 隔离的测试靠这一点）。
+    HOME 设成空串时 fail-loud：此时 ``Path.home()`` 不报错而返回 ``/``（CPython 3.12
+    实测），状态会静默落到根目录。
+    """
+    if os.environ.get("HOME") == "":
+        raise RuntimeError("HOME 被设成空串——无法定位 ~/.mflowy；请设置 HOME 或取消该变量")
+    return Path.home() / ".mflowy"
+
+
+def mflowy_workspace() -> Path:
+    """当前工作目录（CLI 的执行路径）——全仓 ``Path.cwd()`` 的单源。
+
+    业务工作空间 = 任务目录（task_dir），未绑定时就是这里：它是 ``task_anchor()`` 的
+    兜底，业务输出路径（会话、默认追踪库、lightning 日志）未绑定时一律落它，不落
+    ``mflowy_home()``。
+    """
+    return Path.cwd()
+
+
 def task_anchor() -> Path:
     """当前任务锚（#207 单源链）：task_dir 绑定（宿主入口恒有——钉住/锚参数推导/
-    路由缺省）> 机器缺省 ``~/.mflowy``（直接 import 无绑定时）。任务工件消费
-    （两域会话根 ``anchor/{domain}_sessions``、sessions_gc 缺省扫描面）；每调用
-    现读零缓存（线程级无状态不变量）。"""
-    return task_dir_or_none() or Path.home() / ".mflowy"
+    路由缺省）> 工作目录 ``mflowy_workspace()``（直接 import 无绑定时）。任务工件
+    消费（两域会话根 ``anchor/{domain}_sessions``、sessions_gc 缺省扫描面、默认追踪库
+    ``mlflow.db``、lightning 日志）；每调用
+    现读零缓存（线程级无状态不变量）。会话是业务工件，兜底跟工作目录走，不落
+    ``~/.mflowy``（#268）。"""
+    return task_dir_or_none() or mflowy_workspace()
 
 
 def task_dir_pinned() -> bool:
@@ -181,7 +206,7 @@ def resolve_input_path(value: str | Path) -> Path:
     p = Path(value)
     if p.is_absolute():
         return p
-    return Path.cwd() / p
+    return mflowy_workspace() / p
 
 
 def ensure_relative_path_under_task_dir(path: str | Path) -> Path:

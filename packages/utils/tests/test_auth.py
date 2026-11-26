@@ -354,15 +354,18 @@ def test_ensure_access_token_concurrent_refresh_single_network_call(monkeypatch,
         return rotated
 
     monkeypatch.setattr(auth, "_http_json", _http_json)
-    # 锁抵达确定性化（#258，原固定 sleep 0.3）：t2 抵达锁竞争 = _lock_acquire 第 2 次尝试
+    # 锁抵达确定性化（#258，原固定 sleep 0.3）：t2 抵达锁竞争 = _lock_acquire 第 2 次尝试。
+    # 缝在共享锁层：auth._credentials_lock 自 #268 起委派 mflowy.utils.file.lock_file
+    import mflowy.utils.file as file_mod
+
     acquire_attempts: list[int] = []
-    _orig_acquire = auth._lock_acquire
+    _orig_acquire = file_mod._lock_acquire
 
     def _counting_acquire(fd: int):
         acquire_attempts.append(fd)
         return _orig_acquire(fd)
 
-    monkeypatch.setattr(auth, "_lock_acquire", _counting_acquire)
+    monkeypatch.setattr(file_mod, "_lock_acquire", _counting_acquire)
     results: list[str] = []
     errors: list[BaseException] = []
 
@@ -550,3 +553,10 @@ def test_explicitly_empty_scopes_rejected(monkeypatch, tmp_path):
     for empty in ([], ""):
         with pytest.raises(ValueError, match="空"):
             auth.login(timeout_seconds=5, scopes=empty)
+
+
+def test_credentials_path_fails_loud_on_empty_home(monkeypatch):
+    """HOME 被设成空串时 raise——否则 Path.home() 返回 /，凭据静默落到 /.mflowy（#268）。"""
+    monkeypatch.setenv("HOME", "")
+    with pytest.raises(RuntimeError, match="HOME"):
+        auth.credentials_path()

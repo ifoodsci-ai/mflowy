@@ -23,7 +23,14 @@ from mflowy.model.model.types import TASKTYPE
 
 @pytest.fixture(autouse=True)
 def isolate_tracking(tmp_path, monkeypatch):
+    """追踪库与 lightning 日志都钉到 tmp：真实训练把 lightning 日志落到任务锚下，未绑定
+    task_dir 时落工作目录（#268）——从仓库根跑这个文件就会写进仓库根。"""
+    from mflowy.utils.path import pin_task_dir, reset_task_dir
+
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/tracking.db")
+    token = pin_task_dir(str(tmp_path))
+    yield tmp_path
+    reset_task_dir(token)
 
 
 def _cls_split(n: int = 90):

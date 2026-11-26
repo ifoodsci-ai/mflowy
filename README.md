@@ -158,10 +158,10 @@ uv run mflowy data_profile --file-path "..."            # 数据分析工具
 
 | 变量                    | 用途                                                                                           | 示例                                       |
 | ----------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `MLFLOW_TRACKING_URI` | Tracking server URI（未设置时 workflow 与查询工具同落固定库 `~/.mflowy/mlflow.db`） | `postgresql://user:pwd@host:5432/mlflow` |
-| `MFLOWY_JOB_PROVIDER` | JobProvider 解析（钉住优先级最高）：`local`（默认）/ `remote` / `module:Class`（自定义）> `~/.mflowy/settings.json` 的 `job_provider` 键（`switch_job_provider` 写入面） | `remote`   |
+| `MLFLOW_TRACKING_URI` | Tracking server URI（未设置或为空串时 workflow 与查询工具同落任务目录下的 `mlflow.db`，未绑定 task_dir 时为当前工作目录；要读别的工作目录的库，给查询工具传 `tracking_uri`） | `postgresql://user:pwd@host:5432/mlflow` |
+| `MFLOWY_JOB_PROVIDER` | JobProvider 解析（钉住优先级最高）：`local`（默认）/ `remote` / `module:Class`（自定义）> `~/.mflowy/settings.json` 的 `job_provider` 键（`switch_job_provider` 写入面；值须为非空字符串，`null` 等同未配置，其余报错） | `remote`   |
 | `PYTHONPATH`          | 自定义 JobProvider 模块的包根                                                                  | `/srv/my-provider`                       |
-| `MFLOWY_TELEMETRY`   | 遥测开关：`on` / `off`（显式设置覆盖 settings.json，见下方「遥测」）；未设时 TTY 首问 / 非 TTY 默认开 | `off`                                  |
+| `MFLOWY_TELEMETRY`   | 遥测开关：`on` / `off`（显式设置覆盖 settings.json，见下方「遥测」）；未设时 TTY 首问 / 非 TTY 默认开；`on` / `off` / `ask` 之外的值不上报并告警 | `off`                                  |
 
 ### 启动说明
 
@@ -172,7 +172,7 @@ uv run mflowy data_profile --file-path "..."            # 数据分析工具
 
 ## 遥测（Telemetry）
 
-CLI 工具调用诊断采集，同意制（TTY 首问落盘 / 非 TTY 默认开 + stderr 关闭指引 / login 成功即同意），手写 OTLP 发送器 fire-and-forget，端点不可达时完全透明不影响工具调用，仅覆盖 CLI 入口。隐私契约见 [PRIVACY.md](PRIVACY.md)，接入与配置详情见 [packages/app/README.md](packages/app/README.md)。
+CLI 工具调用诊断采集，同意制（TTY 首问落盘 / 非 TTY 默认开 + stderr 关闭指引 / login 成功即同意），手写 OTLP 发送器 fire-and-forget，端点不可达时完全透明不影响工具调用，仅覆盖 CLI 入口。同意判不了时（`MFLOWY_TELEMETRY` 是别的值、settings.json 的 `telemetry` 值不是布尔、或文件损坏）不上报并告警。隐私契约见 [PRIVACY.md](PRIVACY.md)，接入与配置详情见 [packages/app/README.md](packages/app/README.md)。
 
 ## 贡献
 

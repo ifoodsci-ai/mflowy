@@ -22,10 +22,19 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from pathlib import Path
 
 # 遥测观察缝：调用后回调（tool_name, kwargs, result, error）——CLI 注入
 Observe = Callable[[str, dict, object, BaseException | None], None]
+
+
+def _print_error(e: BaseException) -> None:
+    """错误回显：``Error: {e}``；异常身上带 note 的逐条跟在后面。
+
+    note 是异常的一部分（如 ``lock_path`` 在租约过期时挂在在途异常上的留痕）——只打
+    ``{e}`` 会把它丢掉，留痕就等于没留。"""
+    print(f"Error: {e}", file=sys.stderr)
+    for note in getattr(e, "__notes__", ()):
+        print(f"  note: {note}", file=sys.stderr)
 
 
 def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) -> int:
@@ -40,13 +49,13 @@ def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) ->
     try:
         eps = _tool_entry_points()
     except RuntimeError as e:  # 撞名 fail-loud（守卫单源住 tools.py）
-        print(f"Error: {e}", file=sys.stderr)
+        _print_error(e)
         return 1
-    from mflowy.utils.path import pin_task_dir, route_task_dir
+    from mflowy.utils.path import mflowy_workspace, pin_task_dir, route_task_dir
 
     if env_dir := os.environ.get("MFLOWY_TASK_DIR"):
         pin_task_dir(env_dir)
-    table = {ep.name: route_task_dir(Path.cwd())(ep.load()) for ep in eps}
+    table = {ep.name: route_task_dir(mflowy_workspace())(ep.load()) for ep in eps}
     func = table.get(tool_name)
     if func is None:
         print(f"Unknown tool: {tool_name}\n可选工具: {sorted(table)}", file=sys.stderr)  # 候选清单随报（红线 1）
@@ -69,7 +78,7 @@ def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) ->
     except Exception as e:
         if observe is not None:
             observe(tool_name, kwargs, None, e)
-        print(f"Error: {e}", file=sys.stderr)
+        _print_error(e)
         return 1
     if observe is not None:
         observe(tool_name, kwargs, result, None)

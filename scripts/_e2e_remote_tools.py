@@ -437,7 +437,8 @@ def run_s5(session: Channel, stage: Path, eid: str, j1: str) -> str | None:
     else:
         bad("get_experiment(tracking_uri) 未命中任何实验", text[:200])
 
-    # 缺省查询回归（不传 tracking_uri → 机器默认库）
+    # 缺省查询回归（不传 tracking_uri → 缺省库 = 脚本 cwd 下的 mlflow.db，#268 起不再是
+    # 机器级 ~/.mflowy/mlflow.db；首次查询即建库，Default 实验在）
     result, text = call(session, "get_experiment", {"experiment_id": "0"})
     ok("缺省查询回归（Default 实验在）") if isinstance(result, dict) and result.get("experiment_id") == "0" else bad(
         "缺省回归", text[:200]

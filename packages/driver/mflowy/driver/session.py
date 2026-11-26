@@ -33,18 +33,18 @@ driver=机制、域=策略——两种操作面共用一套盘上机制与守卫
 
 from __future__ import annotations
 
-import fcntl
 import json
 import shutil
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from pathlib import Path
+from types import TracebackType
 from typing import Any, ClassVar
 
-from mflowy.utils.file import write_text_atomic
+from mflowy.utils.file import RenewalFileLocker, lock_path, write_text_atomic
 from pydantic import BaseModel
 
 from .pomdp import (
@@ -61,11 +61,22 @@ OBSERVATION_FILE = "observation.json"
 DECISION_LOG_FILE = "decision.log"
 MEMO_FILE = "memo.json"
 COMMIT_LOCK_FILE = ".commit.lock"
+# 会话提交锁的租约。临界区全是本地 I/O（读盘、合并、写盘、追加日志——慢面在锁外），
+# 毫秒到秒级；60s 留出两个数量级的余量，只有持有进程真卡死时才会到期，而那正是
+# 要让别的分支接管的时候（#268）
+_COMMIT_LOCK_LEASE_SECONDS = 60.0
 
 
 class _SessionLock:
-    """会话目录提交锁（#225 裁定 3 并行分支，#218 落地）：跨进程 ``fcntl.flock``
-    互斥、进程内可重入（域 board 写与壳投影写同锁嵌套——注册表按目录去重）。
+    """会话目录提交锁（#225 裁定 3 并行分支，#218 落地）：跨进程文件锁、进程内可重入
+    （域 board 写与壳投影写同锁嵌套——注册表按目录去重）。
+
+    本类只管进程内的策略：注册表与深度计数。拿锁、放锁、租约看门狗全部委派
+    ``mflowy.utils.file.lock_path``——锁文件名 ``.commit.lock`` 是盘上约定（新旧版本
+    并行操作同一会话靠它互斥），不走 ``<目标>.lock``。本类自身就是上下文管理器：最外层
+    ``with`` 进入它的上下文，之后各层共用同一次持有（续期回柄是同一个对象），最外层
+    退出时才真正放锁。等待无限（提交不该因为排队而失败），租约时长见
+    ``_COMMIT_LOCK_LEASE_SECONDS``。
 
     提交 + 长等待不持锁（并行度保持），收尾 commit 进锁做键控合并（steps /
     决策日志追加天然可交换）。CLI 单进程单会话为主，注册表访问不加线程锁
@@ -77,7 +88,8 @@ class _SessionLock:
     def __init__(self, dir_: Path) -> None:
         self._dir = dir_
         self._depth = 0
-        self._fh = None
+        self._held: AbstractContextManager[RenewalFileLocker] | None = None
+        self._renewal: RenewalFileLocker | None = None
 
     @classmethod
     def for_dir(cls, dir_: Path) -> _SessionLock:
@@ -88,20 +100,36 @@ class _SessionLock:
             cls._registry[key] = lock
         return lock
 
-    def acquire(self) -> None:
-        if self._depth == 0:  # 先开门后计数：open 失败不残留 depth（残留即互斥面静默失效）
-            self._fh = open(self._dir / COMMIT_LOCK_FILE, "a")
-            assert self._fh is not None  # 上一行刚赋值（收窄 Optional——flock 形参面）
-            fcntl.flock(self._fh, fcntl.LOCK_EX)
+    def __enter__(self) -> RenewalFileLocker:
+        """进入一层；最外层进入时拿锁并起看门狗。返回续期回柄（各层拿到的是同一个对象）。"""
+        if self._depth == 0:  # 先拿锁后计数：拿锁失败不残留 depth（残留即互斥面静默失效）
+            if not self._dir.is_dir():  # 锁层会顺手建父目录——不能把已删除的会话目录建回来
+                raise FileNotFoundError(f"会话目录不存在：{self._dir}")
+            self._held = lock_path(self._dir / COMMIT_LOCK_FILE, lease=_COMMIT_LOCK_LEASE_SECONDS, wait=None)
+            try:
+                self._renewal = self._held.__enter__()
+            except BaseException:
+                self._held = None
+                raise
         self._depth += 1
+        assert self._renewal is not None  # depth>0 ⇒ 回柄在手（with 语句保证 enter/exit 配对）
+        return self._renewal
 
-    def release(self) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        """退出一层；最外层退出时放锁。
+
+        在途异常原样交给上下文管理器：原异常照常穿出，不被「租约过期」盖掉。没有异常
+        在途而租约中途过期，``lock_path`` 在这里抛 ``LockLeaseExpired``。
+        """
         self._depth -= 1
-        if self._depth == 0:
-            assert self._fh is not None  # acquire 配对保证（depth>0 ⇒ fh 在手）
-            fcntl.flock(self._fh, fcntl.LOCK_UN)
-            self._fh.close()
-            self._fh = None
+        assert self._depth >= 0  # with 语句保证 exit 与 enter 配对
+        if self._depth > 0:
+            return
+        assert self._held is not None  # depth 归零前必然经历过最外层进入（with 语句保证）
+        held, self._held, self._renewal = self._held, None, None
+        held.__exit__(exc_type, exc, tb)
 
 
 def _canonical(prior: Mapping[str, Any] | BaseModel | None) -> str | None:
@@ -803,17 +831,20 @@ class POMDPSession[S: BaseModel, P: BaseModel]:
     # ── 内部件（三个 RWA 原语与门）─────────────────────────────────────────
 
     @contextmanager
-    def commit_lock(self) -> Iterator[None]:
+    def commit_lock(self) -> Iterator[RenewalFileLocker]:
         """收尾提交锁（#225 裁定 3，#218 落地）：会话目录 ``.commit.lock`` 文件锁
-        ——跨进程互斥（flock）、进程内可重入（域 board 重读合并与壳投影写同锁嵌套）。
-        提交 + 长等待不持锁（并行分支度保持）；锁内各 commit 面**重读盘上事实再
-        合并**（steps / board 条目 / 决策日志追加——分支间可交换）。"""
+        ——跨进程互斥、进程内可重入（域 board 重读合并与壳投影写同锁嵌套）。
+
+        yield 续期回柄：持有超过 ``_COMMIT_LOCK_LEASE_SECONDS`` 没续期，看门狗替本
+        进程放锁（别的分支随即接管），**最外层**退出之际抛 ``LockLeaseExpired``——
+        嵌套层自己退出时只减深度，租约过期之后才进入的嵌套层是无锁执行的，错误留到
+        最外层退出才报（嵌套层自己调续期回柄的除外，那会当场抛）；临界区自己抛了
+        异常则原异常穿出，不被它盖掉（但带一条 note，CLI 错误输出随 ``Error:`` 回显）。
+        提交 + 长等待不持锁（并行分支度保持）；锁内各 commit 面**重读盘上事实再合并**
+        （steps / board 条目 / 决策日志追加——分支间可交换）。"""
         lock = _SessionLock.for_dir(self._dir)
-        lock.acquire()
-        try:
-            yield
-        finally:
-            lock.release()
+        with lock as renewal:  # 原异常穿出 / 无异常时租约过期的 LockLeaseExpired，都在 __exit__ 里交代
+            yield renewal
 
     def _gate_mutable(self) -> Observation:
         """可变打开的终态门：已终态会话动作面为空（apply/rollback 共用）。"""

@@ -103,9 +103,12 @@ def main() -> None:
         mock_dir = Path(td) / "mock"
         mock_dir.mkdir()
         (mock_dir / "session_mock.py").write_text(_MOCK_MODULE, encoding="utf-8")
-        # 环境自隔离：tracking 与会话根都落 td（不污染用户库 / ~/.mflowy——本地复跑零残留）
-        os.environ.setdefault("MLFLOW_TRACKING_URI", f"sqlite:///{Path(td) / 'mlflow.db'}")
-        os.environ.setdefault("MFLOWY_TASK_DIR", td)
+        # 环境自隔离：tracking 与会话根都落 td（不污染用户库 / ~/.mflowy——本地复跑零残留）。
+        # 空串按未设置（与 CLI 一致，#268）——setdefault 挡不住空串，继承到空串就落不到 td
+        if not os.environ.get("MLFLOW_TRACKING_URI"):
+            os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{Path(td) / 'mlflow.db'}"
+        if not os.environ.get("MFLOWY_TASK_DIR"):
+            os.environ["MFLOWY_TASK_DIR"] = td
 
         donor = build_donor(str(csv))
         os.environ.update(

@@ -88,7 +88,7 @@ driver 编排，忽略模式专属参数）与 `remote`（RemoteJobProvider—�
 启用；提交面 `mflowy-job wrap`，受理即返回，`platform_experiment_id` 必填、`inherit_platform_job_id`
 作跨 Job 继承）两种等价形态；`switch_job_provider` 工具切换执行模式（#243：写全局配置根
 `~/.mflowy/settings.json` 的 `job_provider` 键，跨进程持久；解析序 env `MFLOWY_JOB_PROVIDER`
-钉住 > settings.json > 缺省 local）。MFlowy 不内置绑定任何远程执行平台——
+钉住 > settings.json > 缺省 local；settings 值须为非空字符串——`null` 等同未配置，其余报错并指出文件与键，#268）。MFlowy 不内置绑定任何远程执行平台——
 实现 `JobProvider` 协议（`job_provider/protocol.py`）的 **4 个类型化方法**（与 compute 四工具同名，
 每个方法带 `headers: Mapping[str, object] | None` 契约形参——#243 起 `_meta` 直传面随 MCP
 通道退役，恒 None），即可把建模工具委派到任意执行环境——K8s Job、远程集群、
@@ -103,5 +103,5 @@ MFLOWY_JOB_PROVIDER=my_pkg.job_provider:MyRemoteProvider \
 uvx --from "mflowy[local]" mflowy --help
 ```
 
-- `MFLOWY_JOB_PROVIDER`：`local`（默认）或 `module:Class`；模块经宿主 `sys.path` 解析，provider 以标准 Python 包交付
+- `MFLOWY_JOB_PROVIDER`：`local`（默认）/ `remote`（内置平台受理）/ `module:Class`（自定义）；未设时读 `~/.mflowy/settings.json` 的 `job_provider` 键。自定义模块经宿主 `sys.path` 解析，provider 以标准 Python 包交付
 - 远程工具的平台身份（OAuth 登录与 Bearer 接线）见 [mflowy-app README](../../app/README.md)「平台登录」节

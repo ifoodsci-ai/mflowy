@@ -100,9 +100,20 @@ class TestApplyFontGroup:
         with pytest.raises(ValueError, match=r"候选.*arial_heiti"):
             apply_font_group()
 
-    def test_non_dict_env_key_treated_as_unconfigured(self, tmp_path):
-        """env 键非对象（坏配置）→ 按未配置处理（settings 读纪律：坏值不炸调用方）。"""
+    @pytest.mark.parametrize("bad", [42, "arial_heiti", ["arial_heiti"]])
+    def test_non_dict_env_key_fails_loud(self, tmp_path, bad):
+        """env 键不是对象：按未配置处理会让用户写进 settings 的字体设置静默失效——fail-loud（#268）。
+
+        报错带文件路径：与另两处值校验（telemetry / job_provider）同一形状，指向真正的出处。"""
         (tmp_path / ".mflowy").mkdir()
-        (tmp_path / ".mflowy" / "settings.json").write_text(json.dumps({"env": 42}), encoding="utf-8")
-        apply_font_group()
-        assert plt.rcParams["font.family"] == SANS_SERIF
+        (tmp_path / ".mflowy" / "settings.json").write_text(json.dumps({"env": bad}), encoding="utf-8")
+        with pytest.raises(ValueError, match=r"env.*对象") as excinfo:
+            apply_font_group()
+        assert str(tmp_path / ".mflowy" / "settings.json") in str(excinfo.value)
+
+    def test_null_env_key_fails_loud(self, tmp_path):
+        """env 键显式为 null 不是对象：fail-loud（裁定只对 job_provider 说了「null 等同未配置」）。"""
+        (tmp_path / ".mflowy").mkdir()
+        (tmp_path / ".mflowy" / "settings.json").write_text(json.dumps({"env": None}), encoding="utf-8")
+        with pytest.raises(ValueError, match=r"env.*对象"):
+            apply_font_group()

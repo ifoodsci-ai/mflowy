@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
 
-from .path import task_dir
+from .path import task_anchor, task_dir
 
 # mlflow 延迟导入（deliberate design）：tracking 是实现细节，仅真实 tracking 调用点拉起
 # ——裸 CLI（list-nodes）与测试态（FakeTracking 绑定）不付 ~1.5s 的 mlflow import 成本。
@@ -280,22 +280,26 @@ def use_tracking(t: Tracking) -> Iterator[Tracking]:
 
 
 def default_tracking_uri() -> str:
-    """固定默认 tracking 库（~/.mflowy/mlflow.db），与任务目录解耦。
+    """默认追踪库：任务目录下的 ``mlflow.db``，未绑定 task_dir 时落工作目录。
 
-    mflowy-job/CLI 子进程中 task_dir 随计算任务漂移（或未设置），默认值若
-    挂靠 task_dir，查询工具要么报错、要么命中上一次任务的临时库；
-    固定路径保证 workflow 侧（setup）与查询侧（mflowy.app.tools）同库。
+    追踪态是业务工件，跟工作空间走——与容器内的 zip 契约同语义（mlflow.db 与
+    ``.mlruns/`` 同根，#155）。#268 起不再落机器级 ``~/.mflowy/mlflow.db``：那个
+    位置让全机所有工作目录共用一个库。纯函数，不建目录也不建库。要读别的
+    工作目录的库，用查询工具的 ``tracking_uri`` 参数或 ``MLFLOW_TRACKING_URI``。
     """
-    d = Path.home() / ".mflowy"
-    d.mkdir(exist_ok=True)
-    return f"sqlite:///{d / 'mlflow.db'}"
+    return f"sqlite:///{task_anchor() / 'mlflow.db'}"
 
 
 def setup():
-    """设置 MLflow tracking URI（幂等）。"""
+    """设置 MLflow tracking URI（幂等）：``MLFLOW_TRACKING_URI`` 设了且非空就用它，否则用默认库。
+
+    空串按未设置处理（同 ``MFLOWY_TASK_DIR``）：``os.getenv(name, default)`` 的默认值只在变量
+    未设置时生效，空串会原样交给 mlflow——它把没有 scheme 的 URI 认成 filestore 后端，首次
+    用库就抛 maintenance mode 异常，报错里看不出真正的原因（#268）。
+    """
     import mlflow
 
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", default_tracking_uri())
+    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI") or default_tracking_uri()
     mlflow.set_tracking_uri(tracking_uri)
 
 

@@ -32,6 +32,21 @@ def _apply(ss: POMDPSession, action: str = "clean__x", *, reward: float = 0.1, v
         o.biz = {**o.biz, "v": version}
 
 
+# 另一个进程的等锁者：报「已在等」后开始等会话提交锁，拿到后打印等了多久（秒）。
+# 会话锁的可重入是进程级的，同进程的线程再进会被当成重入——互斥与租约的用例必须用真子进程。
+_WAIT_COMMIT_LOCK = """\
+import sys, time
+from mflowy.driver.session import POMDPSession
+
+ss = POMDPSession.open(sys.argv[1])
+print("waiting", flush=True)
+t0 = time.monotonic()
+with ss.commit_lock():
+    pass
+print(f"{time.monotonic() - t0:.3f}")
+"""
+
+
 # ── 生命周期：构造 / open / start / load_or_start ──────────────────────────
 
 
@@ -322,6 +337,126 @@ class TestCommitLock:
         assert o.validation.steps == 2
         recs = [json.loads(x) for x in (ss.dir / DECISION_LOG_FILE).read_text(encoding="utf-8").splitlines()]
         assert [r.get("failed") for r in recs] == [None, True]  # B 成功（无旗）+ A 失败条目
+
+    def test_missing_session_dir_fails_loud_instead_of_being_recreated(self, tmp_path):
+        """会话目录已不在：报错，而不是被拿锁这一步顺手建回来（建回来等于复活一个残缺的会话）。"""
+        import shutil
+
+        ss = _start(tmp_path)
+        shutil.rmtree(ss.dir)
+        with pytest.raises(FileNotFoundError, match="会话目录不存在"):
+            with ss.commit_lock():
+                pass
+        assert not ss.dir.exists()
+
+    def test_commit_lock_yields_a_renewal_handle(self, tmp_path):
+        """commit_lock() yield 续期回柄；嵌套进入拿到的是同一个——看门狗只挂在最外层那次持有上（#268）。"""
+        ss = _start(tmp_path)
+        with ss.commit_lock() as outer:
+            assert callable(outer)
+            with ss.commit_lock() as inner:
+                assert inner is outer
+
+    def test_lease_expiry_lets_another_process_take_over_and_fails_the_holder(self, tmp_path, monkeypatch):
+        """持有分支超过租约没续期（卡死）：看门狗替它放锁，别的进程接管；持有分支退出时报 LockLeaseExpired。"""
+        import subprocess
+        import sys
+        import threading
+
+        import mflowy.driver.session as session_mod
+        from mflowy.utils.file import LockLeaseExpired
+
+        monkeypatch.setattr(session_mod, "_COMMIT_LOCK_LEASE_SECONDS", 0.3)
+        ss = _start(tmp_path)
+        acquired, proceed = threading.Event(), threading.Event()
+        outcome = {}
+
+        def stuck_branch():
+            try:
+                with ss.commit_lock():
+                    acquired.set()
+                    proceed.wait(10)  # 不续期——一直卡到测试放行
+                outcome["exit"] = "normal"
+            except BaseException as exc:  # 把线程内的结果带回主线程断言
+                outcome["exit"] = exc
+
+        thread = threading.Thread(target=stuck_branch)
+        thread.start()
+        waiter = None
+        try:
+            assert acquired.wait(5)
+            waiter = subprocess.Popen(
+                [sys.executable, "-c", _WAIT_COMMIT_LOCK, ss.observation_json], stdout=subprocess.PIPE, text=True
+            )
+            assert waiter.stdout is not None and waiter.stdout.readline().strip() == "waiting"
+            out, _ = waiter.communicate(timeout=15)
+            assert waiter.returncode == 0, out
+            # 持有分支在放行之前不会退出：别的进程能拿到锁，只能是因为租约到期
+            assert float(out) >= 0.2, f"别的进程没等到租约到期就拿到了锁（{out.strip()}s）"
+        finally:
+            proceed.set()
+            thread.join(5)
+            if waiter is not None and waiter.poll() is None:
+                waiter.kill()
+                waiter.wait(5)
+        assert isinstance(outcome["exit"], LockLeaseExpired)
+
+    def test_renewal_keeps_a_branch_locked_past_the_original_lease(self, tmp_path, monkeypatch):
+        """持有分支持续续期：别的进程等了 1.0s（远超 0.4s 的租约）也拿不到锁；持有分支正常退出。"""
+        import subprocess
+        import sys
+        import threading
+        import time
+
+        import mflowy.driver.session as session_mod
+
+        monkeypatch.setattr(session_mod, "_COMMIT_LOCK_LEASE_SECONDS", 0.4)
+        ss = _start(tmp_path)
+        acquired, stop = threading.Event(), threading.Event()
+        outcome = {}
+
+        def renewing_branch():
+            try:
+                with ss.commit_lock() as renewal:
+                    acquired.set()
+                    while not stop.wait(0.1):  # 每 0.1s 把 0.4s 的租约续一次
+                        renewal(0.4)
+                outcome["exit"] = "normal"
+            except BaseException as exc:  # 把线程内的结果带回主线程断言
+                outcome["exit"] = exc
+
+        thread = threading.Thread(target=renewing_branch)
+        thread.start()
+        try:
+            assert acquired.wait(5)
+            waiter = subprocess.Popen(
+                [sys.executable, "-c", _WAIT_COMMIT_LOCK, ss.observation_json], stdout=subprocess.PIPE, text=True
+            )
+            assert waiter.stdout is not None and waiter.stdout.readline().strip() == "waiting"
+            time.sleep(1.0)  # 期间持有分支一直在续期
+            stop.set()
+            out, _ = waiter.communicate(timeout=15)
+            assert waiter.returncode == 0, out
+        finally:
+            stop.set()
+            thread.join(5)
+        assert float(out) >= 0.8, f"续了期的持有分支在租约到期后仍丢了锁（{out.strip()}s）"
+        assert outcome["exit"] == "normal", f"续了期的持有分支不该失败，实际：{outcome['exit']!r}"
+
+    def test_body_exception_is_not_masked_by_lease_expiry(self, tmp_path, monkeypatch):
+        """临界区抛了异常、期间租约又过了期：穿出的是原异常，不被 LockLeaseExpired 盖掉；锁照常释放。"""
+        import time
+
+        import mflowy.driver.session as session_mod
+
+        monkeypatch.setattr(session_mod, "_COMMIT_LOCK_LEASE_SECONDS", 0.15)
+        ss = _start(tmp_path)
+        with pytest.raises(ValueError, match="动作失败"):
+            with ss.commit_lock():
+                time.sleep(0.4)
+                raise ValueError("动作失败")
+        with ss.commit_lock():
+            pass
 
 
 # ── o_actions 投影钩子（④）与盘上 memo（③） ────────────────────────────────

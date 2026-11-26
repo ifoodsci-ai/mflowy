@@ -75,7 +75,18 @@ CLI 入口（`mflowy`）的工具调用诊断上报：工具名、输入输出�
 _Avoid_: 裸用「遥测」指上报（与遥测面双义）
 
 **同意门**:
-CLI 遥测的同意机制（#243 TTY 分流）：settings.json `telemetry` 键缺省时 TTY 首问落盘（此后不再问）/ 非 TTY 默认开 + stderr 关闭指引；`on` / `off` env 显式覆盖（无交互场景常设配置）；`mflowy login` 成功无条件写 `telemetry=true`（登录即同意）。隐私契约单源见 PRIVACY.md。
+CLI 遥测的同意机制（#243 TTY 分流）：settings.json `telemetry` 键缺省时 TTY 首问落盘（此后不再问）/ 非 TTY 默认开 + stderr 关闭指引；`on` / `off` env 显式覆盖（无交互场景常设配置）；`mflowy login` 成功无条件写 `telemetry=true`（登录即同意）。同意判不了时（env 是 on / off / ask 之外的值 / settings 值不是 bool / settings.json 损坏）不上报 + stderr 告警（#268——不替用户决定）。隐私契约单源见 PRIVACY.md。
+
+**两个空间（`mflowy_home` / 工作空间）**:
+mflowy 自己的空间 = `~/.mflowy`（凭据、settings.json、api.key——平台状态跟人走，单源 `mflowy_home()`）；
+业务工作空间 = 当前任务目录（task_dir），未绑定时为当前工作目录（单源 `mflowy_workspace()`）——落点由
+`task_anchor()` 汇总；会话、默认追踪库、lightning 日志等业务输出一律落这里（#268）。
+_Avoid_: 把 `~/.mflowy` 当业务工件的兜底；「home」「工作区」裸用而不说是哪一个
+
+**租约（lease）与等待上限（wait）**:
+跨进程文件锁的两个时长：`lease` 是持有方最长持有多久（到期由看门狗替它放锁，别的进程接管，
+持有方退出时报 `LockLeaseExpired`——临界区自己抛了异常则原异常穿出、带一条 note）；`wait` 是等待方最长等多久（到期抛 `TimeoutError`，None = 一直等）。
+_Avoid_: 「锁超时」——同时指两者，有歧义
 
 #### 会话与域（0.2.0）
 
@@ -105,9 +116,12 @@ Handle。可观测性以域观测函数覆盖面为界（清洗 = 检测算子�
 `counts_step(action)` 谓词声明（预算 = 什么动作吃步，域语义）；与 flow 词条的退役词
 "steps"（YAML 控制结构旧称）不同物。
 落位域线（#207）：会话状态工件跟任务走（根 = task_dir 锚
-`anchor/{clean,modeling}_sessions`——env 覆盖 MFLOWY_*_SESSIONS 退役，缺省锚
-`~/.mflowy` 下路径与旧版相同；旧会话按绝对路径直开仍可达）× 平台状态跟人走
-（凭据/遥测恒 `~/.mflowy`）。
+`anchor/{clean,modeling}_sessions`——env 覆盖 MFLOWY_*_SESSIONS 退役，缺省锚为
+工作目录（#268，此前是 `~/.mflowy`）；旧会话按绝对路径直开仍可达）× 平台状态
+跟人走（凭据/settings.json/api.key 恒 `~/.mflowy`）。两个空间各有一个单源
+helper：`mflowy_home()`（mflowy 自己的空间）与 `mflowy_workspace()`（当前工作目录——业务工作空间未绑定
+任务目录时的落点）；业务输出路径——会话锚、默认追踪库、lightning 日志——的落点由 `task_anchor()`
+汇总，未绑定时一律是工作目录。
 _Avoid_: 环境引擎（与 runner 混淆）；MDP（0.2.0 起的旧称——prose 统一 POMDP）；SessionContext（Context 一词归 DAG 任务节点，持久会话不以瞬态作用域命名——#89）
 
 **先验（prior）家族**:

@@ -1,8 +1,9 @@
-"""建模会话根锚定链契约（#207/#208）：task_dir 锚 > 缺省 ~/.mflowy；env 退役（BREAKING）。
+"""建模会话根锚定链契约（#207/#208）：task_dir 锚 > 缺省工作目录；env 退役（BREAKING）。
 
 镜像 data 域 test_clean_session_root.py 的三钉：①锚定时会话落
-``<anchor>/modeling_sessions``；②无锚（直接 import）落 ``~/.mflowy/modeling_sessions``
-（旧缺省路径逐字相同）；③旧会话按绝对路径 ``POMDPSession.open`` 仍可达（零迁移零回退）。
+``<anchor>/modeling_sessions``；②无锚（直接 import）落工作目录下的 ``modeling_sessions``
+（#268：兜底是 ``mflowy_workspace()`` 而非 ``~/.mflowy``）；③旧会话按绝对路径
+``POMDPSession.open`` 仍可达（零迁移零回退）。
 """
 
 from pathlib import Path
@@ -67,14 +68,15 @@ class TestAnchorChain:
         finally:
             reset_task_dir(token)
 
-    def test_no_anchor_falls_back_to_home_default(self, tmp_path, monkeypatch, no_anchor):
-        """②无锚（直接 import）落 ~/.mflowy/modeling_sessions——旧缺省路径逐字相同。"""
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        assert ms._root() == tmp_path / ".mflowy" / "modeling_sessions"
+    def test_no_anchor_falls_back_to_workspace(self, tmp_path, monkeypatch, no_anchor):
+        """②无锚（直接 import）落工作目录下的 modeling_sessions。"""
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        monkeypatch.chdir(workspace)
+        assert ms._root() == workspace / "modeling_sessions"
         observation_json, s = _start(tmp_path)  # 端到端钉
         assert (
-            Path(observation_json).is_file()
-            and Path(observation_json).parent.parent == tmp_path / ".mflowy" / "modeling_sessions"
+            Path(observation_json).is_file() and Path(observation_json).parent.parent == workspace / "modeling_sessions"
         )
 
     def test_old_session_reachable_by_absolute_path(self, tmp_path, no_anchor):
@@ -97,5 +99,5 @@ class TestAnchorChain:
     def test_env_override_retired(self, tmp_path, monkeypatch, no_anchor):
         """env MFLOWY_MODELING_SESSIONS 已退役（#207 BREAKING）——设值不再生效。"""
         monkeypatch.setenv("MFLOWY_MODELING_SESSIONS", str(tmp_path / "elsewhere"))
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        assert ms._root() == tmp_path / ".mflowy" / "modeling_sessions"
+        monkeypatch.chdir(tmp_path)
+        assert ms._root() == tmp_path / "modeling_sessions"

@@ -63,7 +63,7 @@ from mflowy.driver.discover import CatalogMiss, get_node, namespace_nodes  # noq
 
 def _root() -> Path:
     """会话 root（#207 锚定链）：``task_anchor()/clean_sessions``——链序单源住
-    task_anchor（无绑定落 ~/.mflowy，缺省路径与旧版逐字相同）。env
+    task_anchor（无绑定落工作目录，#268）。env
     MFLOWY_CLEAN_SESSIONS 已退役（BREAKING，见 CHANGELOG）。"""
     from mflowy.utils.path import task_anchor
 

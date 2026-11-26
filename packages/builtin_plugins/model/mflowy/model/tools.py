@@ -565,13 +565,13 @@ def switch_job_provider(
 
     from mflowy.utils.settings import write_key
 
-    from .job_provider import _load_provider_class, get_job_provider, resolve_provider_spec
+    from .job_provider import ENV_PROVIDER, ENV_SOURCE, _load_provider_class, get_job_provider, resolve_provider_spec
 
     active = type(get_job_provider()).__name__
     resolved = resolve_provider_spec()
     active_name = {"LocalJobProvider": "local", "RemoteJobProvider": "remote"}.get(active, resolved)
 
-    env_spec = os.environ.get("MFLOWY_JOB_PROVIDER", "")
+    env_spec = os.environ.get(ENV_PROVIDER, "")
     entries: list[dict] = [
         {"name": "local", "available": True, "reason": "完全体直调（默认）", "active": active_name == "local"},
         {
@@ -583,12 +583,12 @@ def switch_job_provider(
     ]
     if env_spec and env_spec not in ("local", "remote"):
         try:
-            _load_provider_class(env_spec)
+            _load_provider_class(env_spec, source=ENV_SOURCE)
             entries.append(
                 {
                     "name": env_spec,
                     "available": True,
-                    "reason": "env MFLOWY_JOB_PROVIDER 自定义 provider",
+                    "reason": f"env {ENV_PROVIDER} 自定义 provider",
                     "active": active_name == env_spec,
                 }
             )
@@ -600,7 +600,7 @@ def switch_job_provider(
 
     if env_spec and provider != env_spec:
         raise ValueError(
-            f"参数来源冲突：env MFLOWY_JOB_PROVIDER 已钉住 {env_spec!r}——settings.json 切换被钉住键遮蔽"
+            f"参数来源冲突：env {ENV_PROVIDER} 已钉住 {env_spec!r}——settings.json 切换被钉住键遮蔽"
             f"（要切 {provider!r} 请改 env 而非本工具）"
         )
 
@@ -615,7 +615,7 @@ def switch_job_provider(
     else:
         names = [e["name"] for e in entries]
         raise ValueError(
-            f"未知执行模式 {provider!r}——可选：{names}（module:Class 仅经 env MFLOWY_JOB_PROVIDER 预配置，不收工具入参）"
+            f"未知执行模式 {provider!r}——可选：{names}（module:Class 仅经 env {ENV_PROVIDER} 预配置，不收工具入参）"
         )
     write_key("job_provider", target)
     if target == "local":
@@ -627,7 +627,7 @@ def switch_job_provider(
 
         _set_job_provider(RemoteJobProvider())
     else:
-        _set_job_provider(_load_provider_class(target)())
+        _set_job_provider(_load_provider_class(target, source=ENV_SOURCE)())
     return {"active": target, "switched": True, "persisted": "~/.mflowy/settings.json job_provider"}
 
 

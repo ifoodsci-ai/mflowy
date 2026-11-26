@@ -51,6 +51,31 @@ def test_runtime_error_not_masqueraded_as_invalid_args(monkeypatch, capsys):
     assert "runtime type blowup" in err
 
 
+def test_exception_notes_reach_stderr(monkeypatch, capsys):
+    """异常身上的 note 跟在 Error 后面上 stderr。
+
+    租约过期的留痕只挂在异常对象上（``lock_path`` 的 ``add_note``）——错误出口不打出来，
+    持有方就不知道自己的写入可能已与接管者交错（#268）。"""
+
+    def boom(**kwargs):
+        exc = ValueError("写入失败")
+        exc.add_note("文件锁的租约在临界区内已过期：本次写入可能已与接管者交错")
+        raise exc
+
+    _patch_eps(monkeypatch, boom_tool=boom)
+    assert runner.run_tool("boom_tool", {}) == 1
+    err = capsys.readouterr().err
+    assert "Error: 写入失败" in err
+    assert "租约在临界区内已过期" in err
+
+    def plain(**kwargs):
+        raise ValueError("没有 note")
+
+    _patch_eps(monkeypatch, plain_tool=plain)
+    assert runner.run_tool("plain_tool", {}) == 1
+    assert "note:" not in capsys.readouterr().err  # 没有 note 就不多出这一行
+
+
 def test_async_tool_awaited(monkeypatch, capsys):
     async def probe() -> dict:
         return {"ok": True}

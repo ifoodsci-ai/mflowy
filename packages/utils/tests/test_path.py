@@ -34,3 +34,43 @@ def test_task_dir_to_thread_propagation():
     assert asyncio.run(asyncio.to_thread(_thread_read)) == Path("/d/x")
     with pytest.raises(ValueError):
         task_dir()  # 线程 context 副本随线程结束丢弃，不泄漏到调用方
+
+
+def test_mflowy_home_is_dot_mflowy_under_home(tmp_path, monkeypatch):
+    """mflowy_home() = HOME 下的 .mflowy（凭据、settings.json、api.key 的落点根）。"""
+    from mflowy.utils.path import mflowy_home
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert mflowy_home() == tmp_path / ".mflowy"
+
+
+def test_mflowy_home_fails_loud_on_empty_home(monkeypatch):
+    """HOME 设成空串时 fail-loud：此时 Path.home() 不报错而返回 /（CPython 3.12 实测），
+    状态会静默落到根目录。"""
+    from mflowy.utils.path import mflowy_home
+
+    monkeypatch.setenv("HOME", "")
+    with pytest.raises(RuntimeError, match="HOME"):
+        mflowy_home()
+
+
+def test_mflowy_workspace_is_the_working_directory(tmp_path, monkeypatch):
+    """mflowy_workspace() = 当前工作目录（CLI 的执行路径）——task_dir 推不出时的兜底。"""
+    from mflowy.utils.path import mflowy_workspace
+
+    monkeypatch.chdir(tmp_path)
+    assert mflowy_workspace() == tmp_path.resolve()
+
+
+def test_task_anchor_unbound_falls_back_to_workspace(tmp_path, monkeypatch):
+    """未绑定 task_dir（直接 import 且没走路由）时会话锚落到工作目录，不再是 ~/.mflowy。
+
+    显式置空 ContextVar 模拟未绑定——套件内其他用例可能遗留绑定，真实未设态不可依赖。"""
+    from mflowy.utils.path import _TaskDir, task_anchor
+
+    token = _TaskDir.set(None)
+    try:
+        monkeypatch.chdir(tmp_path)
+        assert task_anchor() == tmp_path.resolve()
+    finally:
+        _TaskDir.reset(token)
