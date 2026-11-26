@@ -49,9 +49,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 伞票 #261 的债务·声明面。
 
 - **`@node(extra=...)` 与 `Node.extra`**：节点自带的结构化说明——值须 JSON 可编码
-  （不合规在 `node()` 调用时刻即拒），装饰期深拷贝后冻结为只读映射，缺省空；装饰器层面
-  拼错参数名照常 TypeError（不设 `**kwargs` 兜底）。`get-node-info` 对可用节点下发
-  `extra`（仅节点声明了的时候在场），driver 对内容零域感知
+  （不合规在 `node()` 调用时刻即拒；已冻结的只读映射形态同样重新过闸，非映射入参——
+  包括 `0` / `""` 这类假值——一律拒绝，不当成空），装饰期深拷贝后冻结为顶层只读映射
+  （嵌套值是纯 JSON 数据，按约定不可写），缺省空；装饰器层面拼错参数名照常 TypeError
+  （不设 `**kwargs` 兜底）。`get-node-info` 对可用节点下发 `extra`（仅节点声明了的时候
+  在场），driver 对内容零域感知
+- **BREAKING：`.mdp_family` 退役（第三方族声明的形状变了）**：族节点函数上的属性尾巴
+  `X.mdp_family = {...}` 删除——节点函数零属性挂载。`structure` 迁入装饰器
+  `@node(namespace="model", extra={"design_hint": {...}})`，三个键（`cat_support` /
+  `scaling_need` / `min_samples`）平铺。design_hint 是纯机器面先验——agent 所设计模型的
+  验证门的判据（会话 FE 守卫照读），只在 `get-node-info` 暴露（`extra` 键，仅可用节点带）
+- **BREAKING：`regularizers` / `machinery` / `fit_params` 三键退役**——均无消费方：
+  `regularizers` 的读者（出题规则引擎）随 #120 退役，`machinery` 的最后读者（run_hpo
+  预检）与 `fit_params` 的中转（`_machinery_of`）随 #273 删除。各族模块级的 `_machinery`
+  闭包保留（节点函数自己的两行为派生在用），只是不再对外声明
+- **「是不是建模方法」的判据**：`get_node` 解析出的条目 `Node.extra` 里有 `design_hint`
+  键（取代 `getattr(fn, "mdp_family", None)`）。准入校验改校 design_hint——恰好三键，
+  值规则不变，未知键 / 缺键 / 坏值 / 异型 / 显式 null 一律 fail-loud 并附新的声明义务
+  文案；`_MDP_FAMILY_KEYS` / `_STRUCTURE_KEYS` / `_ADMISSION_DUTY` 退役
+- **BREAKING：族目录返回形状**——`registry.modeling_methods()` 由 `{名: {"mdp_family": meta}}`
+  改为 `{名: design_hint}`（平铺）；`family_meta(name)` 回校验后的平铺 design_hint；
+  `valid_structure` 第三参即平铺提示（形参名 `meta` → `hint`）
+- **BREAKING：`make_machinery` 签名**去掉首参 `fn`——
+  `make_machinery(model_cls_of, fixed=None, seed_key="random_state", skip=())`。闭包不再
+  按 node_key 查注册表兜底签名缺省，hyper 只由 `fixed` 与调用方的 `overrides` 组成
+  （导入族节点模块不再触碰注册表）；`skip` 的名字不进 estimator 参数面——出现在 `fixed`
+  或 `overrides` 即 raise。`family_param_defaults` 与 `MACHINERY_SKIP` 保留
+  （`registry.family_face` 在用）
+- 契约测试：五个族节点体传给 machinery 闭包的关键字参数覆盖签名全部 Annotated 超参
+  （静态 AST 检查——扣除管道参数与该族 `skip`）；导入族节点模块不查注册表（节点解析
+  缝位换成断言后 reload 仍成功）；design_hint 准入矩阵；第三方节点声明 design_hint 即进
+  清单；`get_node_info("model", "XGB")["extra"]`（真节点——全栈可用带 / 瘦装 + local
+  不可用不带 / 非 local 缺库照常带）。随对象退役：「machinery 是会话直调的 estimator
+  机器」与 `.mdp_family` 键集、fit_params 同一性三类用例
+- 文档：model README「族目录声明义务」节改为 design_hint、CONTEXT.md 登记 design_hint
+  词条、model-research-review skill 候选口径同频
 
 ### MLP 与 SHAP 链惰性化并挂可用性回调（#270，refactor·BREAKING 面向第三方 SHAP 链节点）
 

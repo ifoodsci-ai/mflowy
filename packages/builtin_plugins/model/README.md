@@ -48,34 +48,38 @@ findings 是真态的多对一投影——同聚合不同病灶不可分；u_inn
   不终训不碰 holdout——配 `hyperparameters_search` compute 工具做候选扫描
 - 全 pin（空间空）→ **training 行为**：全量拟合 + holdout 终评 + loader
   （`modeling` 工具 / plan 重放 / resume 的生产路径）
-- 共享底座 = `_pipeline.hyperparameters_search` + `_pipeline.training`（estimator 机器
-  由 `model/utils.make_machinery` 工厂从签名派生——缺省超参单一真源 = 签名）
+- 共享底座 = `_pipeline.hyperparameters_search` + `_pipeline.training`；estimator 机器 = 各族
+  模块的 `make_machinery` 闭包——hyper 只由 `fixed`（非签名的机器参数）与节点体显式传入的
+  签名超参组成（缺省超参单一真源 = 签名；闭包不查注册表兜底，节点体漏传由契约测试静态钉住）
 
-## 族目录声明义务（.mdp_family——会话 SDK 契约面）
+## 族目录声明义务（design_hint——会话 SDK 契约面）
 
-建模会话的族目录 = 运行期目录的 model 词表里带 `.mdp_family` 声明的节点，逐个经
+建模会话的族目录 = 运行期目录的 model 词表里带 design_hint 声明的节点，逐个经
 `get_node` 三步解析（#271：枚举与解析走目录唯一 adapter——「发现表键 = 注册表键」的
 硬门对清单同样生效，未装饰 / 错 namespace / 别名键的声明过不了开局准入）——
-**强制完整声明：未声明 = 对会话不可见**（DAG 词表不受影响）。第三方模型作者在节点
-函数上声明即入目录（第二种扩展形态的对偶面：加节点 vs 加整个环境）：
+**强制完整声明：未声明 = 对会话不可见**（DAG 词表不受影响）。第三方模型作者在节点的
+装饰器上声明即入目录（第二种扩展形态的对偶面：加节点 vs 加整个环境）：
 
 ```python
-MY_MODEL.mdp_family = {
-    "structure": {"cat_support": "encode", "scaling_need": True, "min_samples": 30},  # 相容性自声明
-    "regularizers": ("my_l2",),  # 正则面（可选——出题规则的正则收窄/pin 目标；无正则旋钮可缺省）
-    "machinery": make_machinery(MY_MODEL, _model_cls),  # 会话直调的 estimator 机器
-    # （task, x_preprocessors, seed=None, **overrides) -> (make_pipe, base_params, param_space)
-}
+@node(
+    namespace="model",
+    extra={"design_hint": {"cat_support": "encode", "scaling_need": True, "min_samples": 30}},
+)
+def MY_MODEL(...):
+    ...
 ```
 
-`.mdp_family` 是节点函数上的**唯一尾巴**（structure 直书内嵌、正则面并入——不再
-散挂 `.structure`/`.regularizers` 裸属性）。
+design_hint 是节点附带说明（`@node(extra=...)`——装饰期深拷贝后冻结为只读的
+`Node.extra`）里 model 域自定的一项：**纯机器面先验，agent 所设计模型的验证门的判据**
+——`cat_support`（原生类别支持 / 需编码）与 `scaling_need`（是否需要数值缩放）由会话
+FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容装配），`min_samples` 为预留的
+声明位；经 `get-node-info` 对可用节点下发（`extra` 键）。值须 JSON 可编码。
 
 签名即搜索空间的单一真源（默认 `ContinuousSpace`/`DiscreteSpace` = 动态维、常量默认 =
-静态固定）——`.mdp_family` 不复制空间（防第二真源漂移）；`machinery` 经工厂从签名
-派生（不手写第二份缺省表）。**声明在 `registry.modeling_methods()` 聚合期过准入
-校验**（缺键/值域错/未知键 → raise 并附本节指引——错误信息与文档同源）；破坏性变更
-受 CHANGELOG 语义化版本约束。
+静态固定）——design_hint 不复制空间（防第二真源漂移）。**声明在
+`registry.modeling_methods()` 聚合期过准入校验**：恰好三键——`cat_support` ∈
+{`native`, `encode`}、`scaling_need`（bool）、`min_samples`（int），缺键 / 未知键 / 坏值
+→ raise 并附本节指引——错误信息与文档同源；破坏性变更受 CHANGELOG 语义化版本约束。
 
 清单**只含当前环境可用的方法**：节点经 `available_callback` 判定不可用（如瘦装 +
 local 下缺重栈的 XGB/LGBM/CAT）时不进清单——开局点名即拒绝并报原生原因、缺省候选

@@ -17,7 +17,7 @@ disable-model-invocation: true
    量级约束；
 2. 检索同领域与跨领域的相似问题基准与方法（Kaggle 同型赛题、领域 survey、
    仓库 examples/）；
-3. 产出**结构化候选清单**（对齐运行期可用方法清单——已声明 `.mdp_family` 且当前环境
+3. 产出**结构化候选清单**（对齐运行期可用方法清单——已声明 design_hint 且当前环境
    可用者；清单外族 = 第一轮淘汰）。候选字段面**零硬编码**（#233）——一跳发现自
    `mflowy modeling_load_or_start -h` 的 `--candidates` 描述（校验闸同源：
    候选 ⊆ 当前环境可用的已声明方法、baseline 恰一、hints ⊆ 族签名声明空间）。评审要点：

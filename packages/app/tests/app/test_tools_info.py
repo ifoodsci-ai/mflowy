@@ -218,10 +218,10 @@ def test_get_node_info_delivers_family_design_hint_across_availability_states(mo
     """#272：族节点的 design_hint 经 extra 下发（真节点、真可用性回调，不经替身）——
     全栈 + local：可用节点带 extra；未声明附带说明的节点（loader）不带该键；
     瘦装 + local：不可用形状、不带 extra；执行模式非 local：缺库也可用，extra 照常下发。"""
-    import importlib.util
     from typing import cast
 
     import mflowy.model.job_provider as jp
+    from mflowy.model import extras
     from mflowy.model.job_provider.protocol import JobProvider
 
     monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")
@@ -230,8 +230,8 @@ def test_get_node_info_delivers_family_design_hint_across_availability_states(mo
     assert full["available"] is True and full["extra"] == _XGB_DESIGN_HINT
     assert "extra" not in get_node_info("model", "loader")
 
-    real_find_spec = importlib.util.find_spec
-    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None if name == "xgboost" else real_find_spec(name))
+    real_find_spec = extras._find_spec
+    monkeypatch.setattr(extras, "_find_spec", lambda name: None if name == "xgboost" else real_find_spec(name))
     try:
         thin = get_node_info("model", "XGB")  # 瘦装 + local：缺库不可用
         assert thin["available"] is False and "extra" not in thin
@@ -241,6 +241,29 @@ def test_get_node_info_delivers_family_design_hint_across_availability_states(mo
         assert remote["available"] is True and remote["extra"] == _XGB_DESIGN_HINT
     finally:
         jp.set_job_provider(None)
+
+
+def test_vocabulary_queries_survive_undecidable_execution_mode(tmp_path, monkeypatch):
+    """#261 × #268：settings.json 在盘但读不了 → 执行模式判不了。词表查询照常出全（查询退出码 0
+    的契约面）——带可用性回调的节点 available=false、原因原生带路径；不读执行模式的节点照常可用。"""
+    import mflowy.model.job_provider as jp
+    from mflowy.utils.settings import settings_path
+
+    home = tmp_path / "home"
+    (home / ".mflowy").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("MFLOWY_JOB_PROVIDER", raising=False)
+    settings_path().write_text("{bad json", encoding="utf-8")
+    jp.set_job_provider(None)
+    try:
+        entries = {e["name"]: e for group in list_nodes() for e in group["nodes"]}
+        info = get_node_info("model", "XGB")
+    finally:
+        jp.set_job_provider(None)
+    assert entries["model__XGB"]["available"] is False and str(settings_path()) in entries["model__XGB"]["reason"]
+    assert entries["model__RF"] == {**entries["model__RF"], "available": True} and "reason" not in entries["model__RF"]
+    assert "clean__drop_duplicate" in entries  # 与执行模式无关的域照常列出
+    assert info["available"] is False and str(settings_path()) in info["reason"] and "parameters_schema" not in info
 
 
 def test_get_node_info_available_carries_flag_and_no_reason():

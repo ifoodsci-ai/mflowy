@@ -228,6 +228,15 @@ id_columns/external_baseline；其中 target/task/id_columns 显式 > card 背�
 命名按内容不按过程；换协议 = board 作废 + test 重触，只能 abort 开新 episode。
 _Avoid_: ExperimentCard、ModelBrief、ModelingCard（协议卡禁用别名）；external_baseline 自由文本（#170 BREAKING——结构化 dict 是唯一形态）
 
+**设计提示（design_hint）**:
+model 域对建模方法的结构相容声明：节点经 `@node(namespace="model", extra={"design_hint": {...}})`
+自带的附带说明（extra 的 model 域内容），恰好三键平铺——`cat_support`（原生类别支持 /
+需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`。纯机器面先验，作为 agent 所
+设计模型的验证门的判据（会话 FE 守卫读它裁决）；同时是「是不是建模方法」的身份键——带它
+的 model 词表节点进族目录，未声明 = 对会话不可见。经 `get-node-info` 对可用节点下发；
+声明义务与准入校验见 [model 包 README](packages/builtin_plugins/model/README.md)。
+_Avoid_: structure / mdp_family（旧称——随节点函数上的属性尾巴退役）；把它当给 π 的建议或可选项（名称带 hint，实际是机器面的裁决依据，不是提示语）
+
 **平台实验（platform experiment）**:
 上游实验服务的实验容器，远程文件与平台任务的宿主。
 _Avoid_: 远程实验、云实验（实体归属 ≠ 执行模式）
