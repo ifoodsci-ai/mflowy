@@ -55,7 +55,8 @@ remote 模式须带 `platform_experiment_id`（先 `ensure_platform_experiment` 
 
 **读观测，自构动作**——引擎不出菜单：`modeling_observe(observation_json)` 回决策面——`findings`
 （**只投影本 combo 键**，你落诊的判读——单源，机器规则判读已退役）、`combo_key`、
-`models` 账本摘要（θ*/u_inner/冻结旗）、`has_cat`、`face`（各候选族超参面）。
+`models` 账本摘要（θ*/u_inner/冻结旗）、`has_cat`、`face`（各候选族超参面——只含当前
+环境可用的候选：不可用的方法不进观测面，`select_model` 点名它即被拒并报原生原因）。
 
 **判读回路**（#226 ⑥——统计证据 → 你的推理 → 落账 → 决策）：
 

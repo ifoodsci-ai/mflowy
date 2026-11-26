@@ -214,7 +214,7 @@ class CVCard:
         if max_steps < 1:
             raise ValueError(f"预算 max_steps 须 ≥ 1（只有计算动作吃步，π 自行分配），got {max_steps}")
 
-        from mflowy.model.registry import modeling_methods, unavailable_methods
+        from mflowy.model.registry import modeling_methods, unavailable_methods, unavailable_refusal
 
         catalog = modeling_methods()  # 只含当前环境可用的已声明方法（#271）
         raw_cands = (
@@ -232,7 +232,7 @@ class CVCard:
             if fam not in catalog:
                 blocked = unavailable_methods()
                 if fam in blocked:  # 点名了已声明但当前环境不可用的族——报真实原因
-                    raise ValueError(f"候选 {fam!r} 当前环境不可用：{blocked[fam]}（可用族目录：{sorted(catalog)}）")
+                    raise ValueError(f"{unavailable_refusal(fam, blocked[fam])}（可用族目录：{sorted(catalog)}）")
                 raise ValueError(
                     f"候选 {fam!r} 不在已声明族目录 {sorted(catalog)}（@node 的 extra 带 design_hint 声明者）"
                 )

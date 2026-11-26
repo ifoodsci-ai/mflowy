@@ -170,14 +170,34 @@ def _metric_of(m: dict) -> MetricName:
     return MetricName(m["protocol"]["metric"]) if m["protocol"].get("metric") else infer_metric(_task(m))
 
 
-def _candidates(m: dict) -> list[str]:
-    """候选面（族级）：卡 candidates（prior 结构化清单）∩ 已声明方法——不按当前可用性
-    过滤（开局可用、会话中途不可用的候选仍在面内，拒绝归计算动作）。"""
+def _card_methods(m: dict) -> list[str]:
+    """卡 candidates 的方法名（冻结协议面——不随当前可用性 / 目录变更缩）。"""
+    return [c["family"] for c in m.get("candidates") or []]
+
+
+def _split_candidates(m: dict) -> tuple[list[str], dict[str, str]]:
+    """卡候选面按当前可用性二分：``(当前可点选的方法名升序, {卡内不可用方法名: 原生原因})``。
+
+    卡候选面 = 卡 candidates（prior 结构化清单）∩ 已声明方法。机器面只出可用（#275
+    裁定 1）：观测与报错里的候选清单只取可用面，不可用面只在点名拒绝时出原生原因。"""
     from mflowy.model import registry
 
-    declared_methods = registry.modeling_methods().keys() | registry.unavailable_methods().keys()
-    declared = [c["family"] for c in m.get("candidates") or []]
-    return sorted(f for f in declared if f in declared_methods)
+    card = set(_card_methods(m))
+    available, blocked = registry.modeling_methods(), registry.unavailable_methods()
+    return sorted(card & available.keys()), {f: blocked[f] for f in sorted(card & blocked.keys())}
+
+
+def _candidates(m: dict) -> list[str]:
+    """可选候选面：卡候选面 ∩ 当前环境可用的方法（face 的选项面、报错清单的居住面）。"""
+    return _split_candidates(m)[0]
+
+
+def _candidate_hint(selectable: list[str], blocked: dict[str, str]) -> str:
+    """候选清单提示（报错口径单源）：有可点选候选 → 列可用面；卡内候选全不可用 → 报各自
+    原因（不留一句空清单——与开局准入「有声明、无可用」同口径）。"""
+    if selectable:
+        return f"可用候选：{selectable}"
+    return f"卡内候选当前均不可用：{blocked}"
 
 
 def _candidate_of(m: dict, family: str) -> dict:
@@ -528,7 +548,8 @@ class ModelingSession:
         - 光标 combo_key、账本摘要（family/frozen/u_inner/θ*/n_trials）、has_cat（FE
           cat 槽资格的数据面）
         - face：候选族超参面（动态维 Space 可收窄 / 静态常量可 pin——原菜单的黑盒开箱
-          证据上浮；选项面 = 全候选，不截断）
+          证据上浮；选项面 = 卡内**当前环境可用**的全部候选，不截断——不可用方法不进
+          观测面，#275 裁定 1）
         投影只回调用方（壳 observe_ctx 零写）；终态会话照常可观测。
         """
         ss = _open(observation_json)
@@ -812,14 +833,21 @@ def _push_snapshot(m: dict) -> None:
 
 
 def _select_model(ss, o, m, board, log, params: dict) -> None:
+    from mflowy.model import registry
+
     unknown = set(params) - {"family"}
     if unknown:
         raise ValueError(f"select_model 只收 family，多余参数 {sorted(unknown)}")
     family = params.get("family")
+    selectable, blocked = _split_candidates(m)
     if not isinstance(family, str) or not family:
-        raise ValueError(f"select_model 须带 family（候选：{_candidates(m)}）")
-    if family not in _candidates(m):
-        raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{_candidates(m)}）")
+        raise ValueError(f"select_model 须带 family（{_candidate_hint(selectable, blocked)}）")
+    if family in blocked:  # 卡内已声明、当前不可用：报原生原因（与开局准入同口径，#275 裁定 1）
+        raise ValueError(
+            f"{registry.unavailable_refusal(family, blocked[family])}（{_candidate_hint(selectable, blocked)}）"
+        )
+    if family not in selectable:
+        raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{sorted([*selectable, *blocked])}）")
     _push_snapshot(m)
     m["cursor"]["m"] = family
     if m["snapshots"][-1]["m"] != family:
@@ -1003,8 +1031,10 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
         raise ValueError(f"n_trials 须为 ≥1 的 int，got {n_trials!r}")
 
     family = _require_cursor_model(m)
-    if family not in _candidates(m):
-        raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{_candidates(m)}）")
+    # 卡成员门只看冻结协议（不看当前可用性 / 目录）：开局可用、中途缺库的光标候选照常
+    # 进 plan 渲染，由 Builder 编译期带原生原因拒绝（#273——提交前不做重栈 import 预检）
+    if family not in _card_methods(m):
+        raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{_card_methods(m)}）")
     fe = _ensure_structure(m, family)
     key = _structure_key(family, fe)
     entry = m["models"].setdefault(key, _new_entry(key, family, fe))

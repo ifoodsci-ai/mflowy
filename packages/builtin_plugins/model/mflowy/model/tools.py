@@ -357,7 +357,8 @@ def modeling_observe(
 ) -> dict:
     """观测建模会话（幂等只读零转移）：当前观测 + 读时决策面——本 combo 键 findings
     （规则与 LLM 落诊同粒度）、光标/combo_key、账本摘要（θ*/u_inner/冻结旗）、has_cat、
-    候选族超参面（face：动态维可收窄、静态常量可 pin）。
+    候选族超参面（face：动态维可收窄、静态常量可 pin——只含当前环境可用的候选，
+    不可用方法不进观测面）。
 
     选项面不设菜单：九动作面 + 观测证据自构 modeling_apply（词表外动作/未知参数会被拒）；
     收局时机由你从观测（预算/账本）自决。
@@ -392,6 +393,9 @@ def modeling_apply(
     """执行回合动作（九动作面）：配置编辑只改光标（零步费零奖励，生效于下一次 run_hpo）；
     run_hpo = 增量搜索 + OOF 观察面（reward = Δu_inner）；final_train_test = 先搜后店 +
     holdout 终评恰一次 + combo 冻结（reward = 0）。
+
+    机器面只出可用：select_model 点名当前环境不可用的候选即被拒并报原生原因（可点选
+    的候选 = modeling_observe 的 face 键集）。
 
     run_hpo 全程不碰 holdout（no-peeking choke point 在 final_train_test）；账本键 =
     (family, FE 组合)；study sqlite 落会话目录增量续跑（空间变继续，seed/scoring 变重开）。

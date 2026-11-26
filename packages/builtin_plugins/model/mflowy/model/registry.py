@@ -164,6 +164,12 @@ def unavailable_methods() -> dict[str, str]:
     return _resolve_methods()[1]
 
 
+def unavailable_refusal(method: str, reason: str) -> str:
+    """点名不可用方法的拒绝文案单源（开局准入与 ``select_model`` 共用——#275 裁定 1：
+    同一候选两处同一口径，清单范围等后缀由调用方接）。"""
+    return f"候选 {method!r} 当前环境不可用：{reason}"
+
+
 def family_meta(family: str) -> dict:
     """单方法读取（#271；过渡名——``family`` → ``method`` 全链路改名归 #275）：经 ``get_node``
     解析该方法节点，读条目附带的 ``extra["design_hint"]`` 并过 ``_admit_family``，回

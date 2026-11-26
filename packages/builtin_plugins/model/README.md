@@ -83,8 +83,10 @@ FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容装配�
 
 清单**只含当前环境可用的方法**：节点经 `available_callback` 判定不可用（如瘦装 +
 local 下缺重栈的 XGB/LGBM/CAT）时不进清单——开局点名即拒绝并报原生原因、缺省候选
-不开放它；不可用方法的原因另出只读视图 `registry.unavailable_methods()`。开局可用、
-会话中途才不可用的方法，其声明仍读得到（配置动作照常，拒绝归计算动作）。
+不开放它；不可用方法的原因另出只读视图 `registry.unavailable_methods()`。会话面只出
+可用（#275）：观测面 `face` 只含当前可用的候选，`select_model` 点名当前不可用的候选
+即被拒并报原生原因。开局可用、会话中途才不可用的方法：已在光标上时其声明仍读得到
+（FE 守卫照常裁决），`run_hpo` 渲染的 plan 在编译期被拒（`NodeUnavailable`）。
 
 ## 会话观察面（#35/#64 起；机器判读已随 #226 ⑥ 退役）
 
@@ -97,7 +99,7 @@ local 下缺重栈的 XGB/LGBM/CAT）时不进清单——开局点名即拒绝�
   （`modeling_report_skeleton`：表格从账本渲染 + 图片清单 + 叙事槽）；终局报告不在
   引擎——π 撰写后 `finish(pdf)` 收编进 deliverables（tmp/rename 原子落盘，不编译不验内容）
 - 观测面：`modeling_observe` 幂等只读，读时投影 π 的决策面（本 combo 键 findings / 账本摘要 /
-  has_cat / 候选族超参面）——出题规则与菜单随 #120 退役，finding kind 词表单源 `taxonomy.py`
+  has_cat / 候选族超参面——只含当前环境可用的候选）——出题规则与菜单随 #120 退役，finding kind 词表单源 `taxonomy.py`
 
 ## JobProvider：compute 工具的执行委派
 

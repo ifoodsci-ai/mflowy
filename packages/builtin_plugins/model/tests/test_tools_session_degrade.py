@@ -7,6 +7,8 @@ ImportError 原生即可达用户（CLI 对任何异常打 ``Error: {e}``——M
 - import ``mflowy.model.session`` 不拉重栈（#218 顶层惰性化的行为契约）
 - local 下对缺重栈的族 ``run_hpo``：plan 渲染后的 Builder 编译期 ``NodeUnavailable``
   带原生原因（#261 节点可用性；提交前不做重栈 import 预检）
+- 机器面只出可用建模方法（#275 裁定 1，承接 #271）：开局默认候选与观测面 ``face``
+  只含当前环境可用的方法；点名不可用方法（开局 / ``select_model``）一律报原生原因
 """
 
 import numpy as np
@@ -135,3 +137,59 @@ def test_start_refuses_unavailable_candidate_with_native_reason(sessions_root, l
             metric="mae",
             candidates=[{"family": "XGB", "baseline": True}],
         )
+    assert not (sessions_root / "modeling_sessions").exists()  # 拒绝发生在 mint 之前——不留孤儿目录
+
+
+# ── 机器面只出可用建模方法（#275 裁定 1）────────────────────────────────────
+
+
+_RF_XGB = [{"family": "RF", "baseline": True}, {"family": "XGB"}]
+
+
+def _start(sessions_root, **kw):
+    """公开面开局（回二联信封）：回归小样本 + cv 3 折，缺省不带 candidates。"""
+    kw.setdefault("metric", "mae")
+    return tools.modeling_load_or_start(
+        file_path=str(_csv_for(sessions_root)),
+        cv_card="cv: 3",
+        target="target",
+        task="regression",
+        **kw,
+    )
+
+
+def test_default_candidates_open_only_available_methods(sessions_root, thin_local):
+    """开局默认候选 = 当前环境可用的方法：公开面开局回的 ``o.prior.candidates`` 与
+    ``registry.modeling_methods()`` 同集——瘦装 + local 模拟下缺库的方法不出现。"""
+    from mflowy.model.registry import modeling_methods
+
+    started = _start(sessions_root)
+    names = [c["family"] for c in started["observation"]["prior"]["candidates"]]
+    assert names == sorted(modeling_methods())
+    assert not {"XGB", "LGBM", "CAT"} & set(names)
+
+
+def test_face_lists_only_currently_available_methods(sessions_root, monkeypatch):
+    """``face`` 只含当前环境可用的方法：开局可用的 XGB 中途不可发现 → 观测面只剩 RF
+    （条目形状不变）；``o.prior.candidates`` 是冻结协议，不随可用性改写。"""
+    observation_json = _start(sessions_root, candidates=_RF_XGB)["observation_json"]
+    assert set(tools.modeling_observe(observation_json)["biz"]["face"]) == {"RF", "XGB"}
+
+    _hide_module(monkeypatch, "xgboost")  # 中途依赖不可发现
+    o = tools.modeling_observe(observation_json)
+    assert set(o["biz"]["face"]) == {"RF"}
+    assert set(o["biz"]["face"]["RF"]) == {"dynamic", "static"}
+    assert [c["family"] for c in o["prior"]["candidates"]] == ["RF", "XGB"]  # 冻结协议照旧
+
+
+def test_select_model_refuses_unavailable_candidate_with_native_reason(sessions_root, monkeypatch):
+    """点名卡内已声明、但当前不可用的方法：报原生原因（与开局准入同口径），不放行到
+    计算动作、也不误报「未在卡 candidates 声明」；拒绝零副作用（光标不动、不吃步）。"""
+    observation_json = _start(sessions_root, candidates=_RF_XGB)["observation_json"]
+    _hide_module(monkeypatch, "xgboost")  # 中途依赖不可发现
+
+    with pytest.raises(ValueError, match=r"候选 'XGB' 当前环境不可用：No module named 'xgboost'") as rejected:
+        tools.modeling_apply(observation_json, "select_model", {"family": "XGB"})
+    assert "可用候选：['RF']" in str(rejected.value)
+    o = tools.modeling_observe(observation_json)
+    assert o["biz"]["cursor"]["m"] is None and o["validation"]["steps"] == 0
