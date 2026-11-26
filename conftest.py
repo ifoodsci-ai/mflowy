@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, NamedTuple
 
 import pytest
@@ -467,3 +468,95 @@ def example_script() -> Callable[..., Path]:
     """``examples/<task>/<task>.py`` 生成器脚本路径——片段经 ``{examples_dir}`` 引用的那个文件
     （文件同步类用例的清单项）。"""
     return example_source
+
+
+@pytest.fixture(scope="session")
+def example_generator() -> Callable[..., ModuleType]:
+    """``examples/<task>/<task>.py`` 生成器模块——要调生成器自有函数的用例（如 soft_sensor 的纯度真值）。"""
+    return load_example_generator
+
+
+@pytest.fixture(scope="session")
+def final_run() -> Callable[..., SimpleNamespace]:
+    """终训句柄读取：交付模型的 run_id 读 ``modeling_report_skeleton`` 的 ``images[].run_id``
+    （#264——run 句柄入状态的状态设计票 #266 落地后只换这一处）。只走工具返回，不读盘；
+    单 combo 会话恰有一个终训 run。"""
+
+    def _read(cli: MflowyCli, anchor: str) -> SimpleNamespace:
+        skeleton = cli.json("modeling_report_skeleton", observation_json=anchor)
+        frozen = [image for image in skeleton["images"] if image["run_id"]]
+        assert len(frozen) == 1, f"终训 run 应恰有一个（images 里带 run_id 的 {len(frozen)} 个）——先 final_train_test"
+        return SimpleNamespace(anchor=anchor, key=frozen[0]["key"], run_id=frozen[0]["run_id"])
+
+    return _read
+
+
+# ── 会话开局 / 动作序列 / compute 句柄（跨包真跑共用：定义包的全工具矩阵 + 全流程链）────────
+# 入参取单源件里与工具同名的键（缺键不传）——键清单在此一处，各用例不再各写一份调用形态。
+
+_DATA_OPEN_KEYS = ("prior", "domain", "goal", "max_steps")
+_MODELING_OPEN_KEYS = ("cv_card", "target", "task", "metric", "candidates", "max_steps", "id_columns", "goal")
+
+
+@pytest.fixture(scope="session")
+def data_open() -> Callable[..., dict]:
+    """``data_open(cli, data, params)``：清洗会话开局（``data_load_or_start``），回二联信封；
+    ``params`` = ``examples/<task>/e2e/clean_session.json``。"""
+
+    def _open(cli: MflowyCli, data: Path, params: dict) -> dict:
+        return cli.json(
+            "data_load_or_start", file_path=str(data), **{k: params[k] for k in _DATA_OPEN_KEYS if k in params}
+        )
+
+    return _open
+
+
+@pytest.fixture(scope="session")
+def modeling_open() -> Callable[..., dict]:
+    """``modeling_open(cli, data, params)``：建模会话开局（``modeling_load_or_start``），回二联信封；
+    ``params`` = ``examples/<task>/e2e/modeling_session.json``。"""
+
+    def _open(cli: MflowyCli, data: Path, params: dict) -> dict:
+        kwargs = {k: params[k] for k in _MODELING_OPEN_KEYS if k in params}
+        return cli.json("modeling_load_or_start", file_path=str(data), **kwargs)
+
+    return _open
+
+
+@pytest.fixture(scope="session")
+def modeling_train() -> Callable[..., list[dict]]:
+    """``modeling_train(cli, anchor, actions)``：按单源件动作序列逐个 ``modeling_apply``，回响应序列。"""
+
+    def _train(cli: MflowyCli, anchor: str, actions: list[dict]) -> list[dict]:
+        return [
+            cli.json("modeling_apply", observation_json=anchor, node=action["node"], params=action["params"])
+            for action in actions
+        ]
+
+    return _train
+
+
+@pytest.fixture(scope="session")
+def compute_run() -> Callable[..., dict]:
+    """``compute_run(cli, proc, node)``：compute 工具（DAG 类：流式上屏、无 JSON 回显）里 ``node`` 的
+    run（``get_run`` 视图）——run 句柄取 stderr 回显的 ``node:<RunInfo: … run-id="…">`` 行
+    （CLI 对调用方的句柄面；行格式契约钉在 driver 的 test_run_handle_line）。"""
+
+    def _run(cli: MflowyCli, proc: subprocess.CompletedProcess[str], node: str) -> dict:
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        found = re.search(rf'{re.escape(node)}:<RunInfo: [^>]*run-id="([0-9a-f]+)"', proc.stderr)
+        assert found is not None, f"stderr 未见 {node} 的 RunInfo 行：\n{proc.stderr[-2000:]}"
+        return cli.json("get_run", run_id=found[1])
+
+    return _run
+
+
+@pytest.fixture(scope="session")
+def run_artifact() -> Callable[..., Path]:
+    """``run_artifact(run, name)``：run 工件清单里以 ``name`` 结尾的唯一工件的本地路径。"""
+
+    def _path(run: dict, name: str) -> Path:
+        [artifact] = [a for a in run["artifacts"] if a["path"].endswith(name)]
+        return Path(artifact["path"])
+
+    return _path

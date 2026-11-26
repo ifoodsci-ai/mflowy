@@ -17,12 +17,13 @@ _FILLED = ["T3", "pressure", "feed_temp"]
 
 
 @pytest.fixture(scope="module")
-def stage(mflowy_cli_factory, example_data, e2e_params, tmp_path_factory) -> SimpleNamespace:
+def stage(mflowy_cli_factory, data_open, example_data, e2e_params, tmp_path_factory) -> SimpleNamespace:
     """模块级真跑台：共享数据文件（生成器截断）+ 子进程调用器 + 清洗会话流参数。"""
     params = e2e_params("soft_sensor", "clean_session")
     root = tmp_path_factory.mktemp("data_stage")
     return SimpleNamespace(
         cli=mflowy_cli_factory(root, MLFLOW_TRACKING_URI=f"sqlite:///{root / 'mlflow.db'}"),
+        open=data_open,
         root=root,
         params=params,
         data=example_data("soft_sensor", rows=params["rows"], root=root),
@@ -31,16 +32,7 @@ def stage(mflowy_cli_factory, example_data, e2e_params, tmp_path_factory) -> Sim
 
 def _start(stage) -> str:
     """开一个全新清洗会话，回寻址锚。"""
-    params = stage.params
-    out = stage.cli.json(
-        "data_load_or_start",
-        file_path=str(stage.data),
-        prior=params["prior"],
-        domain=params["domain"],
-        goal=params["goal"],
-        max_steps=params["max_steps"],
-    )
-    return out["observation_json"]
+    return stage.open(stage.cli, stage.data, stage.params)["observation_json"]
 
 
 # ── data_profile / eda / propose_questions（本地分析）────────────────────────

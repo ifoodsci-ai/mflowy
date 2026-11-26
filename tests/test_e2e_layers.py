@@ -176,6 +176,12 @@ class TestExampleSourceFixtures:
         assert f'source: "/user-data/uploads/{example_script("iris").name}:load"' in text
         assert "{examples_dir}" not in text
 
+    def test_example_generator_exposes_the_generator_module(self, example_generator):
+        """生成器模块可取——生成器自有函数（如 soft_sensor 的纯度真值）可被用例直接调用。"""
+        mod = example_generator("soft_sensor")
+
+        assert callable(mod.load) and callable(mod.purity_truth)
+
 
 @pytest.mark.e2e
 class TestMflowyCliFixture:
@@ -238,3 +244,22 @@ class TestMflowyCliFixture:
 
         assert "MFLOWY_JOB_PROVIDER" not in shielded.env
         assert explicit.env["MFLOWY_JOB_PROVIDER"] == "remote"
+
+
+@pytest.mark.e2e
+class TestFinalRunFixture:
+    """``final_run``：终训句柄只走工具返回——正常路径由 model 真跑矩阵与全流程链覆盖，这里钉失败契约。"""
+
+    def test_untrained_session_fails_loud(self, mflowy_cli, example_data, final_run):
+        """未终训的会话没有交付模型——读取器给出明确失败，而非裸 StopIteration。"""
+        opened = mflowy_cli.json(
+            "modeling_load_or_start",
+            file_path=str(example_data("iris")),
+            cv_card="cv: 2",
+            target="target",
+            task="classification",
+            candidates=[{"method": "RF"}],
+        )
+
+        with pytest.raises(AssertionError, match="终训 run 应恰有一个"):
+            final_run(mflowy_cli, opened["observation_json"])

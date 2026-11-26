@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas
 import pytest
 
 pytestmark = pytest.mark.e2e
@@ -17,12 +18,14 @@ _K_RF = "RF|passthrough|passthrough"  # 账本键 = (method, FE 组合)
 
 
 @pytest.fixture(scope="module")
-def stage(mflowy_cli_factory, example_data, e2e_params, e2e_steps, tmp_path_factory) -> SimpleNamespace:
+def stage(mflowy_cli_factory, modeling_open, modeling_train, example_data, e2e_params, e2e_steps, tmp_path_factory):
     """模块级真跑台：共享 iris 数据文件 + 子进程调用器 + 会话参数与建模步骤片段。"""
     params = e2e_params("iris", "modeling_session")
     root = tmp_path_factory.mktemp("model_stage")
     return SimpleNamespace(
         cli=mflowy_cli_factory(root, MLFLOW_TRACKING_URI=f"sqlite:///{root / 'mlflow.db'}"),
+        open=modeling_open,
+        train=modeling_train,
         root=root,
         params=params,
         steps=e2e_steps("iris", "modeling_steps"),
@@ -32,18 +35,7 @@ def stage(mflowy_cli_factory, example_data, e2e_params, e2e_steps, tmp_path_fact
 
 def _open_envelope(stage) -> dict:
     """开一个全新建模会话，回二联信封（寻址锚 + 观测）。"""
-    params = stage.params
-    return stage.cli.json(
-        "modeling_load_or_start",
-        file_path=str(stage.data),
-        cv_card=params["cv_card"],
-        target=params["target"],
-        task=params["task"],
-        metric=params["metric"],
-        candidates=params["candidates"],
-        max_steps=params["max_steps"],
-        goal=params["goal"],
-    )
+    return stage.open(stage.cli, stage.data, stage.params)
 
 
 def _open(stage) -> str:
@@ -51,25 +43,22 @@ def _open(stage) -> str:
 
 
 def _train(stage, anchor: str) -> None:
-    """走完最小动作链：select_model → run_hpo → final_train_test。"""
-    for action in stage.params["actions"]:
-        stage.cli.json("modeling_apply", observation_json=anchor, node=action["node"], params=action["params"])
+    """走完最小动作链（单源件 actions）。"""
+    stage.train(stage.cli, anchor, stage.params["actions"])
 
 
 @pytest.fixture(scope="module")
-def trained(stage) -> SimpleNamespace:
-    """真跑训练好的会话——只读用例（observe / skeleton / findings / taylor / 应用面寻址）共享。
-
-    ``final_plan`` = 那次终训的执行合同明文（会话目录审计工件）——explanation 的
-    ``modeling_steps`` 吃的就是它（load 源 + x_y 参数回源重构测试集面）。"""
+def trained(stage, final_run) -> SimpleNamespace:
+    """真跑训练好的会话——只读用例（observe / skeleton / findings / taylor / 应用面寻址）共享；
+    终训句柄经 ``final_run`` 公共件读取。``final_plan`` = 那次终训的执行合同明文——未收局的
+    会话只有会话目录的审计工件（已收局则取 finish 交付物里的 plan_yaml），explanation 的
+    ``modeling_steps`` 入参。"""
     anchor = _open(stage)
     _train(stage, anchor)
-    skeleton = stage.cli.json("modeling_report_skeleton", observation_json=anchor)
-    entry = next(image for image in skeleton["images"] if image["run_id"])
-    [final_plan] = (Path(anchor).parent / "plans").glob("final_*.yaml")  # 单 combo = 一份终训执行合同
-    return SimpleNamespace(
-        anchor=anchor, run_id=entry["run_id"], key=entry["key"], final_plan=final_plan.read_text(encoding="utf-8")
-    )
+    trained = final_run(stage.cli, anchor)
+    [plan] = (Path(anchor).parent / "plans").glob("final_*.yaml")  # 单 combo = 一份终训执行合同
+    trained.final_plan = plan.read_text(encoding="utf-8")
+    return trained
 
 
 # ── validate_modeling_steps（YAML 预检）─────────────────────────────────────
@@ -132,6 +121,23 @@ def test_predict_runs_against_trained_model(stage, trained, tmp_path):
 
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert "Predicted: 150 rows" in proc.stdout  # 全量特征帧逐行出预测
+
+
+def test_predict_rows_follow_input_order(stage, trained, compute_run, run_artifact, tmp_path):
+    """predict 的输出按输入行位对齐——输出表没有行键（索引重置为行位），这是下游按行位取值的唯一
+    依据：同一批行乱序重预测，预测值跟着行走。"""
+
+    def predict(frame: pandas.DataFrame, tag: str) -> list[float]:
+        path = tmp_path / f"{tag}.parquet"
+        frame.to_parquet(path, index=False)
+        proc = stage.cli("predict", "--data", str(path), "--model", trained.run_id)
+        run = compute_run(stage.cli, proc, "predict")
+        return pandas.read_parquet(run_artifact(run, "prediction.parquet"))[stage.params["target"]].tolist()
+
+    rows = pandas.read_parquet(stage.data).drop(columns=[stage.params["target"]]).head(6)
+    shuffled = rows.sample(frac=1.0, random_state=1)  # 固定乱序
+
+    assert predict(shuffled.iloc[::-1], "reversed") == pytest.approx(predict(shuffled, "shuffled")[::-1])
 
 
 # ── 建模会话工具（环境面在会话引擎）────────────────────────────────────────
