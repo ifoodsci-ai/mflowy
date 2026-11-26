@@ -26,7 +26,7 @@ def _model_cls():
     return model_cls
 
 
-# 早停经 fit_params 透传（仅最终训练带独立 val 时生效）——machinery 恒返回缺省档
+# 早停经 fit_params 透传（仅最终训练带独立 val 时生效）——不进 estimator 参数面（machinery 的 skip 声明）
 _FIT_DEFAULTS = {"early_stopping_rounds": 60}
 
 
@@ -36,7 +36,13 @@ def _fit_params(**overrides) -> dict:
     return fit
 
 
-@node(namespace="model", available_callback=check_model_runtime_available("lightgbm"))
+# design_hint：机器面验证门的判据（节点的附带说明，经 get-node-info 下发）——
+# 三键语义与声明义务见 model README「族目录声明义务」节
+@node(
+    namespace="model",
+    available_callback=check_model_runtime_available("lightgbm"),
+    extra={"design_hint": {"cat_support": "native", "scaling_need": False, "min_samples": 30}},
+)
 def LGBM(
     train_split: TrainSplit,
     x_preprocessors: ColumnTransformer | None = None,
@@ -122,16 +128,6 @@ def LGBM(
     )
 
 
-# 族自声明（.mdp_family 唯一尾巴，知识随词汇主人居住）：
-# cat_support = "native" 吃 passthrough 类别列（原生类别支持）/ "encode" 存在类别列时必须编码；
-# scaling_need/min_samples 为建模会话守卫预留的声明位，registry 现消费 cat_support。
-
-# structure 相容 + regularizers 正则面（出题规则的目标参数）+ machinery
-# （会话直调的 estimator 机器——run_hpo/final_train_test 两动作的消费面）。
+# 两行为共享的 estimator 机器：签名超参由节点体显式传入 ∪ 机器参数 fixed；early_stopping_rounds
+# 走 fit_params（skip 声明——不进 estimator 参数面）；seed 归一 random_state
 _machinery = make_machinery(_model_cls, fixed={"verbose": 1 if is_verbose() else -1}, skip=("early_stopping_rounds",))
-LGBM.mdp_family = {
-    "structure": {"cat_support": "native", "scaling_need": False, "min_samples": 30},
-    "regularizers": ("min_split_gain", "reg_alpha", "reg_lambda"),
-    "machinery": _machinery,
-    "fit_params": _fit_params,
-}

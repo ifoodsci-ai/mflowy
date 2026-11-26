@@ -27,17 +27,20 @@ def test_unknown_param_fails_loud(mod_name, fn_name):
 )
 def test_resource_and_holdout_params_retired(mod_name, fn_name):
     """#33 资源参数退役 + #62 evaluate_holdout 退役（no-peeking choke point 移交
-    final_train_test 动作）；.mdp_family = structure + machinery（+ 可选 fit_params）。"""
+    final_train_test 动作）；族声明 = ``@node(extra=)`` 的 design_hint（#272——节点函数
+    零属性挂载，声明读注册表条目）。"""
     import importlib
     import inspect
+
+    from mflowy.driver.discover import get_node
 
     fn = getattr(importlib.import_module(f"mflowy.model.model.{mod_name}"), fn_name)
     params = inspect.signature(fn).parameters
     assert "resource" not in params, f"{fn_name} 的 resource 参数应已退役"
     assert "evaluate_holdout" not in params, f"{fn_name} 的 evaluate_holdout 应已随 #62 退役（两行为派生取代）"
-    meta = fn.mdp_family
-    assert {"structure", "machinery"} <= set(meta), (
-        f"{fn_name}.mdp_family 应带 machinery（会话直调面），实得 {sorted(meta)}"
-    )
-    assert callable(meta["machinery"])
-    assert meta["structure"]["cat_support"] in {"native", "encode"}
+    resolved = get_node(f"model__{fn_name}")
+    assert resolved.node.fn is fn  # 声明读自该节点自己的条目
+    hint = resolved.node.extra["design_hint"]
+    assert isinstance(hint, dict)  # extra 是 JSON——值须为普通映射
+    assert set(hint) == {"cat_support", "scaling_need", "min_samples"}, (fn_name, sorted(hint))
+    assert hint["cat_support"] in {"native", "encode"}

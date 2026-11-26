@@ -2,9 +2,11 @@
 合法性判定。
 
 知识归位后的真源——auto 节点已退役（π 上移会话引擎），声明面由 registry 聚合、
-建模会话（FE pin 守卫）与候选生成共同消费。#31：清单 = 目录 model 词表过滤
-``.mdp_family`` 声明者（强制完整声明——未声明 = 对会话不可见）；#271：枚举与解析
-经目录唯一 adapter（``get_node`` 三步门——``get_node`` 会拒的声明不再被放行）。
+建模会话（FE pin 守卫）与候选生成共同消费。#31：清单 = 目录 model 词表过滤带
+design_hint 声明者（强制完整声明——未声明 = 对会话不可见）；#271：枚举与解析
+经目录唯一 adapter（``get_node`` 三步门——``get_node`` 会拒的声明不再被放行）；
+#272：声明载体 = 装饰器附带说明 ``@node(extra={"design_hint": {...}})``，节点函数
+零属性挂载。
 """
 
 import logging
@@ -19,8 +21,7 @@ from mflowy.driver.discover import CatalogMiss, DeclarationMismatch, Resolved, _
 from mflowy.driver.node import NODE_REGISTRY, node
 from mflowy.model import registry
 
-_GOOD_STRUCTURE = {"cat_support": "native", "scaling_need": False, "min_samples": 30}
-_GOOD_DECLARATION = {"structure": dict(_GOOD_STRUCTURE), "machinery": lambda *a: None}
+_GOOD_HINT = {"cat_support": "native", "scaling_need": False, "min_samples": 30}
 _TREE_REASONS = {
     "XGB": "No module named 'xgboost'",
     "LGBM": "No module named 'lightgbm'",
@@ -28,50 +29,46 @@ _TREE_REASONS = {
 }
 
 
-# ── 替身（注册键跨模块唯一——桩名带 TREG 前缀）：.mdp_family 是节点函数上的手工尾巴 ──
+# ── 替身（注册键跨模块唯一——桩名带 TREG 前缀）：建模声明 = 装饰器附带说明 extra["design_hint"] ──
 
 
 def _treg_plain(*args: object, **kwargs: object) -> None:
-    """未装饰的裸函数：旧实现 ``ep.load()`` 直取后会放行带声明的它。"""
+    """未装饰的裸函数：目录里有它的声明、却没经 ``@node`` 注册——旧实现 ``ep.load()`` 直取后会放行。"""
 
 
-_treg_plain.mdp_family = dict(_GOOD_DECLARATION)
+def _declared(name: str, hint: object, **node_kw) -> object:
+    """动态替身：以 ``name`` 为函数名（= 注册键尾段）经 ``@node`` 声明 design_hint——
+    声明在装饰期冻结，坏声明矩阵逐例各立一桩。"""
+
+    def stand_in(payload, **_):
+        """坏声明矩阵替身。"""
+
+    stand_in.__name__ = name
+    stand_in.__qualname__ = name
+    return node(namespace="model", extra={"design_hint": hint}, **node_kw)(stand_in)
 
 
-@node(namespace="model")
+@node(namespace="model", extra={"design_hint": _GOOD_HINT})
 def TREG_GOOD(payload, **_):
-    """替身：合格声明（structure + machinery + fit_params）。"""
-
-
-TREG_GOOD.mdp_family = {
-    **_GOOD_DECLARATION,
-    "fit_params": lambda **overrides: {"early_stopping_rounds": 50, **overrides},
-}
-_TREG_FIT_PARAMS = TREG_GOOD.mdp_family["fit_params"]
+    """替身：合格声明（design_hint 三键齐备）。"""
 
 
 @node(namespace="model")
-def TREG_BAD(payload, **_):
-    """替身：声明由用例逐个注入（坏声明矩阵）。"""
+def TREG_NODECL(payload, **_):
+    """替身：model 词表里的节点，未声明 design_hint（如 loader）——对会话不可见。"""
 
 
-@node(namespace="other")
+@node(namespace="other", extra={"design_hint": _GOOD_HINT})
 def TREG_WRONGNS(payload, **_):
     """替身：装饰在别的 namespace，声明却写成 model.TREG_WRONGNS。"""
 
 
-TREG_WRONGNS.mdp_family = dict(_GOOD_DECLARATION)
-
-
-@node(namespace="model")
+@node(namespace="model", extra={"design_hint": _GOOD_HINT})
 def TREG_REAL(payload, **_):
     """替身：声明用别名键 model.TREG_ALIAS 指向它。"""
 
 
-TREG_REAL.mdp_family = dict(_GOOD_DECLARATION)
-
-
-@node(namespace="model", available_callback=lambda: "TREG 缺重栈")
+@node(namespace="model", available_callback=lambda: "TREG 缺重栈", extra={"design_hint": _GOOD_HINT})
 def TREG_UNAVAIL(payload, **_):
     """替身：当前环境恒不可用（可用性回调带 str 原因）。"""
 
@@ -129,32 +126,29 @@ def _inject(monkeypatch, *ghosts: str, **eps: EntryPoint) -> None:
 
 
 def test_modeling_methods_lists_builtin_declarations():
-    """builtin 五族 ``.mdp_family`` 声明齐备（尾巴三并一：structure 直书 + regularizers
-    并入）且逐条过准入校验。五族节点模块都模块级零重栈导入（#270），声明在任何环境都读
-    得到——不再有 import 失败降级，各自按当前环境可用性落在可用面或不可用面。条目只含
-    ``mdp_family``（``pyfunc`` 自 #141 起无生产消费方）；model 词表里不带 ``.mdp_family``
-    的节点（loader / statistics）对会话不可见。"""
+    """builtin 五族的 design_hint 声明齐备（``@node(extra=...)``）且逐条过准入校验。五族节点
+    模块都模块级零重栈导入（#270），声明在任何环境都读得到——不再有 import 失败降级，各自按
+    当前环境可用性落在可用面或不可用面。条目 = 平铺的 design_hint 三键；model 词表里不带
+    design_hint 的节点对会话不可见。"""
+    from mflowy.driver.discover import list_all
+
     methods = registry.modeling_methods()
     unavailable = registry.unavailable_methods()
     assert not set(methods) & set(unavailable)  # 两面不交
-    assert set(methods) | set(unavailable) == {"XGB", "LGBM", "CAT", "RF", "MLP"}
-    for fam, entry in methods.items():
-        assert set(entry) == {"mdp_family"}, fam
-        meta = entry["mdp_family"]
-        # 尾巴三并一后：structure（相容声明）+ regularizers（正则面）+ machinery
-        # （会话直调的 estimator 机器）；LGBM 另有 fit_params
-        assert {"structure", "machinery", "regularizers"} <= set(meta), fam
-        assert set(meta) <= {"structure", "machinery", "fit_params", "regularizers"}, fam
-        assert isinstance(meta["regularizers"], tuple) and all(isinstance(r, str) for r in meta["regularizers"]), fam
-        st = meta["structure"]
-        assert st["cat_support"] in {"native", "encode"}, fam
-        assert isinstance(st["scaling_need"], bool), fam
-        assert st["min_samples"] >= 20, fam
+    families = {"XGB", "LGBM", "CAT", "RF", "MLP"}
+    assert set(methods) | set(unavailable) == families
+    for fam, hint in methods.items():
+        assert set(hint) == {"cat_support", "scaling_need", "min_samples"}, fam
+        assert hint["cat_support"] in {"native", "encode"}, fam
+        assert isinstance(hint["scaling_need"], bool), fam
+        assert type(hint["min_samples"]) is int and hint["min_samples"] >= 20, fam
     # 语义锚：树系原生类别 / sklearn 系需编码 / MLP 需缩放
-    assert methods["XGB"]["mdp_family"]["structure"]["cat_support"] == "native"
-    assert methods["RF"]["mdp_family"]["structure"]["cat_support"] == "encode"
-    assert methods["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
-    # 声明即入目录：model 词表里不带 .mdp_family 的节点对会话不可见
+    assert methods["XGB"]["cat_support"] == "native"
+    assert methods["RF"]["cat_support"] == "encode"
+    assert methods["MLP"]["scaling_need"] is True
+    # 声明即入目录：model 词表里不带 design_hint 的节点（loader 等）对会话不可见
+    others = set(list_all()["model"]) - families
+    assert others and not others & (set(methods) | set(unavailable)), sorted(others)
 
 
 def test_only_available_methods_in_thin_local(thin_local):
@@ -199,18 +193,24 @@ def test_declarations_get_node_refuses_are_rejected(monkeypatch, declared, obj, 
         registry.unavailable_methods()
 
 
-def test_good_declaration_is_admitted(monkeypatch):
-    """合格声明照常入清单（structure/regularizers/machinery/fit_params 全形态——
-    fit_params 与 LGBM 同形：``(**overrides) -> dict`` 的 fit kwargs 工厂；regularizers
-    可缺省 = 无正则旋钮的族）。"""
+def test_third_party_node_with_design_hint_enters_catalog(monkeypatch):
+    """第三方节点声明了 design_hint 即进清单：条目 = 过准入校验后的平铺 design_hint。"""
     _inject(monkeypatch, TREG_GOOD=_ep(monkeypatch, "TREG_GOOD", TREG_GOOD))
-    methods = registry.modeling_methods()
-    assert methods["TREG_GOOD"]["mdp_family"]["fit_params"] is _TREG_FIT_PARAMS
+    assert registry.modeling_methods()["TREG_GOOD"] == _GOOD_HINT
+
+
+def test_node_without_design_hint_is_invisible_to_session(monkeypatch):
+    """model 词表里的节点未声明 design_hint：两面清单都不出现（DAG 词表不受影响）；
+    单方法读取同判——fail-loud 带可用族目录。"""
+    _inject(monkeypatch, TREG_NODECL=_ep(monkeypatch, "TREG_NODECL", TREG_NODECL))
+    assert "TREG_NODECL" not in registry.modeling_methods()
+    assert "TREG_NODECL" not in registry.unavailable_methods()
+    with pytest.raises(ValueError, match="未声明"):
+        registry.family_meta("TREG_NODECL")
 
 
 def test_unavailable_declared_method_is_listed_with_its_reason(monkeypatch):
     """已声明但不可用的方法不进清单，原因（str 形态同样原样透传）进不可用视图。"""
-    monkeypatch.setattr(TREG_UNAVAIL, "mdp_family", dict(_GOOD_DECLARATION), raising=False)
     _inject(monkeypatch, TREG_UNAVAIL=_ep(monkeypatch, "TREG_UNAVAIL", TREG_UNAVAIL))
     assert "TREG_UNAVAIL" not in registry.modeling_methods()
     assert registry.unavailable_methods()["TREG_UNAVAIL"] == "TREG 缺重栈"
@@ -242,59 +242,41 @@ def test_catalog_miss_during_enumeration_propagates(monkeypatch):
         registry.modeling_methods()
 
 
-# ── #58 准入校验：坏声明在聚合期 fail-loud（附声明义务指引） ───────────────
+# ── 准入校验：坏 design_hint 在聚合期 fail-loud（附声明义务指引） ───────────
+
+_BAD_HINTS = [
+    ("missing-key", {"scaling_need": False, "min_samples": 30}, "缺键"),  # 缺 cat_support
+    ("unknown-key", {**_GOOD_HINT, "resource_axis": {}}, "未知键"),  # 退役键回潮
+    ("bad-cat-support", {**_GOOD_HINT, "cat_support": "maybe"}, "native"),  # cat_support 值域
+    ("bad-scaling-need", {**_GOOD_HINT, "scaling_need": "no"}, "bool"),  # scaling_need 异型
+    ("bad-min-samples", {**_GOOD_HINT, "min_samples": 1.5}, "int"),  # min_samples 异型
+    ("bool-min-samples", {**_GOOD_HINT, "min_samples": True}, "int"),  # bool 不算 int
+    ("null", None, "Mapping"),  # 显式 null：键在即算声明，不按「未声明」放过
+    ("not-mapping", "not-a-mapping", "Mapping"),  # 异型声明
+]
 
 
-@pytest.mark.parametrize(
-    "bad_declaration,expect_hint",
-    [
-        ({"structure": _GOOD_STRUCTURE}, "machinery"),  # 缺 machinery
-        (
-            {"structure": {"cat_support": "native", "min_samples": 30}, "machinery": lambda *a: None},
-            "scaling_need",
-        ),  # structure 缺键
-        (
-            {
-                "structure": {"cat_support": "maybe", "scaling_need": False, "min_samples": 30},
-                "machinery": lambda *a: None,
-            },
-            "native",
-        ),  # cat_support 值域
-        (
-            {"structure": _GOOD_STRUCTURE, "machinery": lambda *a: None, "resource_axis": {}},
-            "未知键",
-        ),  # 退役键回潮
-        (
-            {"structure": _GOOD_STRUCTURE, "machinery": lambda *a: None, "regularizers": "my_l2"},
-            "正则面",
-        ),  # regularizers 异型（串非元组）
-        ("not-a-mapping", "Mapping"),  # 异型声明
-    ],
-    ids=[
-        "missing-machinery",
-        "structure-missing-key",
-        "bad-cat-support",
-        "unknown-key",
-        "bad-regularizers",
-        "not-mapping",
-    ],
-)
-def test_bad_declaration_fails_loud_with_duty_hint(monkeypatch, bad_declaration, expect_hint):
-    """坏 ``.mdp_family`` 在聚合期 raise（带声明义务指引）——不留到会话中途裸 KeyError。"""
-    monkeypatch.setattr(TREG_BAD, "mdp_family", bad_declaration, raising=False)
-    _inject(monkeypatch, TREG_BAD=_ep(monkeypatch, "TREG_BAD", TREG_BAD))
+@pytest.mark.parametrize(("case", "hint", "expect_hint"), _BAD_HINTS, ids=[case for case, _, _ in _BAD_HINTS])
+def test_bad_design_hint_fails_loud_with_duty_hint(monkeypatch, case, hint, expect_hint):
+    """坏 design_hint 在聚合期 raise 并附声明义务文案（``@node(namespace="model",
+    extra={"design_hint": {...}})``）——不留到会话中途裸 KeyError。"""
+    name = f"TREG_BAD_{case.upper().replace('-', '_')}"
+    stand_in = _declared(name, hint)
+    _inject(monkeypatch, **{name: _ep(monkeypatch, name, stand_in)})
 
-    with pytest.raises((TypeError, ValueError), match=expect_hint):
+    with pytest.raises((TypeError, ValueError), match=expect_hint) as rejected:
         registry.modeling_methods()
+    message = str(rejected.value)
+    assert 'extra={"design_hint"' in message and "族目录声明义务" in message, message
 
 
-def test_unavailable_method_with_bad_declaration_still_fails_loud(monkeypatch):
+def test_unavailable_method_with_bad_design_hint_still_fails_loud(monkeypatch):
     """准入校验对读得到的声明一律生效——坏声明不因该方法暂不可用而潜伏（执行模式一
     切换即炸的延迟雷）。"""
-    monkeypatch.setattr(TREG_UNAVAIL, "mdp_family", {"structure": dict(_GOOD_STRUCTURE)}, raising=False)
-    _inject(monkeypatch, TREG_UNAVAIL=_ep(monkeypatch, "TREG_UNAVAIL", TREG_UNAVAIL))
+    stand_in = _declared("TREG_UNAVAIL_BAD", {"cat_support": "native"}, available_callback=lambda: "TREG 缺重栈")
+    _inject(monkeypatch, TREG_UNAVAIL_BAD=_ep(monkeypatch, "TREG_UNAVAIL_BAD", stand_in))
 
-    with pytest.raises(ValueError, match="machinery"):
+    with pytest.raises(ValueError, match="缺键"):
         registry.modeling_methods()
 
 
@@ -302,25 +284,21 @@ def test_unavailable_method_with_bad_declaration_still_fails_loud(monkeypatch):
 
 
 def test_family_meta_returns_admitted_declaration():
-    """单方法读取：经 ``get_node`` 解析该节点，``.mdp_family`` 过准入校验后回
-    （fit_params 等可调用对象同一性保持）。"""
-    meta = registry.family_meta("LGBM")
-    assert meta["structure"]["cat_support"] == "native"
-    assert callable(meta["machinery"])
-    from mflowy.model.model import lightgbm  # 调用时取模块属性：reload 类用例会换掉函数对象
-
-    assert meta["fit_params"] is lightgbm.LGBM.mdp_family["fit_params"]
+    """单方法读取：经 ``get_node`` 解析该节点，``extra["design_hint"]`` 过准入校验后回
+    平铺三键（普通 dict）。"""
+    assert registry.family_meta("LGBM") == {"cat_support": "native", "scaling_need": False, "min_samples": 30}
+    assert registry.family_meta("MLP") == {"cat_support": "encode", "scaling_need": True, "min_samples": 100}
 
 
 def test_family_meta_reads_declaration_of_unavailable_method(thin_local):
     """开局可用、会话中途不可用的方法：声明是静态知识，照读得到——不因清单只含
     当前可用的方法而 KeyError（拒绝归计算动作）。"""
     assert "XGB" not in registry.modeling_methods()
-    assert registry.family_meta("XGB")["structure"]["cat_support"] == "native"
+    assert registry.family_meta("XGB")["cat_support"] == "native"
 
 
 def test_family_meta_fails_loud_for_undeclared_node():
-    """节点在目录、无 ``.mdp_family``（loader）= 对会话不可见：fail-loud 带可用族目录。"""
+    """节点在目录、未声明 design_hint（loader）= 对会话不可见：fail-loud 带可用族目录。"""
     with pytest.raises(ValueError, match="未声明") as rejected:
         registry.family_meta("loader")
     assert str(sorted(registry.modeling_methods())) in str(rejected.value)
@@ -336,17 +314,17 @@ def test_family_meta_fails_loud_with_available_list_on_catalog_miss():
 
 def test_family_meta_passes_through_the_resolution_gate(monkeypatch):
     """与清单同一道门：坏声明（``DeclarationMismatch``）与准入失败照常上抛。"""
-    monkeypatch.setattr(TREG_BAD, "mdp_family", {"structure": dict(_GOOD_STRUCTURE)}, raising=False)
+    bad = _declared("TREG_BAD_MISSING", {"cat_support": "native"})
     _inject(
         monkeypatch,
         TREG_PLAIN=_ep(monkeypatch, "TREG_PLAIN", _treg_plain),
-        TREG_BAD=_ep(monkeypatch, "TREG_BAD", TREG_BAD),
+        TREG_BAD_MISSING=_ep(monkeypatch, "TREG_BAD_MISSING", bad),
     )
 
     with pytest.raises(DeclarationMismatch, match="TREG_PLAIN"):
         registry.family_meta("TREG_PLAIN")
-    with pytest.raises(ValueError, match="machinery"):
-        registry.family_meta("TREG_BAD")
+    with pytest.raises(ValueError, match="缺键"):
+        registry.family_meta("TREG_BAD_MISSING")
 
 
 def test_valid_structure_matrix():
@@ -359,7 +337,7 @@ def test_valid_structure_matrix():
     assert registry.valid_structure(("ordinal", "passthrough"), has_cat, rf)
     assert registry.valid_structure(("passthrough", "standard"), has_cat, xgb)
     # 无类别列时编码槽一律坍缩为 passthrough
-    assert not registry.valid_structure(("onehot", "standard"), has_cat=False, meta=xgb)
+    assert not registry.valid_structure(("onehot", "standard"), has_cat=False, hint=xgb)
 
 
 def test_fe_vocab_nodes_resolve_in_catalog():

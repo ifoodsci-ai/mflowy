@@ -211,6 +211,38 @@ def test_get_node_info_exposes_extra_for_available_nodes(monkeypatch):
     assert "extra" not in get_node_info("load", "_app_extra")
 
 
+_XGB_DESIGN_HINT = {"design_hint": {"cat_support": "native", "scaling_need": False, "min_samples": 30}}
+
+
+def test_get_node_info_delivers_family_design_hint_across_availability_states(monkeypatch):
+    """#272：族节点的 design_hint 经 extra 下发（真节点、真可用性回调，不经替身）——
+    全栈 + local：可用节点带 extra；未声明附带说明的节点（loader）不带该键；
+    瘦装 + local：不可用形状、不带 extra；执行模式非 local：缺库也可用，extra 照常下发。"""
+    import importlib.util
+    from typing import cast
+
+    import mflowy.model.job_provider as jp
+    from mflowy.model.job_provider.protocol import JobProvider
+
+    monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")
+    jp.set_job_provider(None)
+    full = get_node_info("model", "XGB")
+    assert full["available"] is True and full["extra"] == _XGB_DESIGN_HINT
+    assert "extra" not in get_node_info("model", "loader")
+
+    real_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None if name == "xgboost" else real_find_spec(name))
+    try:
+        thin = get_node_info("model", "XGB")  # 瘦装 + local：缺库不可用
+        assert thin["available"] is False and "extra" not in thin
+        assert thin["reason"] == "No module named 'xgboost'"
+        jp.set_job_provider(cast("JobProvider", object()))  # 非 local：缺库不构成不可用
+        remote = get_node_info("model", "XGB")
+        assert remote["available"] is True and remote["extra"] == _XGB_DESIGN_HINT
+    finally:
+        jp.set_job_provider(None)
+
+
 def test_get_node_info_available_carries_flag_and_no_reason():
     """#261：可用节点的查询结果带 available=true，不带 reason。"""
     info = get_node_info("model", "XGB")

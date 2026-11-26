@@ -80,21 +80,6 @@ def test_evaluate_holdout_retired_from_all_families():
         assert "evaluate_holdout" not in inspect.signature(fn).parameters, fn.__name__
 
 
-def test_machinery_is_session_face_of_estimator_machine(reg_split):
-    """mdp_family["machinery"] = 会话可直调的 estimator 机器：seed 归一 + overrides
-    （标量 pin / Space 收窄）→ (make_pipe, base_params, param_space)。"""
-    from mflowy.model.model.random_forest import RF
-    from mflowy.model.model.study import ContinuousSpace
-
-    machinery = RF.mdp_family["machinery"]
-    make_pipe, base, space = machinery(
-        TASKTYPE.REGRESSION, None, seed=7, max_depth=ContinuousSpace(3, 5, 1), n_estimators=25
-    )
-    assert callable(make_pipe)
-    assert base["n_estimators"] == 25 and base["random_state"] == 7
-    assert "n_estimators" not in space and space["max_depth"].end == 5
-
-
 def test_training_is_pure_final_train_behavior(reg_split):
     """training() = 纯终训行为：param_space/n_trials 形参退役（搜索住 hyperparameters_search）。"""
     import inspect

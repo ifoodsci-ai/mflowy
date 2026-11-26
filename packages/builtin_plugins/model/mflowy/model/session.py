@@ -208,7 +208,7 @@ def _study_db_name(key: str) -> str:
 
 
 def _family_params(family: str) -> dict:
-    """族签名用户超参面——单源委托 registry.family_face（出题规则侧同源现查）。"""
+    """族签名用户超参面——单源委托 registry.family_face（协议卡 space_hints 校验同源现查）。"""
     from mflowy.model import registry
 
     return registry.family_face(family)
@@ -924,14 +924,14 @@ def _select_fe(ss, o, m, board, log, params: dict) -> None:
     if node not in vocab:
         raise ValueError(f"动作 `{node}` 不在 FE 词表（{sorted(vocab)}）")
     family = _require_cursor_model(m)
-    st = registry.family_meta(family)["structure"]
+    hint = registry.family_meta(family)
     slot = vocab[node]
     if slot == "cat":
-        if st["cat_support"] == "native":
+        if hint["cat_support"] == "native":
             raise ValueError(f"{family} 原生类别支持（cat_support=native）——cat 编码冗余")
         if not _has_cat(m):
             raise ValueError("数据无类别列——cat 槽无对象")
-    elif not st["scaling_need"]:
+    elif not hint["scaling_need"]:
         raise ValueError(f"{family} 不需缩放（scaling_need=False）——num 槽冗余")
     option = (
         {v: k for k, v in registry.FE_CAT_NODES.items()}[node]
@@ -963,16 +963,15 @@ def _ensure_structure(m: dict, family: str) -> dict:
     """结构相容守卫 + 最小装配（encode 族 × 类别列 × cat 空槽 → run 自带 ordinal）。"""
     from mflowy.model import registry
 
-    meta = registry.family_meta(family)
+    hint = registry.family_meta(family)
     fe = m["cursor"]["F"]
-    if registry.valid_structure((fe["cat"], fe["num"]), _has_cat(m), meta):
+    if registry.valid_structure((fe["cat"], fe["num"]), _has_cat(m), hint):
         return fe
-    st = meta["structure"]
-    if _has_cat(m) and fe["cat"] == "passthrough" and st["cat_support"] == "encode":
+    if _has_cat(m) and fe["cat"] == "passthrough" and hint["cat_support"] == "encode":
         m["cursor"]["F"]["cat"] = "ordinal"
         return m["cursor"]["F"]
     raise ValueError(
-        f"pipeline FE {fe['cat']}/{fe['num']} 与族 `{family}` 结构不相容（相容性 = .mdp_family.structure）"
+        f"pipeline FE {fe['cat']}/{fe['num']} 与族 `{family}` 结构不相容（相容性 = 族节点 design_hint 自声明的 cat_support）"
     )
 
 

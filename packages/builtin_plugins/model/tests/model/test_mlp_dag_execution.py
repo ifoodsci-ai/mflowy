@@ -4,7 +4,8 @@
 `random_state` 形参，machinery seed_key 注入（`hyper["random_state"] = seed`）即
 TypeError，任何含 `model__MLP` 的 DAG 必炸。本文件钉两层：
 
-- 套接：machinery(task, seed=…) → build_pipeline 实例化不 raise（estimator 参数面收 seed）
+- 套接：模块级 machinery 闭包（`mlp._machinery`——节点体两行为派生的共享底座）收
+  seed=… → build_pipeline 实例化不 raise（estimator 参数面收 seed）
 - 执行：合成数据 → materialize_split → MLP node → training 行为 → loader 可 predict
 """
 
@@ -53,12 +54,11 @@ def _cls_split(n: int = 90):
 
 def test_machinery_seed_socket_instantiates_estimator():
     """machinery seed_key 契约：seed 注入进参数面 → estimator ctor 必须收（B1 毒位点）。"""
-    from mflowy.model.model.mlp import MLP
+    from mflowy.model.model import mlp
 
-    machinery = MLP.mdp_family["machinery"]
-    make_pipe, initial_params, param_space = machinery(TASKTYPE.CLASSIFICATION, None, seed=42)
-    assert initial_params["random_state"] == 42
-    assert not param_space  # MLP 全标量——恒 training 行为
+    make_pipe, initial_params, param_space = mlp._machinery(TASKTYPE.CLASSIFICATION, None, seed=42)
+    assert initial_params == {"task": TASKTYPE.CLASSIFICATION, "random_state": 42}
+    assert not param_space  # 无 Space override——恒 training 行为
     pipe = make_pipe(**initial_params)  # B1 崩溃位：est(**random_state=…) TypeError
     assert pipe is not None
 

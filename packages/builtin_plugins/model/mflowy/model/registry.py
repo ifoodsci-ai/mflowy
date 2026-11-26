@@ -1,9 +1,9 @@
-"""建模域族目录：目录的 model 词表过滤带 ``.mdp_family`` 声明者（会话 SDK 面）。
+"""建模域族目录：目录的 model 词表过滤带 design_hint 声明者（会话 SDK 面）。
 
-知识归属：结构相容性/正则面/会话语义元数据随各族模块居住（``.mdp_family`` 单尾巴
-自声明），本模块只做聚合与组装——不持族硬清单。第三方模型
-作者在节点上声明 ``.mdp_family`` 即入族目录；**未声明 = 对会话不可见**
-（DAG 词表不受影响）。声明义务文档化见 model README。
+知识归属：结构相容性声明随各族模块居住——经装饰器附带说明自声明
+（``@node(namespace="model", extra={"design_hint": {...}})``，#272），本模块只做
+聚合与组装——不持族硬清单。第三方模型作者声明 design_hint 即入族目录；
+**未声明 = 对会话不可见**（DAG 词表不受影响）。声明义务文档化见 model README。
 
 枚举与解析全经目录唯一 adapter（#271）：清单名取 ``list_all()``、逐个经 ``get_node``
 三步解析——「发现表键 = 注册表键」的硬门对清单同样生效（未装饰 / 错 namespace /
@@ -29,61 +29,47 @@ def fe_vocab() -> dict[str, str]:
     return {node: "cat" for node in FE_CAT_NODES.values()} | {node: "num" for node in FE_NUM_NODES.values()}
 
 
-# .mdp_family 准入形状（声明义务单源；文档面 = model README「族目录声明义务」节）
-_MDP_FAMILY_KEYS = frozenset({"structure", "regularizers", "machinery", "fit_params"})
-_STRUCTURE_KEYS = frozenset({"cat_support", "scaling_need", "min_samples"})
-_ADMISSION_DUTY = (
-    "声明义务（model README「族目录声明义务」节）：.mdp_family = "
-    '{"structure": {"cat_support": "native"|"encode", "scaling_need": bool, "min_samples": int}, '
-    '"regularizers"?: (参数名, ...)（正则面——出题规则的目标参数，无正则旋钮的族可缺省）, '
-    '"machinery": make_machinery(...)（会话直调的 estimator 机器）, '
-    '"fit_params"?: callable（fit kwargs 工厂——如 LGBM 的 early_stopping 覆盖面）}'
+# design_hint = 建模方法的身份键（extra 里带它 = 建模方法）与准入形状（声明义务单源；
+# 文档面 = model README「族目录声明义务」节）
+_DESIGN_HINT = "design_hint"
+_DESIGN_HINT_KEYS = frozenset({"cat_support", "scaling_need", "min_samples"})
+_DESIGN_HINT_DUTY = (
+    '声明义务（model README「族目录声明义务」节）：@node(namespace="model", '
+    'extra={"design_hint": {"cat_support": "native"|"encode", "scaling_need": bool, "min_samples": int}})'
 )
 
 
-def _admit_family(node: str, meta: object) -> dict:
-    """族目录准入校验（K8s CRD 风格，#58）：坏声明在聚合期 fail-loud 并附声明
-    义务指引——不留到会话中途裸 KeyError；未知键拒绝（fail-loud 红线）。"""
-    where = f"族 {node!r} 的 .mdp_family"
-    if not isinstance(meta, Mapping):
-        raise TypeError(f"{where} 须为 Mapping——{_ADMISSION_DUTY}")
-    unknown = set(meta) - _MDP_FAMILY_KEYS
+def _admit_family(node: str, hint: object) -> dict:
+    """design_hint 准入校验（K8s CRD 风格，#58 起；#272 改读装饰器附带说明）：坏声明在聚合期
+    fail-loud 并附声明义务指引——不留到会话中途裸 KeyError；未知键拒绝（fail-loud 红线）。
+    回平铺的校验后提示（普通 dict）。"""
+    where = f"族 {node!r} 的 extra[{_DESIGN_HINT!r}]"
+    if not isinstance(hint, Mapping):
+        raise TypeError(f"{where} 须为 Mapping——{_DESIGN_HINT_DUTY}")
+    unknown = set(hint) - _DESIGN_HINT_KEYS
     if unknown:
-        raise ValueError(f"{where} 含未知键 {sorted(unknown)}（可用：{sorted(_MDP_FAMILY_KEYS)}）——{_ADMISSION_DUTY}")
-    missing = _MDP_FAMILY_KEYS - {"fit_params", "regularizers"} - set(meta)  # 两者可缺省：fit 工厂 / 无正则旋钮的族
-    if missing:
-        raise ValueError(f"{where} 缺键 {sorted(missing)}——{_ADMISSION_DUTY}")
-    st = meta["structure"]
-    if not isinstance(st, Mapping):
-        raise TypeError(f"{where}['structure'] 须为 Mapping——{_ADMISSION_DUTY}")
-    st_missing = _STRUCTURE_KEYS - set(st)
-    if st_missing:
-        raise ValueError(f"{where}['structure'] 缺键 {sorted(st_missing)}——{_ADMISSION_DUTY}")
-    if not set(st) <= _STRUCTURE_KEYS:
         raise ValueError(
-            f"{where}['structure'] 含未知键 {sorted(set(st) - _STRUCTURE_KEYS)}（可用：{sorted(_STRUCTURE_KEYS)}）"
+            f"{where} 含未知键 {sorted(unknown)}（可用：{sorted(_DESIGN_HINT_KEYS)}）——{_DESIGN_HINT_DUTY}"
         )
-    if st["cat_support"] not in ("native", "encode"):
-        raise ValueError(f"{where}['structure']['cat_support'] 须为 'native'|'encode'，得到 {st['cat_support']!r}")
-    if not isinstance(st["scaling_need"], bool):
-        raise TypeError(f"{where}['structure']['scaling_need'] 须为 bool，得到 {st['scaling_need']!r}")
-    if isinstance(st["min_samples"], bool) or not isinstance(st["min_samples"], int):
-        raise TypeError(f"{where}['structure']['min_samples'] 须为 int，得到 {st['min_samples']!r}")
-    if not callable(meta["machinery"]):
-        raise TypeError(f"{where}['machinery'] 须为 callable（make_machinery 工厂产物）——{_ADMISSION_DUTY}")
-    if "regularizers" in meta:  # 正则面（可选）：参数名元组——出题规则的收窄/pin 目标
-        regs = meta["regularizers"]
-        if not isinstance(regs, (tuple, list)) or not all(isinstance(r, str) and r for r in regs):
-            raise TypeError(f"{where}['regularizers'] 须为参数名元组 (str, ...)——{_ADMISSION_DUTY}")
-    if "fit_params" in meta and not callable(meta["fit_params"]):
-        raise TypeError(f"{where}['fit_params'] 须为 callable（fit kwargs 工厂，可选）")
-    return dict(meta)
+    missing = _DESIGN_HINT_KEYS - set(hint)
+    if missing:
+        raise ValueError(f"{where} 缺键 {sorted(missing)}——{_DESIGN_HINT_DUTY}")
+    if hint["cat_support"] not in ("native", "encode"):
+        raise ValueError(
+            f"{where}['cat_support'] 须为 'native'|'encode'，得到 {hint['cat_support']!r}——{_DESIGN_HINT_DUTY}"
+        )
+    if not isinstance(hint["scaling_need"], bool):
+        raise TypeError(f"{where}['scaling_need'] 须为 bool，得到 {hint['scaling_need']!r}——{_DESIGN_HINT_DUTY}")
+    if isinstance(hint["min_samples"], bool) or not isinstance(hint["min_samples"], int):
+        raise TypeError(f"{where}['min_samples'] 须为 int，得到 {hint['min_samples']!r}——{_DESIGN_HINT_DUTY}")
+    return dict(hint)
 
 
 def family_face(family: str) -> dict:
     """族签名用户超参面（plumbing 除外；random_state 走 set_seed 专用动作）——
-    词表派生面单源：session 校验面与出题规则现查共用（防第二份拷贝漂移）。#141 起
-    取装饰期冻结面（family_param_defaults，经正规门面按 node_key）——零活反射。"""
+    词表派生面单源（防第二份拷贝漂移）：session（set_hp / set_hp_space 校验、计算动作
+    取签名面）与协议卡候选 space_hints 校验共用。#141 起取装饰期冻结面
+    （family_param_defaults，经正规门面按 node_key）——零活反射。"""
     from mflowy.driver.config import node_key
     from mflowy.driver.discover import get_node
     from mflowy.model.model.utils import family_param_defaults
@@ -119,15 +105,15 @@ def family_space_dims(family: str) -> frozenset[str]:
 
 def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
     """枚举 + 解析共用核（``modeling_methods`` / ``unavailable_methods`` 是同一次枚举的
-    两面）：model 词表 ∩ ``.mdp_family`` 声明者，按当前环境可用性二分。
+    两面）：model 词表 ∩ design_hint 声明者，按当前环境可用性二分。
 
     名字取 ``list_all()``、逐个经 ``get_node`` 三步解析（#271——目录唯一 adapter 是
     枚举与解析的唯一姿势）：坏声明（``DeclarationMismatch``——未装饰 / 错 namespace /
-    别名键）照常上抛；读不到声明（``get_node`` 抛 ``ImportError``，缺 extra 的重栈
-    模块）跳过 + warning（红线 5），其余族照常。准入校验对读得到的声明一律生效
-    ——可用与否只决定落哪一面，坏声明不因暂不可用而潜伏。
+    别名键）照常上抛；读不到条目（``get_node`` 抛 ``ImportError``）跳过 + warning
+    （红线 5），其余族照常。准入校验对读得到的声明一律生效——可用与否只决定落哪
+    一面，坏声明不因暂不可用而潜伏。
 
-    返回 ``(可用 {方法名: {"mdp_family": 校验后 meta}}, 不可用 {方法名: 原生原因})``。
+    返回 ``(可用 {方法名: 校验后的 design_hint}, 不可用 {方法名: 原生原因})``。
     """
     from mflowy.driver.config import node_key
     from mflowy.driver.discover import CatalogMiss, entry, get_node, list_all
@@ -146,25 +132,25 @@ def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
                 "族 %s（%s）装载降级（import 失败：%s）——缺对应 extra？其余族照常", name, ep.value if ep else key, e
             )
             continue
-        meta = getattr(resolved.node.fn, "mdp_family", None)
-        if meta is None:
+        extra = resolved.node.extra
+        if _DESIGN_HINT not in extra:  # model 词表里不带 design_hint 的节点（loader 等）不是建模方法
             continue
-        admitted = _admit_family(name, meta)
+        admitted = _admit_family(name, extra[_DESIGN_HINT])
         if resolved.reason is None:
-            available[name] = {"mdp_family": admitted}
+            available[name] = admitted
         else:
             unavailable[name] = str(resolved.reason)
     return available, unavailable
 
 
 def modeling_methods() -> dict[str, dict]:
-    """建模方法清单（运行期真源）：model 词表 ∩ ``.mdp_family`` 声明者（聚合期准入校验），
+    """建模方法清单（运行期真源）：model 词表 ∩ design_hint 声明者（聚合期准入校验），
     **只含当前环境可用的方法**。
 
-    条目 = ``{"mdp_family": 会话语义元数据}``——``mdp_family`` 装 structure 相容声明、
-    machinery（会话直调的 estimator 机器）与可选 fit_params，**不复制签名搜索空间**
-    （防第二真源漂移；空间单一真源 = 节点签名）。坏声明在聚合期 raise
-    （``_admit_family``——带声明义务指引）；读不到声明的族装载降级跳过（M6/#49）。
+    条目 = 平铺的 design_hint（``cat_support`` / ``scaling_need`` / ``min_samples``——
+    机器面验证门的判据），**不复制签名搜索空间**（防第二真源漂移；空间单一真源 =
+    节点签名）。坏声明在聚合期 raise（``_admit_family``——带声明义务指引）；读不到
+    条目的族装载降级跳过（M6/#49）。
     """
     return _resolve_methods()[0]
 
@@ -180,11 +166,12 @@ def unavailable_methods() -> dict[str, str]:
 
 def family_meta(family: str) -> dict:
     """单方法读取（#271；过渡名——``family`` → ``method`` 全链路改名归 #275）：经 ``get_node``
-    解析该方法节点，读 ``.mdp_family`` 并过 ``_admit_family``。
+    解析该方法节点，读条目附带的 ``extra["design_hint"]`` 并过 ``_admit_family``，回
+    平铺的校验后提示（``cat_support`` / ``scaling_need`` / ``min_samples``）。
 
     不经「可用性过滤后的清单」：开局可用、会话中途变得不可用的方法，其声明仍读得到
-    （声明是静态知识，拒绝归计算动作）——不产生裸 KeyError。未声明（节点在而无
-    ``.mdp_family``）或目录 miss 时 fail-loud 带可用方法清单（原生 miss 留作 cause）；
+    （声明是静态知识，拒绝归计算动作）——不产生裸 KeyError。未声明（节点在而 ``extra``
+    不带 design_hint）或目录 miss 时 fail-loud 带可用方法清单（原生 miss 留作 cause）；
     坏声明（``DeclarationMismatch`` / 准入失败）与导入失败原样上抛。
     """
     from mflowy.driver.config import node_key
@@ -194,21 +181,20 @@ def family_meta(family: str) -> dict:
         resolved = get_node(node_key("model", family))
     except CatalogMiss as e:
         raise ValueError(f"族 {family!r} 不在目录（可用族目录：{sorted(modeling_methods())}）") from e
-    meta = getattr(resolved.node.fn, "mdp_family", None)
-    if meta is None:
+    if _DESIGN_HINT not in resolved.node.extra:
         raise ValueError(
-            f"节点 model.{family} 未声明 .mdp_family——对会话不可见"
+            f"节点 model.{family} 未声明 design_hint（@node 的 extra）——对会话不可见"
             f"（声明义务见 model README「族目录声明义务」节；可用族目录：{sorted(modeling_methods())}）"
         )
-    return _admit_family(family, meta)
+    return _admit_family(family, resolved.node.extra[_DESIGN_HINT])
 
 
-def valid_structure(fe: tuple[str, str], has_cat: bool, meta: Mapping) -> bool:
-    """结构合法性（相容性矩阵 = 各族 ``.mdp_family["structure"]`` 自声明）：``fe`` = 光标
+def valid_structure(fe: tuple[str, str], has_cat: bool, hint: Mapping) -> bool:
+    """结构合法性（相容性矩阵 = 各族 design_hint 自声明的 ``cat_support``）：``fe`` = 光标
     FE 槽位 ``(cat, num)``——无类别列时编码槽必须 passthrough；cat_support="encode" 的族
-    （无原生类别支持）存在类别列时不吃 passthrough。``meta`` = 该方法自己的 ``.mdp_family``
+    （无原生类别支持）存在类别列时不吃 passthrough。``hint`` = 该方法自己的 design_hint
     （``family_meta`` 产物）——单方法读取，不经整本清单。"""
     cat_enc = fe[0]
     if not has_cat and cat_enc != "passthrough":
         return False
-    return not (has_cat and cat_enc == "passthrough" and meta["structure"]["cat_support"] == "encode")
+    return not (has_cat and cat_enc == "passthrough" and hint["cat_support"] == "encode")
