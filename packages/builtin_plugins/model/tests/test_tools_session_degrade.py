@@ -20,16 +20,20 @@ from mflowy.model import tools
 from mflowy.model.job_provider.local import LocalJobProvider
 
 
-@pytest.fixture
-def local_without_xgboost(monkeypatch):
-    """执行模式钉 local + ``xgboost`` 不可发现：``find_spec`` 替身只换可发现性、
-    不动真导入（节点可用性回调的探测面）；用例后归还 provider 单例。"""
+def _hide_module(monkeypatch, module: str) -> None:
+    """``find_spec`` 替身：只换可发现性、不动真导入（节点可用性回调的探测面）。"""
     real_find_spec = importlib.util.find_spec
 
     def _find_spec(name, package=None):
-        return None if name == "xgboost" else real_find_spec(name, package)
+        return None if name == module else real_find_spec(name, package)
 
     monkeypatch.setattr(importlib.util, "find_spec", _find_spec)
+
+
+@pytest.fixture
+def local_without_xgboost(monkeypatch):
+    """执行模式钉 local + ``xgboost`` 不可发现；用例后归还 provider 单例。"""
+    _hide_module(monkeypatch, "xgboost")
     jp.set_job_provider(LocalJobProvider())
     yield
     jp.set_job_provider(None)
@@ -75,20 +79,26 @@ def test_session_import_pulls_no_family_stack():
     assert out.stdout.strip() == "", f"session import 牵入重栈模块：{out.stdout.strip()}"
 
 
-def test_run_hpo_in_local_without_family_lib_is_rejected_at_compile_time(sessions_root, local_without_xgboost):
-    """瘦装 + local（#273）：对缺重栈的族 run_hpo → NodeUnavailable，原因原生
-    （``No module named 'xgboost'``）——不是安装提示包装的 RuntimeError；拒绝点 =
-    plan 渲染后的 Builder 编译期（#261）。"""
-    from mflowy.driver.node import NodeUnavailable
-
+def _csv_for(sessions_root):
     n = 120
     rng = np.random.default_rng(4)
     x = rng.normal(size=n)
     csv = sessions_root / "reg.csv"
     pd.DataFrame({"x": x, "target": 2.0 * x + 0.1 * rng.normal(size=n)}).to_csv(csv, index=False)
+    return csv
+
+
+def test_run_hpo_in_local_without_family_lib_is_rejected_at_compile_time(sessions_root, monkeypatch):
+    """local 下对缺重栈的族 ``run_hpo`` → plan 渲染后的 Builder 编译期 ``NodeUnavailable``，原因
+    原生（``No module named 'xgboost'``）——不是安装提示包装的 RuntimeError；提交前不做重栈
+    import 预检（#273）。
+
+    到达路径 = 开局时该族可用、会话中途依赖不可发现。开局就点名不可用的族另有拒绝点
+    （见下一个用例，#271），走不到 ``run_hpo``。"""
+    from mflowy.driver.node import NodeUnavailable
 
     started = tools.modeling_load_or_start(
-        file_path=str(csv),
+        file_path=str(_csv_for(sessions_root)),
         cv_card="cv: 3",
         target="target",
         task="regression",
@@ -98,9 +108,23 @@ def test_run_hpo_in_local_without_family_lib_is_rejected_at_compile_time(session
     observation_json = started["observation_json"]
     tools.modeling_apply(observation_json, "select_model", {"family": "XGB"})
 
+    _hide_module(monkeypatch, "xgboost")  # 中途依赖不可发现
     with pytest.raises(NodeUnavailable) as ei:
         tools.modeling_apply(observation_json, "run_hpo", {"n_trials": 1})
     assert set(ei.value.unavailable) == {"model__XGB"}
     reason = ei.value.unavailable["model__XGB"]
     assert isinstance(reason, ModuleNotFoundError)
     assert str(reason) == "No module named 'xgboost'"
+
+
+def test_start_refuses_unavailable_candidate_with_native_reason(sessions_root, local_without_xgboost):
+    """开局点名当前环境不可用的族即被拒（#271）：报原生原因，不包装、不开局。"""
+    with pytest.raises(ValueError, match=r"XGB.*当前环境不可用.*No module named 'xgboost'"):
+        tools.modeling_load_or_start(
+            file_path=str(_csv_for(sessions_root)),
+            cv_card="cv: 3",
+            target="target",
+            task="regression",
+            metric="mae",
+            candidates=[{"family": "XGB", "baseline": True}],
+        )

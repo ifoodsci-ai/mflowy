@@ -7,7 +7,6 @@
 经目录唯一 adapter（``get_node`` 三步门——``get_node`` 会拒的声明不再被放行）。
 """
 
-import importlib.util
 import logging
 import sys
 import types
@@ -28,11 +27,6 @@ _TREE_REASONS = {
     "LGBM": "No module named 'lightgbm'",
     "CAT": "No module named 'catboost'",
 }
-
-
-def _torch_present() -> bool:
-    """MLP 模块顶层牵 torch（[local] extra）：不在位即导不进——装载降级跳过（红线 5）。"""
-    return importlib.util.find_spec("torch") is not None
 
 
 # ── 替身（注册键跨模块唯一——桩名带 TREG 前缀）：.mdp_family 是节点函数上的手工尾巴 ──
@@ -137,12 +131,14 @@ def _inject(monkeypatch, *ghosts: str, **eps: EntryPoint) -> None:
 
 def test_modeling_methods_lists_builtin_declarations():
     """builtin 五族 ``.mdp_family`` 声明齐备（尾巴三并一：structure 直书 + regularizers
-    并入）且逐条过准入校验；torch 不在位的环境 MLP 导不进——装载降级跳过，期望集随之
-    二分。条目只含 ``mdp_family``（``pyfunc`` 自 #141 起无生产消费方）；model 词表里
-    不带 ``.mdp_family`` 的节点（loader / statistics）对会话不可见。"""
+    并入）且逐条过准入校验。五族节点模块都模块级零重栈导入（#270），声明在任何环境都读
+    得到——不再有 import 失败降级，各自按当前环境可用性落在可用面或不可用面。条目只含
+    ``mdp_family``（``pyfunc`` 自 #141 起无生产消费方）；model 词表里不带 ``.mdp_family``
+    的节点（loader / statistics）对会话不可见。"""
     methods = registry.modeling_methods()
-    expected = {"XGB", "LGBM", "CAT", "RF"} | ({"MLP"} if _torch_present() else set())
-    assert set(methods) == expected
+    unavailable = registry.unavailable_methods()
+    assert not set(methods) & set(unavailable)  # 两面不交
+    assert set(methods) | set(unavailable) == {"XGB", "LGBM", "CAT", "RF", "MLP"}
     for fam, entry in methods.items():
         assert set(entry) == {"mdp_family"}, fam
         meta = entry["mdp_family"]
@@ -158,8 +154,8 @@ def test_modeling_methods_lists_builtin_declarations():
     # 语义锚：树系原生类别 / sklearn 系需编码 / MLP 需缩放
     assert methods["XGB"]["mdp_family"]["structure"]["cat_support"] == "native"
     assert methods["RF"]["mdp_family"]["structure"]["cat_support"] == "encode"
-    if "MLP" in methods:  # 无 torch 环境 MLP 已降级跳过
-        assert methods["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
+    assert methods["MLP"]["mdp_family"]["structure"]["scaling_need"] is True
+    # 声明即入目录：model 词表里不带 .mdp_family 的节点对会话不可见
 
 
 def test_only_available_methods_in_thin_local(thin_local):
