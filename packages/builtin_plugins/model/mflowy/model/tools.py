@@ -410,6 +410,8 @@ def modeling_apply(
     何时使用 modeling_apply：
     - select_model 定光标候选 → run_hpo 出首条账本 → final_train_test 终训交付
     - 加深/收窄/pin/换 FE 都是合法走法（配置编辑不吃预算）
+    - run_hpo 前自配 FE：需编码的方法（design_hint cat_support=encode）遇类别列须先
+      select_FE 设类别槽——类别槽为空即被拒并报该先验与修法，机器不代装配
     """
     session = _session()
 

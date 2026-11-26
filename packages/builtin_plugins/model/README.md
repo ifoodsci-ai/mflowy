@@ -72,8 +72,12 @@ def MY_MODEL(...):
 design_hint 是节点附带说明（`@node(extra=...)`——装饰期深拷贝后冻结为只读的
 `Node.extra`）里 model 域自定的一项：**纯机器面先验，agent 所设计模型的验证门的判据**
 ——`cat_support`（原生类别支持 / 需编码）与 `scaling_need`（是否需要数值缩放）由会话
-FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容装配），`min_samples` 为预留的
+FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容门），`min_samples` 为预留的
 声明位；经 `get-node-info` 对可用节点下发（`extra` 键）。值须 JSON 可编码。
+
+结构相容门只放行或拒绝（#275——自动装配退役）：需编码的方法（`cat_support=encode`）
+遇类别列而光标类别槽为空时 `run_hpo` 被拒，报错带该先验与修法（先 `select_FE` 设
+类别槽）；机器不改写光标——FE 配置归 agent。
 
 签名即搜索空间的单一真源（默认 `ContinuousSpace`/`DiscreteSpace` = 动态维、常量默认 =
 静态固定）——design_hint 不复制空间（防第二真源漂移）。**声明在

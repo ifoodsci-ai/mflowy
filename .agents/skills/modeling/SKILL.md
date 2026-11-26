@@ -43,7 +43,9 @@ remote 模式须带 `platform_experiment_id`（先 `ensure_platform_experiment` 
 数据文件拿到 id）；remote 分支阻塞至终态（提交→拉日志→拉产物→收账一体），
 账本与 local 同形：
 1. `run_hpo{n_trials, platform_experiment_id?}`——**search-only**：sqlite study 增量续跑（空间收窄/pin/加深
-   继续，seed/scoring 变重开）；每 trial inner CV → u_inner/std；结束在 θ* 上出 OOF
+   继续，seed/scoring 变重开）；需编码的候选（design_hint `cat_support=encode`，见 `get_node_info`
+   的 extra）遇类别列须先 `select_FE` 设类别槽——类别槽为空即被拒并报该先验与修法，机器不代装配；
+   每 trial inner CV → u_inner/std；结束在 θ* 上出 OOF
    预测工件（带 indices 列 + 源数据指纹）；响应 `validation.reward` = **Δu_inner**
    （相对该键上次最优；#226 ① 四件观测）+ **机器统计收尾步**：证据摘要随响应
    biz.statistics 浮出、图集落 oof run 工件树（判读素材免二次调用）。链外历史 fail-loud：provider 化之前

@@ -120,10 +120,15 @@ def _log(root, observation_json):
     ]
 
 
-def _hpo(root, csv, **params):
-    """最短合法链：start → select_model → run_hpo。"""
+def _hpo(root, csv, fe=(), **params):
+    """最短合法链：start → select_model → [select_FE …] → run_hpo。
+
+    ``fe`` = agent 显式选的 FE 节点序列（如含类别列数据的 ``("ordinal_encoder",)``——结构门
+    只放行或拒绝、不代装配，#275 裁定 3）。"""
     observation_json, s = _start(root, csv)
     ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    for node in fe:
+        ModelingSession().apply(observation_json, "select_FE", {"node": node})
     return (
         observation_json,
         s,
@@ -237,15 +242,39 @@ def test_select_fe_guards_and_slot_update(sessions_root, cat_csv):
     with pytest.raises(RuntimeError, match="select_model"):
         ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
     ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
-    ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})  # 最小装配 ordinal 随 run 生效
+    ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})
+    ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     r = ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
     assert r.biz["cursor"]["F"]["cat"] == "onehot" and r.validation.steps == 1  # 只有 run_hpo 吃步
     with pytest.raises(ValueError, match="已是"):
         ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
     with pytest.raises(ValueError, match="冗余"):
         ModelingSession().apply(observation_json, "select_FE", {"node": "standard_scaler"})  # RF scaling_need=False
-        with pytest.raises(ValueError, match="词表"):
-            ModelingSession().apply(observation_json, "select_FE", {"node": "nope_encoder"})
+    with pytest.raises(ValueError, match="词表"):
+        ModelingSession().apply(observation_json, "select_FE", {"node": "nope_encoder"})
+
+
+def test_run_hpo_refuses_encode_method_with_empty_cat_slot_without_rewriting_cursor(sessions_root, cat_csv):
+    """run_hpo 的结构门只放行或拒绝（#275 裁定 3——自动装配退役）：需编码的方法（RF，
+    design_hint ``cat_support=encode``）× 数据含类别列 × 类别槽为空 → 拒绝，文案带触发它的
+    那条先验与修法；光标 ``F.cat`` 不被机器改写（此前悄悄改成 ordinal）。计算动作拒绝
+    同样吃步（#225）。"""
+    observation_json, s = _start(sessions_root, cat_csv)
+    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    with pytest.raises(ValueError, match="cat_support=encode") as rejected:
+        ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
+    message = str(rejected.value)
+    assert "`RF`" in message and "select_FE" in message and "ordinal_encoder" in message, message
+    state = _state(sessions_root, observation_json)
+    assert state["cursor"]["F"] == {"cat": "passthrough", "num": "passthrough"}  # 光标原值
+    assert state["models"] == {}  # 未入账
+    assert state["steps"] == 1  # 计算动作拒绝同样吃步
+    rec = _log(sessions_root, observation_json)[-1]
+    assert rec["action"] == "run_hpo" and rec["failed"] is True and "cat_support=encode" in rec["note"]
+
+    ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})  # 按修法设类别槽
+    r = ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
+    assert r.biz["board"]["RF|ordinal|passthrough"]["u_inner"] is not None
 
 
 def test_method_unavailable_mid_session_face_shrinks_and_select_refuses(sessions_root, reg_csv, request):
@@ -485,7 +514,7 @@ def test_rollback_cursor_only_board_never_diverges(sessions_root, reg_csv):
 
 
 def test_rollback_restores_fe_slot(sessions_root, cat_csv):
-    observation_json, s, _ = _hpo(sessions_root, cat_csv, n_trials=1)  # 最小装配 ordinal
+    observation_json, s, _ = _hpo(sessions_root, cat_csv, fe=("ordinal_encoder",), n_trials=1)
     ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
     r = ModelingSession().rollback(observation_json)
     assert r.biz["cursor"]["F"]["cat"] == "ordinal" and r.validation.steps == 1  # 步数不回补
@@ -566,7 +595,8 @@ def test_findings_drive_only_same_combo(sessions_root, cat_csv):
     曾走未钉缺省 sampler，θ* 每进程漂移导致本用例非确定性失败。"""
     observation_json, s = _start(sessions_root, cat_csv)
     ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
-    ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})  # RF|ordinal（最小装配）
+    ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})
+    ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})  # RF|ordinal
     ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})  # RF|onehot
     k_ordinal = "RF|ordinal|passthrough"
@@ -592,6 +622,7 @@ def test_run_hpo_theta_deterministic_across_studies(sessions_root, cat_csv):
     for _ in range(2):
         observation_json, s = _start(sessions_root, cat_csv)
         ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+        ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
         thetas.append(_state(sessions_root, observation_json)["models"]["RF|ordinal|passthrough"]["best_params"])
     assert thetas[0] == thetas[1], thetas

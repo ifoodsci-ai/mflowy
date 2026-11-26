@@ -794,7 +794,8 @@ def _commit(
     键控合并（#225 裁定 3，#218 落地——并行分支）：commit 进壳提交锁重读盘上
     board——账本条目按 ``models[params["key"]]`` 键控合并（本动作产物入键，他键
     从盘保留——分支间可交换；裁定 3 的交换面 = entry[key]/steps/决策日志）。光标
-    恒内存面（last-write-wins——最小装配等运行期游走合法；光标不在交换面内）。
+    恒内存面（last-write-wins——配置动作是光标的唯一写者，计算动作不改光标；光标
+    不在交换面内）。
     同键并行不在并行模型内（一局 N 模型设计 = N 键 N 分支；freeze 门按键隔离即
     此约定）。"""
     o.validation.reward = reward
@@ -988,19 +989,29 @@ def _select_fe(ss, o, m, board, log, params: dict) -> None:
 # ── 计算动作：run_hpo（增量搜索 + OOF 观察面） ─────────────────────────────
 
 
-def _ensure_structure(m: dict, family: str) -> dict:
-    """结构相容守卫 + 最小装配（encode 族 × 类别列 × cat 空槽 → run 自带 ordinal）。"""
+def _check_structure(m: dict, family: str) -> dict:
+    """结构相容门——只放行或拒绝（#275 裁定 3：自动装配退役，光标不被机器改写）。
+
+    相容性 = 该方法 design_hint 自声明的 ``cat_support`` × 数据面 has_cat × 光标 FE 槽位。
+    需编码的方法 × 数据含类别列 × 类别槽为空 → 拒绝，带触发它的那条先验与修法（先
+    ``select_FE`` 设类别槽）——配置归 agent（红线 10：机器面不代写光标）。"""
     from mflowy.model import registry
 
     hint = registry.family_meta(family)
     fe = m["cursor"]["F"]
-    if registry.valid_structure((fe["cat"], fe["num"]), _has_cat(m), hint):
+    has_cat = _has_cat(m)
+    if registry.valid_structure((fe["cat"], fe["num"]), has_cat, hint):
         return fe
-    if _has_cat(m) and fe["cat"] == "passthrough" and hint["cat_support"] == "encode":
-        m["cursor"]["F"]["cat"] = "ordinal"
-        return m["cursor"]["F"]
+    if has_cat and fe["cat"] == "passthrough":  # 该分支下 hint["cat_support"] 恒为 encode（valid_structure 判据）
+        raise ValueError(
+            f"方法 `{family}` 无原生类别支持（design_hint：cat_support={hint['cat_support']}——触发本门的"
+            f"结构先验），而数据含类别列、光标类别槽为空（F.cat=passthrough）：run_hpo 被拒。机器不代装配"
+            '（光标不被改写）——修法：先 select_FE 设类别槽（如 {"node": "ordinal_encoder"}；'
+            f"编码档位 {sorted(registry.FE_CAT_NODES.values())}）再 run_hpo"
+        )
     raise ValueError(
-        f"pipeline FE {fe['cat']}/{fe['num']} 与族 `{family}` 结构不相容（相容性 = 族节点 design_hint 自声明的 cat_support）"
+        f"pipeline FE {fe['cat']}/{fe['num']} 与族 `{family}` 结构不相容（相容性 = 族节点 design_hint 自声明的 "
+        "cat_support；数据无类别列时编码槽须为 passthrough——清槽走 rollback）"
     )
 
 
@@ -1019,7 +1030,10 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     增量并入会话正典库）+ OOF 工件回读，账本条目两形态同形。
 
     提交前不做依赖预检（#273）：local 下缺重栈的族由 plan 渲染后的 Builder 编译期
-    拒绝——``NodeUnavailable`` 带原生原因上抛（#261），安装哪个 extra 见词表 ``requires``。"""
+    拒绝——``NodeUnavailable`` 带原生原因上抛（#261），安装哪个 extra 见词表 ``requires``。
+
+    结构相容门（``_check_structure``）只放行或拒绝（#275 裁定 3）：需编码的方法遇类别列
+    而类别槽为空即拒——FE 配置归 agent（先 ``select_FE``），机器不代装配、不改写光标。"""
     n_trials = params.get("n_trials", DEFAULT_N_TRIALS)
     platform_experiment_id = params.get("platform_experiment_id")
     unknown = set(params) - {"n_trials", "platform_experiment_id"}
@@ -1036,7 +1050,7 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     # 进 plan 渲染，由 Builder 编译期带原生原因拒绝（#273——提交前不做重栈 import 预检）
     if family not in _card_methods(m):
         raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{_card_methods(m)}）")
-    fe = _ensure_structure(m, family)
+    fe = _check_structure(m, family)
     key = _structure_key(family, fe)
     entry = m["models"].setdefault(key, _new_entry(key, family, fe))
     if entry["frozen"]:
