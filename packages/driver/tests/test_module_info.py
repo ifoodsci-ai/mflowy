@@ -162,7 +162,7 @@ def test_projection_from_decorated_frozen_core(fake_plugins):
 
 
 def test_list_nodes_filters_edges_and_structures(fake_plugins):
-    """edges 桶不对外（Q10）；节点条目结构化 {name, bindings}——依赖可见且类型可判别。"""
+    """edges 桶不对外（Q10）；节点条目结构化 {name, upstream, available}——依赖可见且类型可判定。"""
     from mflowy.driver.module import list_nodes
 
     def _edge_fn(b):
@@ -189,7 +189,7 @@ def test_list_nodes_filters_edges_and_structures(fake_plugins):
 
 
 def test_list_nodes_degrades_bare_name_on_missing_extra(monkeypatch):
-    """缺 extra 依赖的节点降级为无 bindings 条目（bindings=None 与真无边的 [] 区分）——
+    """读不到条目的节点降级为无绑定条目（upstream=None 与真无边的 [] 区分）——
     词表完整列出而非崩掉（命题4：不静默消失）。"""
     import mflowy.driver.module as module
 

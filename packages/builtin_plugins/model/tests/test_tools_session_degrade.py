@@ -9,25 +9,32 @@ ImportError 原生即可达用户（CLI 对任何异常打 ``Error: {e}``——M
   带原生原因（#261 节点可用性；提交前不做重栈 import 预检）
 """
 
-import importlib
-import importlib.util
-
 import numpy as np
 import pandas as pd
 import pytest
+from mflowy.model import extras, tools
 from mflowy.model import job_provider as jp
-from mflowy.model import tools
 from mflowy.model.job_provider.local import LocalJobProvider
 
 
 def _hide_module(monkeypatch, module: str) -> None:
-    """``find_spec`` 替身：只换可发现性、不动真导入（节点可用性回调的探测面）。"""
-    real_find_spec = importlib.util.find_spec
+    """探测缝位替身（``extras._find_spec``）：只换可发现性、不动真导入。"""
+    real_find_spec = extras._find_spec
 
-    def _find_spec(name, package=None):
-        return None if name == module else real_find_spec(name, package)
+    def _find_spec(name):
+        return None if name == module else real_find_spec(name)
 
-    monkeypatch.setattr(importlib.util, "find_spec", _find_spec)
+    monkeypatch.setattr(extras, "_find_spec", _find_spec)
+
+
+@pytest.fixture(autouse=True)
+def _pin_local_mode(monkeypatch):
+    """本文件的降级契约都以 local 执行模式为前提：env 钉住 local（解析序最高位，不受开发机 shell
+    env / settings.json 影响），用例后归还 provider 单例。"""
+    monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")
+    jp.set_job_provider(None)
+    yield
+    jp.set_job_provider(None)
 
 
 @pytest.fixture
