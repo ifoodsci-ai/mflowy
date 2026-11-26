@@ -332,7 +332,7 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
   发布前人肉门）；原 `make e2e`（e2e-info + e2e-statistic + e2e-cli）让位，旧目标
   过渡期保留、随 #265 删除
 - **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架 + 平台绑定
-  命令 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；`_e2e_cli.py` 五段断言迁
+  工具 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；`_e2e_cli.py` 五段断言迁
   `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`
 
 ### 债清理批次二（#254/#255/#257/#258）

@@ -7,7 +7,7 @@
 - _reset_mlflow_global_state：mlflow 全局态的用例间隔离（autouse）
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
-- CLI 命令面测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli
+- CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli
   调用骨架 + 平台绑定用例的 deselect 钩子
 """
 

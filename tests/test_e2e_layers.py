@@ -36,7 +36,7 @@ def _config() -> SimpleNamespace:
 
 
 class TestPlatformBoundDeselection:
-    """平台绑定命令的 ``e2e`` 真跑缺省 deselect（不是 skipped）；``MFLOWY_E2E_REMOTE=1`` 才选入。"""
+    """平台绑定工具的 ``e2e`` 真跑缺省 deselect（不是 skipped）；``MFLOWY_E2E_REMOTE=1`` 才选入。"""
 
     def test_platform_bound_items_deselected_by_default(self, monkeypatch):
         monkeypatch.delenv("MFLOWY_E2E_REMOTE", raising=False)
@@ -100,7 +100,7 @@ class TestPlatformBoundDeselection:
 class TestCliMainFixture:
     """``cli_main``：进程内调 CLI 入口，回退出码与两条通道；遥测恒 off（绝不触网）。
 
-    命令自身的成功/失败语义归各定义包的 ``e2e_mock`` 用例——它们经本骨架断言 rc 与
+    工具自身的成功/失败语义归各定义包的 ``e2e_mock`` 用例——它们经本骨架断言 rc 与
     两条通道；这里只钉骨架自有的行为。"""
 
     def test_help_goes_to_stdout(self, cli_main):
