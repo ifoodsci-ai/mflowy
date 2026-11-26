@@ -51,8 +51,9 @@ make fmt                            # ruff format
    subprocess; deselected by default, run via `make e2e`) — and live in the
    package that defines the tool. Name them `test_<tool>_<behavior>`: the
    matrix audit (`tests/test_cli_tool_matrix.py`) attributes cases by that
-   prefix and fails while a registered tool lacks coverage. Run `make test`
-   before pushing.
+   prefix and fails while a registered tool lacks coverage. The cross-domain
+   full-flow chain (`test_bo_full_flow_e2e.py`) is not attributed by tool
+   prefix and stays outside the audit. Run `make test` before pushing.
 4. **Lint** — `make lint && make fmt`.
 5. **Docs** — tool behavior changes update the **docstring** (it compiles into
    the CLI help users actually see; see [AGENTS.md](AGENTS.md) —

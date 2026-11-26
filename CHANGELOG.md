@@ -59,6 +59,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。#263
   （全命令 e2e 矩阵与 `examples/iris/e2e/*`）不在本分支，其键名适配随两条线汇合时带上
 
+### 系统 e2e 设计（#232）——三子系统全流程链（#264）
+
+- **全流程真跑链**（bo 包 `test_bo_full_flow_e2e.py`，`make e2e` 选入）：clean 六工具（含一步
+  回滚与旁支弃局）→ 建模回归至收局（显式 task；`u_inner` 读 `modeling_observe`，终训 run_id
+  经 `modeling_report_skeleton`——根 conftest 的 `final_run` 公共件，#266 落地后只换这一处）
+  → predict / explanation → BO 六工具（台账 CSV 往返，湿实验替身 = 纯度真值在推荐条件下求值 +
+  种子化测量噪声）→ 导出仅含 COMPLETE。compute 工具的 run 句柄取其回显的 `<RunInfo …>` 行，
+  工件经 `get_run` 取回。G6 全流程门随之定义为「bo 包全流程链 `e2e` 绿」
+- **生成器**：soft_sensor 纯度真值公式抽出 `purity_truth`（给定工艺条件可单独调用），`load()`
+  的 RNG 调用顺序不变——逐位不变钉（首末行与缺失位逐值精确）+ 重构前后整表逐位比对
+- **质量下限**（首跑标定后冻结，随 `examples/soft_sensor/e2e/` 单源件；标定值 `u_inner` 0.8219 /
+  `u` 0.8501 随件记录）：建模段一条下限 `floor: 0.80`（R² 尺，`u_inner` 与 `u` 同过），
+  越限自证经 `BENCH_FLOOR_BUMP` 抬限
+  （`BENCH_FLOOR_BUMP=0.99 make e2e` → 链红）；BO 两条宽松下限（末轮累计最优 ≥ warm-up
+  最优、批内零重复）
+- **链钉出的产品缺陷修复**：终训计划不带会话代表指标 `scoring`——会话 `metric` ≠ 任务缺省时
+  holdout `u` 退回任务缺省（回归 = −MAE），与 `u_inner` 不同尺，板面名次与收局
+  `terminal_utility` 失真，且本地路径与按会话指标重算的远程路径分叉
+
 ### 系统 e2e 设计（#232）——全工具矩阵（#263）
 
 - **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（99 条，进程内 + mock 输入/状态/

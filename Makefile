@@ -158,6 +158,7 @@ e2e-remote-tools:
 # marker 语义与「真跑缺省不选入」的规则单源住 pyproject [tool.pytest.ini_options]；
 # 分层与落位约定见 AGENTS.md 质量红线 7。发布前人肉门 = make e2e，不进 CI。
 # 越限自证：弄坏任一条 e2e 用例 → make test 不受影响、make e2e 报 FAIL 且非零退出。
+# 建模下限越限自证（全流程链，#264）：BENCH_FLOOR_BUMP=0.99 make e2e —— 下限抬过标定值即红。
 e2e-smoke:
 	uv run mflowy --help > /dev/null
 	@set -e; tools=$$(uv run python -c "from mflowy.app.tools import _tool_entry_points as eps; print(' '.join(sorted(ep.name for ep in eps())))"); \
