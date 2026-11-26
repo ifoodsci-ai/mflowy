@@ -1448,6 +1448,9 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
     seed = entry.get("objective", {}).get("seed")
     if isinstance(seed, int):
         final_params["random_state"] = seed
+    # 代表指标同属搜索环境的身份分量：终评 u 与 u_inner 同尺（缺了它节点按任务缺省指标
+    # 取效用——回归 = −MAE，与 R² 尺的 u_inner 不可比，且与按会话指标重算的远程路径分叉）
+    final_params["scoring"] = _metric_of(m).value
 
     loader_v = 1  # 冻结世代：freeze-once ⇒ 恒 1（若未来解冻重训，世代递增——指针永不悬空的结构位）
     from .job_provider import get_job_provider

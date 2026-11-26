@@ -385,6 +385,23 @@ def test_taylor_report_keeps_stdout_clean_for_the_observation(sessions_root, cls
     assert "taylor_report" in caplog.text and "节点链输出" in caplog.text
 
 
+def test_final_train_test_reports_holdout_utility_on_the_session_metric(sessions_root, reg_csv):
+    """终评效用与内层搜索同尺：会话 metric ≠ 任务缺省（回归缺省 MAE）时终训计划须携带
+    scoring——否则 holdout u 退回 −MAE、与 u_inner（R²）不同尺，板面名次与收局
+    terminal_utility 失真，且本地路径与按会话指标重算的远程路径不一致（#264 全流程链
+    原型钉出）。"""
+    observation_json, s = _start(sessions_root, reg_csv, metric="r2")
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
+    ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
+    ModelingSession().apply(observation_json, "final_train_test")
+    entry = _state(sessions_root, observation_json)["models"][_K_RF]
+
+    assert entry["u"] == round(entry["metrics"]["target"]["r2"], 4)  # 代表指标直取
+    assert entry["u"] != -round(entry["metrics"]["target"]["mae"], 4)  # 不是任务缺省的 −MAE（不同尺）
+    [plan] = (Path(observation_json).parent / "plans").glob("final_*.yaml")
+    assert "scoring: r2" in plan.read_text(encoding="utf-8")  # 执行合同携带代表指标：重放与执行事实同一
+
+
 def test_run_hpo_trials_stay_pure_search_evidence(sessions_root, reg_csv):
     """objective 纯度（θ* 探针裁定的对偶面）：trial user_attrs 只携带搜索证据
     （scores）——诊断类读写（train 折分等）不进搜索热路径，体征证据住 θ* 探针。"""
