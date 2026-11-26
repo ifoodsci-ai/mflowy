@@ -301,8 +301,9 @@ def modeling_load_or_start(
         list[dict] | None,
         Field(
             description="结构化候选（model-research-review 剧本产物，经 model-prior-survey 交棒）：[{family, baseline, space_hints, seed}]"
-            "——None = 全部当前环境可用的已声明方法开放（baseline 恰一、hints ⊆ 签名空间；"
-            "点名当前环境不可用的方法即拒绝并报原因）"
+            "——baseline 由你自定（透传标记：机器不指派不校验，零个/多个都合法，缺省候选全 false）；"
+            "hints ⊆ 签名空间；None = 全部当前环境可用的已声明方法开放；"
+            "点名当前环境不可用的方法即拒绝并报原因"
         ),
     ] = None,
     max_steps: Annotated[int | None, Field(description="预算（实验数，只有计算动作吃步；缺省 10）")] = None,

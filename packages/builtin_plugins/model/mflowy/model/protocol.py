@@ -7,7 +7,8 @@ POMDP 输入：先验卡管"数据是什么"，协议卡管"对局怎么打"（t
 换协议 = board 作废 + test 重触，只能弃局开新 episode。
 
 candidates = ``[{family, baseline: bool, space_hints: {param: 值 | [lo, hi]}, seed}]``
-（model-research-review 剧本产物）：baseline 恰一（propose 时第一）；space_hints ⊆ 族
+（model-research-review 剧本产物）：baseline 是 agent 自填的透传标记（机器不指派、
+不校验——零个 / 多个都合法，#275 裁定 2；缺省候选全 False）；space_hints ⊆ 族
 签名声明空间（标量 = pin、区间 = 收窄——文献知识注入搜索起点）；每候选默认随机
 种子（搜索期内冻结——换 seed = 换目标 = study 重开，判据在回路）。
 """
@@ -120,17 +121,18 @@ def _validate_hints(family: str, hints) -> dict:
 class CVCard:
     """建模会话的评估协议。字段与 modeling_load_or_start 的冻结 protocol 分量一一对应。
 
-    candidates 空 = 全部当前环境可用的已声明方法开放（缺省，字典序、首个为 baseline；
+    candidates 空 = 全部当前环境可用的已声明方法开放（缺省，字典序、baseline 全 False；
     瘦装 + local 下缺重栈的方法不开放，点名即拒绝并报原生原因）；model-research-review
-    剧本产出收窄清单（文献先验第一轮淘汰 + baseline 锚点 + 空间 hints + 候选 seed）。
-    预算 = 单一 max_steps（π 自行分配：跑哪些候选、搜多深——n_trials 是深度旋钮）。
+    剧本产出收窄清单（文献先验第一轮淘汰 + agent 自标的 baseline + 空间 hints + 候选
+    seed）。预算 = 单一 max_steps（π 自行分配：跑哪些候选、搜多深——n_trials 是深度
+    旋钮）。
     """
 
     task: TASKTYPE
     cv: int  # inner CV 折数——缺省仅由 build 签名持有（#83 单源，字段无第二份拷贝）
     max_steps: int  # 单一预算：只有计算动作（run_hpo/final_train_test）吃步——缺省仅由 build 签名持有
     metric: MetricName | None = None  # None = 任务自动选（infer_metric）
-    candidates: tuple[dict, ...] = ()  # 空 = 全部当前环境可用的已声明方法开放（首个 baseline）
+    candidates: tuple[dict, ...] = ()  # 空 = 全部当前环境可用的已声明方法开放（baseline 全 False）
     goal: str = ""  # 建模成功判据（业务口径，区别于 data-prior-survey 建档问卷的研究目标）
     # 外部基线对标（建模域先验面，#169/#170）：结构化 dict {value, metric, source_text,
     # source}——校验单源 _validate_external_baseline；渲染面等「波动主导差距」挂层
@@ -167,8 +169,8 @@ class CVCard:
         ② metric↔task（指标任务域匹配，None 自动选）；
         ③ cv↔数据事实（2–10 折；分类时 cv ≤ 最小类计数）；
         ④ 预算与候选机械校验（max_steps ≥ 1；候选 ⊆ 当前环境可用的已声明方法——点名
-        不可用方法报原生原因、baseline 恰一、hints ⊆ 签名声明空间）——引擎不判断先验
-        的科学性。
+        不可用方法报原生原因、hints ⊆ 签名声明空间）——引擎不判断先验的科学性；
+        baseline 是 agent 自填的透传标记，机器不指派、不校验（#275 裁定 2）。
 
         external_baseline 结构化对标（#169/#170 建模域先验）由
         `_validate_external_baseline` 校验（口径同域 + 权威度白名单 fail-loud）。
@@ -218,10 +220,8 @@ class CVCard:
 
         catalog = modeling_methods()  # 只含当前环境可用的已声明方法（#271）
         raw_cands = (
-            list(candidates)
-            if candidates
-            else [{"family": f, "baseline": i == 0} for i, f in enumerate(sorted(catalog))]
-        )
+            list(candidates) if candidates else [{"family": f, "baseline": False} for f in sorted(catalog)]
+        )  # 缺省候选不指派 baseline（#275 裁定 2——参照候选由 agent 自标）
         if not raw_cands:
             blocked = unavailable_methods()  # 有声明、无可用：原因随拒绝出账（不留一句空清单）
             detail = f"；当前环境不可用：{blocked}" if blocked else ""
@@ -238,19 +238,13 @@ class CVCard:
                 )
             entry = {
                 "family": fam,
-                "baseline": bool(c.get("baseline", False)),
+                "baseline": bool(c.get("baseline", False)),  # agent 自填的透传标记——机器不指派不校验
                 "space_hints": _validate_hints(fam, c.get("space_hints")),
                 "seed": c.get("seed", RANDOM_STATE),
             }
             if not isinstance(entry["seed"], int) or isinstance(entry["seed"], bool):
                 raise ValueError(f"候选 {fam} 的 seed 须为 int（搜索环境参数），got {entry['seed']!r}")
             normalized.append(entry)
-        n_baseline = sum(1 for c in normalized if c["baseline"])
-        if n_baseline != 1:
-            raise ValueError(
-                f"baseline 恰一（model-research-review 标记锚点候选——propose 时第一），实得 {n_baseline} 个"
-                f"（候选：{[c['family'] for c in normalized]}）"
-            )
 
         return cls(
             task=t,

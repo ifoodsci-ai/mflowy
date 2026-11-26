@@ -358,7 +358,8 @@ class ModelingSession:
             id_cols = excluded_from_features(card)
         df = pd.read_parquet(file_path) if file_path.endswith(".parquet") else pd.read_csv(file_path)
 
-        # 四类相容校验门：task↔dtype/metric↔task/cv↔数据/预算与候选（含 hints ⊆ 签名空间、baseline 恰一）
+        # 四类相容校验门：task↔dtype/metric↔task/cv↔数据/预算与候选（含 hints ⊆ 签名空间；
+        # baseline 是 agent 自填的透传标记——机器不指派不校验，#275 裁定 2）
         from mflowy.model.protocol import CVCard
 
         # 缺省单源（#83）：未指定即不传——落 CVCard.build 签名缺省；会话层零复述、零 or 合并

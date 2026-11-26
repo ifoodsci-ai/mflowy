@@ -3,9 +3,10 @@
 - 卡的核心是评估协议（task/metric/cv/预算），名字直说；全链改名（工具 schema、
   session start 签名、skills）
 - candidates = [{family, baseline: bool, space_hints: {param: 值|[lo,hi]}, seed}]：
-  model-research-review 标记恰一个 baseline（观测 prior 可见——π 先跑它定参照系）；每候选默认随机种子
+  baseline 是 agent 自填的透传标记（#275 裁定 2——机器不指派不校验：缺省候选全 False、
+  零个 / 多个 baseline 都合法、自填值原样进观测 prior）；每候选默认随机种子
   （搜索期内冻结——换 seed = 换目标 = study 重开）
-- 开局校验 fail-loud 带候选清单：hints ⊆ 签名声明空间；baseline 恰一
+- 开局校验 fail-loud 带候选清单：hints ⊆ 签名声明空间
 - hints 作为缺省 pins/narrowing 注入（select_model 时进光标），π 回合内可覆盖
 """
 
@@ -94,20 +95,16 @@ def test_cv_card_build_validates_candidates(reg_csv):
     assert d["candidates"][1]["seed"] == 7
 
 
-def test_cv_card_default_candidates_first_is_baseline(reg_csv):
-    """缺省路径：candidates 空 = 全部当前环境可用的已声明方法开放（字典序、首个 baseline）
-    ——校验可过。
-
-    回归防线：缺省条目全 baseline=False 会被"baseline 恰一"校验拒（无 model-research-review
-    候选的开局整体不可用）。
-    """
+def test_cv_card_default_candidates_assign_no_baseline(reg_csv):
+    """缺省路径：candidates 空 = 全部当前环境可用的已声明方法开放（字典序）——机器不
+    指派 baseline（#275 裁定 2：baseline 是 agent 自填的透传标记，缺省候选全 False）。"""
     from mflowy.model.registry import modeling_methods
 
     df = pd.read_csv(reg_csv)
     card = CVCard.build(df, target="target", task="regression", metric="mae", cv=3)
     methods = sorted(modeling_methods())
     assert [c["family"] for c in card.candidates] == methods
-    assert [c["baseline"] for c in card.candidates] == [i == 0 for i in range(len(methods))]
+    assert [c["baseline"] for c in card.candidates] == [False] * len(methods)
 
 
 # ── 开局准入 × 可用性（#271）：清单只含当前环境可用的方法 ───────────────────
@@ -115,7 +112,7 @@ def test_cv_card_default_candidates_first_is_baseline(reg_csv):
 
 def test_default_candidates_open_only_available_methods(reg_csv, thin_local):
     """瘦装 + local：缺省候选只开放当前环境可用的方法（XGB/LGBM/CAT 缺库不可用——不开放），
-    字典序、首个 baseline 照旧。"""
+    字典序；baseline 同样不指派（全 False）。"""
     from mflowy.model.registry import modeling_methods
 
     df = pd.read_csv(reg_csv)
@@ -123,7 +120,7 @@ def test_default_candidates_open_only_available_methods(reg_csv, thin_local):
     available = sorted(modeling_methods())
     assert not {"XGB", "LGBM", "CAT"} & set(available)
     assert [c["family"] for c in card.candidates] == available
-    assert [c["baseline"] for c in card.candidates] == [i == 0 for i in range(len(available))]
+    assert [c["baseline"] for c in card.candidates] == [False] * len(available)
 
 
 def test_explicit_unavailable_candidate_reports_native_reason(reg_csv, thin_local):
@@ -177,7 +174,7 @@ def test_no_available_method_reports_unavailable_reasons(reg_csv, monkeypatch):
 
 def test_start_default_candidates_open_all_families(sessions_root, reg_csv):
     """开局不带 candidates（无 model-research-review 先验）走缺省开放面：全部当前环境
-    可用的已声明方法（全栈环境即全族）。"""
+    可用的已声明方法（全栈环境即全族）——开局不指派 baseline。"""
     observation_json, s = ModelingSession().load_or_start(
         file_path=reg_csv, cv_card=CV_CARD, card={"domain": "t", "target": "target"}, task="regression", metric="mae"
     )
@@ -185,16 +182,32 @@ def test_start_default_candidates_open_all_families(sessions_root, reg_csv):
     assert [c["family"] for c in s.prior["candidates"]] == sorted([c["family"] for c in s.prior["candidates"]]) and [
         c["family"] for c in s.prior["candidates"]
     ]
+    assert not any(c["baseline"] for c in s.prior["candidates"])
 
 
-def test_baseline_exactly_one(reg_csv):
+def test_baseline_is_passthrough_not_validated(reg_csv):
+    """baseline 透传（#275 裁定 2）：零个 / 两个 baseline 都不报错，agent 自填的标记原样
+    进卡（未填 = False）——机器不指派、不校验「恰一」。"""
     df = pd.read_csv(reg_csv)
-    for cands in (
-        [{"family": "RF", "baseline": False}, {"family": "XGB", "baseline": False}],  # 零个
-        [{"family": "RF", "baseline": True}, {"family": "XGB", "baseline": True}],  # 多个
+    for cands, flags in (
+        ([{"family": "RF"}, {"family": "XGB"}], [False, False]),  # 零个（未填）
+        ([{"family": "RF", "baseline": False}, {"family": "XGB", "baseline": False}], [False, False]),  # 零个
+        ([{"family": "RF", "baseline": True}, {"family": "XGB", "baseline": True}], [True, True]),  # 两个
+        ([{"family": "RF", "baseline": True}, {"family": "XGB"}], [True, False]),  # 一个
     ):
-        with pytest.raises(ValueError, match="baseline 恰一"):
-            CVCard.build(df, **_cv_card(candidates=cands))
+        card = CVCard.build(df, **_cv_card(candidates=cands))
+        assert [c["baseline"] for c in card.candidates] == flags, cands
+
+
+def test_baseline_passthrough_through_session_start(sessions_root, reg_csv):
+    """会话面（#275 裁定 2）：开局不指派 baseline；agent 自填的标记（零个 / 两个都合法）
+    原样出现在 o.prior.candidates。"""
+    _, two = _start(
+        sessions_root, reg_csv, candidates=[{"family": "RF", "baseline": True}, {"family": "XGB", "baseline": True}]
+    )
+    assert [(c["family"], c["baseline"]) for c in two.prior["candidates"]] == [("RF", True), ("XGB", True)]
+    _, none = _start(sessions_root, reg_csv, candidates=[{"family": "RF"}, {"family": "XGB"}])
+    assert [c["baseline"] for c in none.prior["candidates"]] == [False, False]
 
 
 def test_unknown_family_fail_loud(reg_csv):

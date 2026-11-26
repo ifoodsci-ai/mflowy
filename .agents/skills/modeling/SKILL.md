@@ -22,7 +22,8 @@ modeling_load_or_start(observation_json=None, file_path, cv_card=<cv.split 配�
 - 协议 = **model-prior-survey 剧本**（含 model-research-review 结构化候选）交棒的
   开局入参 JSON——**无 JSON 在手 = 开局幕先代调 model-prior-survey 子剧本**跑问卷
   产 JSON 再回来开局（bo-suggest 同构，#233）；candidates 字段面一跳发现自
-  `mflowy modeling_load_or_start -h` 的 `--candidates`（baseline 恰一；hints 是缺省
+  `mflowy modeling_load_or_start -h` 的 `--candidates`（baseline 由你自定——透传标记，
+  机器不指派不校验；hints 是缺省
   pins/narrowing，你回合内可覆盖——卡是先验不是边界）；start 即 D 物化冻结 + 单一
   预算起算（协议持久化面 = 会话 manifest，无盘上卡工件）；换协议 =
   新 episode（弃局重开）。
@@ -69,7 +70,9 @@ run_hpo 收账（board/observe——纯查询）
 ```
 
 决策指南（起点不是边界）：
-- **推进序**：baseline 候选先跑（定参照系）→ 未跑候选 `select_model` + `run_hpo`
+- **推进序**：参照候选先跑（定参照系——baseline 是你在 candidates 里自标的透传标记，
+  机器不指派不校验：标了就先跑它，没标就自选一个最稳的候选当参照）→ 未跑候选
+  `select_model` + `run_hpo`
   首搜（n_trials=10）→ 已搜 combo `final_train_test` 交付（holdout 恰一次）；
 - **证据 → 动作**（你的判读，机器只出证据）：折间不稳（fold_std 证据大）→
   `run_hpo` 加深（n_trials ≈ max(8, 3×上次)）；train/val gap 大（过拟合证据）→

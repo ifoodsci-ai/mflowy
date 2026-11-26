@@ -20,9 +20,10 @@ disable-model-invocation: true
 3. 产出**结构化候选清单**（对齐运行期可用方法清单——已声明 design_hint 且当前环境
    可用者；清单外族 = 第一轮淘汰）。候选字段面**零硬编码**（#233）——一跳发现自
    `mflowy modeling_load_or_start -h` 的 `--candidates` 描述（校验闸同源：
-   候选 ⊆ 当前环境可用的已声明方法、baseline 恰一、hints ⊆ 族签名声明空间）。评审要点：
-   - **baseline 恰一**：最稳的文献锚点候选（modeling 主剧本推进序第一——先跑它
-     定参照系）；
+   候选 ⊆ 当前环境可用的已声明方法、hints ⊆ 族签名声明空间；baseline 是你自标的
+   透传标记，机器不指派不校验）。评审要点：
+   - **baseline 自标**：把最稳的文献锚点候选标 `baseline: true`（参照系——你标机器
+     才有，不标也合法；modeling 主剧本推进序建议先跑它定参照系）；
    - 每候选一句文献依据（"该规模表格基准上 GBDT 系长期占榜"）；
    - 文献知识注入搜索起点（标量 = pin 缺省、区间 = 收窄——字段语义见 --candidates
      描述）；保持缺省则留空；
@@ -31,7 +32,8 @@ disable-model-invocation: true
 ## 收口：交给 model-prior-survey
 
 产物 = `candidates` JSON——随必答项一起经 model-prior-survey 编入开局入参交棒
-modeling；开局校验（候选 ⊆ 当前环境可用的已声明方法、baseline 恰一、hints ⊆ 签名空间）
+modeling；开局校验（候选 ⊆ 当前环境可用的已声明方法、hints ⊆ 签名空间——baseline
+透传不校验）
 fail-loud，坏值原样反馈修正。
 
 ## 纪律

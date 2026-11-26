@@ -30,9 +30,10 @@ disable-model-invocation: true
 
 候选面（candidates）来自 **model-research-review skill**（文献证据：相似问题→
 结构化模型候选）——本问卷不重复出题，用户直接确认 model-research-review 产物
-即可；无 research 产物时留空（全部当前环境可用的已声明族开放，首个为 baseline）。候选字段面
+即可；无 research 产物时留空（全部当前环境可用的已声明族开放，不指派 baseline）。候选字段面
 **零硬编码**——一跳发现自 `mflowy modeling_load_or_start -h` 的 `--candidates`
-描述（start 校验闸同源：baseline 恰一、hints ⊆ 族签名声明空间）。
+描述（start 校验闸同源：hints ⊆ 族签名声明空间；baseline 是自填的透传标记，机器
+不指派不校验）。
 
 ### 预填项（证据来自 data_finish 产物，不重跑画像）
 
