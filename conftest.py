@@ -358,9 +358,10 @@ def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
     与模块级共享真跑台共用）。
 
     隔离缺省（真跑用例不碰机器级状态）：遥测 off；``MFLOWY_TASK_DIR`` 与 cwd 钉给定根
-    （工件锚不落仓库）；HOME 隔离——``~/.mflowy`` 的 settings / credentials / 默认库
-    不可见；shell 里钉住的执行模式（env ``MFLOWY_JOB_PROVIDER``，解析序最高）不继承——
-    两条路都会把开发者机器上的 remote 设置变成真跑用例的平台提交。
+    （工件锚不落仓库）；HOME 隔离——``~/.mflowy`` 的 settings / credentials 不可见
+    （默认追踪库自 #268 起随任务目录落位，不再在 ``~/.mflowy``）；shell 里钉住的执行模式
+    （env ``MFLOWY_JOB_PROVIDER``，解析序最高）不继承——两条路都会把开发者机器上的 remote
+    设置变成真跑用例的平台提交。
     ``**env`` 叠加上下文变量（模块级台须自备追踪库：autouse 的按例 tmp sqlite 不跨例）。"""
     mpl = tmp_path_factory.getbasetemp() / "mplconfig"  # 会话级共享：matplotlib 字体缓存只建一次
     mpl.mkdir(exist_ok=True)
