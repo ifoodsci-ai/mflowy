@@ -196,6 +196,46 @@ def test_soft_sensor_generator_rows_stay_bit_identical():
         )
 
 
+def test_soft_sensor_purity_truth_is_the_generator_formula():
+    """纯度真值闭式（#264 自 ``load()`` 抽出）：最优床温窗口二次项 + 催化剂老化线性项 + 压力 /
+    牌号 / 进料效应 + 测量噪声，夹在 [85, 99.5]；标量进标量出、数组进数组出。"""
+    import numpy as np
+
+    truth = _GEN("soft_sensor").purity_truth
+
+    def at(**kw):
+        kw = {
+            "base": 400.0,
+            "catalyst_age": 100.0,
+            "pressure": 3.2,
+            "product_grade": "A",
+            "feed_flow": 120.0,
+            "noise": 0.0,
+            **kw,
+        }
+        return truth(**kw)
+
+    # 闭式各项的贡献（期望值按十进制手算，浮点结合序不同——近似比较）
+    assert float(at()) == pytest.approx(95.2)  # 92.5 + 4.4×1 − 0.017×100
+    assert float(at(catalyst_age=5.0)) == pytest.approx(95.2 + 0.017 * 95)
+    assert float(at(pressure=3.6, feed_flow=140.0)) == pytest.approx(95.2 + 1.1 * 0.4 + 0.010 * 20)
+    assert float(at(product_grade="B")) == pytest.approx(95.2 - 0.45)
+    assert float(at(base=411.0)) == pytest.approx(95.2 - 4.4)  # 偏离最优窗口 11℃：二次项归零
+    # 夹界精确
+    assert float(at(base=430.0)) == 85.0
+    assert float(at(noise=10.0)) == 99.5
+    assert np.allclose(
+        truth(
+            base=[400.0, 430.0],
+            catalyst_age=[100.0, 100.0],
+            pressure=[3.2, 3.2],
+            product_grade=["A", "B"],
+            feed_flow=[120.0, 120.0],
+        ),
+        [95.2, 85.0],
+    )
+
+
 @pytest.mark.parametrize("task", ["iris", "diabetes"])
 def test_existing_generators_loadable(task):
     mod = _GEN(task)
