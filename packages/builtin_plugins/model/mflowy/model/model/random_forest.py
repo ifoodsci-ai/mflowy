@@ -97,7 +97,7 @@ def RF(
 # structure 相容 + regularizers 正则面（出题规则的目标参数）+ machinery
 # （会话直调的 estimator 机器——run_hpo/final_train_test 两动作的消费面）。
 # 两行为共享的 estimator 机器：缺省 = 签名（单一真源）∪ 机器参数；seed 归一 random_state
-_machinery = make_machinery(RF, _model_cls, fixed={"oob_score": True, "verbose": int(is_verbose())})
+_machinery = make_machinery(_model_cls, fixed={"oob_score": True, "verbose": int(is_verbose())})
 RF.mdp_family = {
     "structure": {"cat_support": "encode", "scaling_need": False, "min_samples": 30},
     "regularizers": ("ccp_alpha",),

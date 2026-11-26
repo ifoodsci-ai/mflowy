@@ -18,7 +18,6 @@ from mflowy.driver.config import split_node_key
 from mflowy.driver.discover import CatalogMiss, DeclarationMismatch, Resolved, _checked
 from mflowy.driver.node import NODE_REGISTRY, node
 from mflowy.model import registry
-from mflowy.model.model.lightgbm import LGBM
 
 _GOOD_STRUCTURE = {"cat_support": "native", "scaling_need": False, "min_samples": 30}
 _GOOD_DECLARATION = {"structure": dict(_GOOD_STRUCTURE), "machinery": lambda *a: None}
@@ -308,7 +307,9 @@ def test_family_meta_returns_admitted_declaration():
     meta = registry.family_meta("LGBM")
     assert meta["structure"]["cat_support"] == "native"
     assert callable(meta["machinery"])
-    assert meta["fit_params"] is LGBM.mdp_family["fit_params"]
+    from mflowy.model.model import lightgbm  # 调用时取模块属性：reload 类用例会换掉函数对象
+
+    assert meta["fit_params"] is lightgbm.LGBM.mdp_family["fit_params"]
 
 
 def test_family_meta_reads_declaration_of_unavailable_method(thin_local):

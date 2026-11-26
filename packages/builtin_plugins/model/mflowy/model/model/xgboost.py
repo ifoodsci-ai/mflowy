@@ -113,7 +113,7 @@ def XGB(
 
 # structure 相容 + regularizers 正则面（出题规则的目标参数）+ machinery
 # （会话直调的 estimator 机器——run_hpo/final_train_test 两动作的消费面）。
-_machinery = make_machinery(XGB, _model_cls, fixed={"enable_categorical": True, "verbosity": int(is_verbose())})
+_machinery = make_machinery(_model_cls, fixed={"enable_categorical": True, "verbosity": int(is_verbose())})
 XGB.mdp_family = {
     "structure": {"cat_support": "native", "scaling_need": False, "min_samples": 30},
     "regularizers": ("gamma", "reg_alpha", "reg_lambda"),

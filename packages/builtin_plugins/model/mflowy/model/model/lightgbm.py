@@ -128,9 +128,7 @@ def LGBM(
 
 # structure 相容 + regularizers 正则面（出题规则的目标参数）+ machinery
 # （会话直调的 estimator 机器——run_hpo/final_train_test 两动作的消费面）。
-_machinery = make_machinery(
-    LGBM, _model_cls, fixed={"verbose": 1 if is_verbose() else -1}, skip=("early_stopping_rounds",)
-)
+_machinery = make_machinery(_model_cls, fixed={"verbose": 1 if is_verbose() else -1}, skip=("early_stopping_rounds",))
 LGBM.mdp_family = {
     "structure": {"cat_support": "native", "scaling_need": False, "min_samples": 30},
     "regularizers": ("min_split_gain", "reg_alpha", "reg_lambda"),

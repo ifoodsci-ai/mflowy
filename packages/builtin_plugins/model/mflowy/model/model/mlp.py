@@ -101,7 +101,7 @@ def MLP(
 # （会话直调的 estimator 机器——run_hpo/final_train_test 两动作的消费面）。
 # 两行为共享的 estimator 机器：缺省 = 签名 ∪ task（estimator fit 期自算结构参数）；
 # 缺省全标量 → 空间空 → training 行为（learning_rate 收 Space 时开 search 面）
-_base_machinery = make_machinery(MLP, _model_cls)
+_base_machinery = make_machinery(_model_cls)
 
 
 def _machinery(task, x_preprocessors: ColumnTransformer | None = None, seed: int | None = None, **overrides):
