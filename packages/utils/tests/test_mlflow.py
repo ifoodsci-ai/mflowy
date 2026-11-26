@@ -107,18 +107,27 @@ class TestDefaultTrackingUri:
         m.setup()
         assert captured["uri"] == "sqlite:///x/y.db"
 
-    def test_setup_default_same_db_as_query_tools(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("env_value", [None, ""], ids=["unset", "empty"])
+    def test_setup_default_same_db_as_query_tools(self, tmp_path, monkeypatch, env_value):
+        """``MLFLOW_TRACKING_URI`` 未设置或为空串：都落默认库（空串按未设置，同 ``MFLOWY_TASK_DIR``）。
+
+        原先空串原样交给 mlflow——它把没有 scheme 的 URI 认成 filestore 后端，首次用库就抛
+        maintenance mode 异常，而不是落到任务目录下的 mlflow.db。期望值写字面量，不借
+        ``default_tracking_uri()`` 现算。"""
         import mflowy.utils.mlflow as m
         import mlflow
         from mflowy.utils.path import pin_task_dir, reset_task_dir
 
         captured = {}
         monkeypatch.setattr(mlflow, "set_tracking_uri", lambda u: captured.update(uri=u))
-        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        if env_value is None:
+            monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        else:
+            monkeypatch.setenv("MLFLOW_TRACKING_URI", env_value)
         token = pin_task_dir(str(tmp_path))  # 缺省库落 tmp——绝不落仓库根
         try:
             m.setup()
-            assert captured["uri"] == m.default_tracking_uri()
+            assert captured["uri"] == f"sqlite:///{tmp_path}/mlflow.db"
         finally:
             reset_task_dir(token)
 

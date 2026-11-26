@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   工作目录），与容器内的 zip 契约同语义。旧库经 `MLFLOW_TRACKING_URI` 或查询工具
   的 `tracking_uri` 参数指向即可；`make ui` 的库路径随之跟随任务目录（未绑定
   task_dir 时为当前工作目录）
+- **`MLFLOW_TRACKING_URI` 空串按未设置处理**：设成空串时落默认库，与 `MFLOWY_TASK_DIR`
+  空串的做法一致。原先空串原样交给 mlflow——它把没有 scheme 的 URI 认成 filestore
+  后端，首次用库就抛 maintenance mode 异常，报错里看不出真正的原因
 - **两个空间、两个单源**：`mflowy_home()`（mflowy 自己的空间 `~/.mflowy`）与
   `mflowy_workspace()`（当前工作目录，业务工作空间未绑定任务目录时的落点）取代散落的
   `Path.home() / ".mflowy"` 与 `Path.cwd()`。会话锚、默认追踪库、lightning 日志在未绑定

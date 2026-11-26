@@ -291,10 +291,15 @@ def default_tracking_uri() -> str:
 
 
 def setup():
-    """设置 MLflow tracking URI（幂等）。"""
+    """设置 MLflow tracking URI（幂等）：``MLFLOW_TRACKING_URI`` 设了且非空就用它，否则用默认库。
+
+    空串按未设置处理（同 ``MFLOWY_TASK_DIR``）：``os.getenv(name, default)`` 的默认值只在变量
+    未设置时生效，空串会原样交给 mlflow——它把没有 scheme 的 URI 认成 filestore 后端，首次
+    用库就抛 maintenance mode 异常，报错里看不出真正的原因（#268）。
+    """
     import mlflow
 
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", default_tracking_uri())
+    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI") or default_tracking_uri()
     mlflow.set_tracking_uri(tracking_uri)
 
 

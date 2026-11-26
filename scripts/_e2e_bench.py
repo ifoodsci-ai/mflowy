@@ -17,7 +17,7 @@
 首批三任务下限源自一次性评估报告的历史实测折（快照已随 #251 退役出 git），工业三链
 为入仓时实测折）。越限/未完成 → FAIL 行 + 非零退出。
 数据全部来自 examples/<task>/<task>.py 生成器（#74 决议），无网络、无仓外依赖；
-追踪默认落临时 file store（零仓库产物，M10），已设 MLFLOW_TRACKING_URI 则尊重。
+追踪默认落临时 sqlite 库（零仓库产物，M10），已设且非空 MLFLOW_TRACKING_URI 则尊重（空串按未设置，与 CLI 一致）。
 需 ``--extra local``（digits 链含 MLP，torch 随 [local] 真合并随行）。
 
 越限自证（验收标准 2）：``BENCH_FLOOR_BUMP='iris|RF|99' uv run --extra local python scripts/_e2e_bench.py``
@@ -189,8 +189,10 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="mflowy_bench_")
     # sqlite 隔离库（file store 已进 mlflow 维护模式）。默认库是任务目录下的 mlflow.db
     # （未绑定 task_dir 时为工作目录，#268）——从仓库根跑会把它落进仓库；bench 自带临时库，
-    # 共享库被别的环境写入会毒化（P2 教训）。已设 MLFLOW_TRACKING_URI 则尊重
-    os.environ.setdefault("MLFLOW_TRACKING_URI", f"sqlite:///{tmp}/bench.db")
+    # 共享库被别的环境写入会毒化（P2 教训）。已设且非空则尊重；空串按未设置（与 CLI 一致）——
+    # setdefault 挡不住空串，而 dag 链不绑 task_dir，默认库会落进仓库根
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
+        os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{tmp}/bench.db"
     from mflowy.model.job_provider import get_job_provider
 
     provider = get_job_provider()
