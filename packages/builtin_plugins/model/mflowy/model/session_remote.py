@@ -168,8 +168,8 @@ class RemoteRunFace(NamedTuple):
         return self.run_tag(self.run_id, key)
 
 
-def find_model_run(unpacked: Path, family: str) -> RemoteRunFace:
-    """解包工作区内定位模型步 run：``tags.mflowy.node = model__{family}`` 的最新
+def find_model_run(unpacked: Path, method: str) -> RemoteRunFace:
+    """解包工作区内定位模型步 run：``tags.mflowy.node = model__{method}`` 的最新
     FINISHED run（继承链 db 含前史 runs——取 start_time 最新者）。工件目录 =
     run artifact_uri 远程前缀改写 → 解压根下本地路径（zip 契约：mlflow.db 与
     ``.mlruns`` 同根；改写单源 utils.path）。"""
@@ -179,12 +179,12 @@ def find_model_run(unpacked: Path, family: str) -> RemoteRunFace:
     client = MlflowClient(tracking_uri=f"sqlite:///{unpacked / 'mlflow.db'}")
     runs = client.search_runs(
         experiment_ids=[e.experiment_id for e in client.search_experiments()],
-        filter_string=f"tags.`mflowy.node` = 'model__{family}' and attributes.status = 'FINISHED'",
+        filter_string=f"tags.`mflowy.node` = 'model__{method}' and attributes.status = 'FINISHED'",
         max_results=10,
         order_by=["attributes.start_time DESC"],
     )
     if not runs:
-        raise RuntimeError(f"远程工作区无完成的 model__{family} run（解包：{unpacked}）——任务产出与预期不符")
+        raise RuntimeError(f"远程工作区无完成的 model__{method} run（解包：{unpacked}）——任务产出与预期不符")
     run = runs[0]
     artifact_dir = Path(rewrite_remote_artifact(run.info.artifact_uri or "", unpacked))
     if not artifact_dir.is_dir():

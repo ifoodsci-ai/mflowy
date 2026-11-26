@@ -1,12 +1,12 @@
 """e2e-bench 六基准冒烟门（#75 决议，发布前人肉门——不进 CI；工业三链随 #74 范式扩展）。
 
 链面（按任务裁剪）：
-- iris    ：全五族 DAG 搜索行为（examples/iris/iris.yaml）
+- iris    ：全部五个内置方法 DAG 搜索行为（examples/iris/iris.yaml）
 - digits  ：scaler → MLP training 行为 + XGB 搜索（examples/digits/digits.yaml）
-- titanic ：全清洗链 → 三树族搜索（examples/titanic/titanic.yaml）
+- titanic ：全清洗链 → 三个树方法搜索（examples/titanic/titanic.yaml）
 - bearing_rul ：机组退化 RUL 回归（RF/XGB，mae——回归判据 = u_inner 已对齐
   higher-better，floor 为负 MAE，越不负 = MAE 越小）
-- steel_defect：类不平衡质检分类（onehot → 三树族，f1）
+- steel_defect：类不平衡质检分类（onehot → 三个树方法，f1）
 - soft_sensor ：传感器缺失脏表清洗（fill_median）→ onehot → XGB/RF 回归（mae）
 - 会话链  ：iris/RF 分类会话 start → select_model → run_hpo → final_train_test（B2 执行位）
 - 应用面  ：终训 run_id 寻址跑 explanation/predict（判据 = 两工具可调 +
@@ -41,11 +41,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from _e2e_payload import absolutize_load_sources  # noqa: E402
 
 # 指标下限（u_inner——higher-better 对齐；分类 = f1，回归 = 负 MAE）：报告实测
-# iris RF=0.958 / digits XGB=0.951 / titanic 三树族≈0.64；工业三链实测（数据种子 +
+# iris RF=0.958 / digits XGB=0.951 / titanic 三个树方法≈0.64；工业三链实测（数据种子 +
 # machinery seed 双确定性，逐次重跑数值逐位一致）：bearing RF=-10.60 / XGB=-7.07
-# （MAE，循环数）、steel 三树族≈0.886-0.890（f1）、soft XGB=-0.352 / RF=-0.566
+# （MAE，循环数）、steel 三个树方法≈0.886-0.890（f1）、soft XGB=-0.352 / RF=-0.566
 # （MAE，纯度百分点）。均取保守折（结构塌方如任务误判/特征失效必越限——退化到
-# 均值预测时 bearing MAE≈150+）。BENCH_FLOOR_BUMP（task|family|floor）供越限自证。
+# 均值预测时 bearing MAE≈150+）。BENCH_FLOOR_BUMP（task|method|floor）供越限自证。
 THRESHOLDS: dict[str, dict[str, float]] = {
     "iris": {"RF": 0.90},
     "digits": {"XGB": 0.90},
@@ -64,18 +64,18 @@ def _report(ok: bool, line: str) -> None:
         failures.append(line)
 
 
-def _bumped_floor(task: str, family: str, floor: float) -> float:
+def _bumped_floor(task: str, method: str, floor: float) -> float:
     for part in os.environ.get("BENCH_FLOOR_BUMP", "").split():
         t, f, v = ([*part.split("|"), "", ""])[:3]
-        if t == task and f == family:
+        if t == task and f == method:
             return float(v)
     return floor
 
 
-def _check_evidence(task: str, family: str, evidence, floor: float) -> None:
-    floor = _bumped_floor(task, family, floor)
+def _check_evidence(task: str, method: str, evidence, floor: float) -> None:
+    floor = _bumped_floor(task, method, floor)
     u = evidence.get("u_inner") if isinstance(evidence, dict) else None
-    _report(u is not None and u >= floor, f"{task}/{family} u_inner={u} floor={floor}（搜索行为证据）")
+    _report(u is not None and u >= floor, f"{task}/{method} u_inner={u} floor={floor}（搜索行为证据）")
 
 
 def _iris_df():
@@ -106,12 +106,12 @@ def dag_chains(provider, tmp: str) -> None:
         runs = result.dag_result.runs  # #204 起 modeling 受理面 = JobOutcome（DAG 目录内嵌 finished）
         finished = [r for r in runs if r.status == "FINISHED"]
         _report(len(finished) == len(runs), f"{task} 节点全绿（{len(finished)}/{len(runs)}）")
-        for family, floor in floors.items():
-            hit = next((r for r in finished if r.node == f"model__{family}"), None)
+        for method, floor in floors.items():
+            hit = next((r for r in finished if r.node == f"model__{method}"), None)
             if hit is None:
-                _report(False, f"{task}/{family} 无 FINISHED run（候选 {[r.node for r in runs]}）")
+                _report(False, f"{task}/{method} 无 FINISHED run（候选 {[r.node for r in runs]}）")
                 continue
-            _check_evidence(task, family, hit.value, floor)
+            _check_evidence(task, method, hit.value, floor)
 
 
 def session_chain(tmp: str) -> tuple[str, str]:
@@ -132,10 +132,10 @@ def session_chain(tmp: str) -> tuple[str, str]:
         task="classification",
         metric="f1",
         max_steps=8,
-        candidates=[{"family": "RF", "baseline": True}],
+        candidates=[{"method": "RF", "baseline": True}],
     )
     sid = s.session_id  # #89 会话基座：start/apply 响应 = Observation 封闭模型（属性面，非 dict）
-    ms.apply_action(sid, "select_model", {"family": "RF"})
+    ms.apply_action(sid, "select_model", {"method": "RF"})
     ms.apply_action(sid, "run_hpo", {"n_trials": 2})
     ms.apply_action(sid, "final_train_test")
     # 账本板面读 board.json（域状态）——manifest.json 随 #89 溶解为 observation.json + board.json

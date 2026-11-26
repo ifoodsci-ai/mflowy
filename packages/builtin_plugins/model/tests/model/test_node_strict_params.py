@@ -1,4 +1,4 @@
-"""#31 签名即约束的单一事实源：五族节点未知参数 fail-loud。
+"""#31 签名即约束的单一事实源：五个内置方法节点未知参数 fail-loud。
 
 ``**_`` 静默吞未知参数曾击败签名约束——删除后未知/拼错参数在调用边界立即
 TypeError（全测试套即守卫网：任何调用方传未声明参数立即红）。
@@ -27,7 +27,7 @@ def test_unknown_param_fails_loud(mod_name, fn_name):
 )
 def test_resource_and_holdout_params_retired(mod_name, fn_name):
     """#33 资源参数退役 + #62 evaluate_holdout 退役（no-peeking choke point 移交
-    final_train_test 动作）；族声明 = ``@node(extra=)`` 的 design_hint（#272——节点函数
+    final_train_test 动作）；方法声明 = ``@node(extra=)`` 的 design_hint（#272——节点函数
     零属性挂载，声明读注册表条目）。"""
     import importlib
     import inspect

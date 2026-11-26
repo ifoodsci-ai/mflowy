@@ -6,15 +6,16 @@ POMDP 输入：先验卡管"数据是什么"，协议卡管"对局怎么打"（t
 协议卡的 external_baseline = 建模域先验（前沿研究的领域先验知识——结构化对标）。
 换协议 = board 作废 + test 重触，只能弃局开新 episode。
 
-candidates = ``[{family, baseline: bool, space_hints: {param: 值 | [lo, hi]}, seed}]``
-（model-research-review 剧本产物）：baseline 是 agent 自填的透传标记（机器不指派、
-不校验——零个 / 多个都合法，#275 裁定 2；缺省候选全 False）；space_hints ⊆ 族
+candidates = ``[{method, baseline: bool, space_hints: {param: 值 | [lo, hi]}, seed}]``
+（model-research-review 剧本产物）：baseline 是 agent 自填的透传标记（bool，原样入账；
+机器不指派、不校验语义——零个 / 多个都合法，#275 裁定 2；缺省候选全 False）；space_hints ⊆ 方法
 签名声明空间（标量 = pin、区间 = 收窄——文献知识注入搜索起点）；每候选默认随机
 种子（搜索期内冻结——换 seed = 换目标 = study 重开，判据在回路）。
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from mflowy.data.types import TASKTYPE
@@ -42,6 +43,11 @@ _TASK_METRICS: dict[str, set[str]] = {
 
 # 外部基线权威度白名单（#169/#170——同构 #112 DomainCard.source 三值白名单）
 _EXTERNAL_BASELINE_SOURCES = ("literature", "internal_history", "manual")
+
+# 候选条目键面：``[{method, baseline, space_hints, seed}]``（baseline 是 agent 自填的 bool 透传标记，
+# 机器不指派、不校验语义、不改型——#275 裁定 2）。``method`` 由 ``family`` 全链路改名而来（#275 BREAKING）
+CANDIDATE_KEYS = ("method", "baseline", "space_hints", "seed")
+LEGACY_CANDIDATE_KEY = "family"  # 改名前的键名——旧入参与盘上旧形状会话目录（session 盘上形状门）的判据
 
 
 def _validate_external_baseline(eb, task: TASKTYPE) -> dict | None:
@@ -88,31 +94,31 @@ def _validate_external_baseline(eb, task: TASKTYPE) -> dict | None:
     }
 
 
-def _validate_hints(family: str, hints) -> dict:
+def _validate_hints(method: str, hints) -> dict:
     """hints ⊆ 签名声明空间（fail-loud 带可用面清单）：标量 pin / 区间收窄 → JSON 形态。"""
     from mflowy.model.model.study import ContinuousSpace, DiscreteSpace
     from mflowy.model.model.utils import normalize_space, space_to_json
-    from mflowy.model.registry import family_face
+    from mflowy.model.registry import method_face
 
-    face = family_face(family)  # 词表派生面单源（#141 起冻结面，零活反射）
+    face = method_face(method)  # 词表派生面单源（#141 起冻结面，零活反射）
     out: dict = {}
     for param, value in (hints or {}).items():
         if param not in face:
-            raise ValueError(f"候选 {family} 的 space_hints[{param}] 不在签名声明空间（可用：{sorted(face)}）")
+            raise ValueError(f"候选 {method} 的 space_hints[{param}] 不在签名声明空间（可用：{sorted(face)}）")
         declared = face[param]
         if isinstance(declared, (ContinuousSpace, DiscreteSpace)):
             out[param] = space_to_json(normalize_space(param, declared, value))
         elif isinstance(value, (list, tuple, dict)):
             raise ValueError(
-                f"候选 {family} 的 space_hints[{param}] 缺省是静态常量 {declared!r}——静态面走标量 pin，不可开空间"
+                f"候选 {method} 的 space_hints[{param}] 缺省是静态常量 {declared!r}——静态面走标量 pin，不可开空间"
             )
         elif isinstance(value, (int, float, str, bool)):
             if param == "random_state":
-                raise ValueError(f"候选 {family} 的 seed 走候选的 seed 字段（搜索环境参数），不是 space_hints")
+                raise ValueError(f"候选 {method} 的 seed 走候选的 seed 字段（搜索环境参数），不是 space_hints")
             out[param] = value
         else:
             raise ValueError(
-                f"候选 {family} 的 space_hints[{param}] 声明非法（标量 = pin / 区间 = 收窄），got {value!r}"
+                f"候选 {method} 的 space_hints[{param}] 声明非法（标量 = pin / 区间 = 收窄），got {value!r}"
             )
     return out
 
@@ -170,7 +176,7 @@ class CVCard:
         ③ cv↔数据事实（2–10 折；分类时 cv ≤ 最小类计数）；
         ④ 预算与候选机械校验（max_steps ≥ 1；候选 ⊆ 当前环境可用的已声明方法——点名
         不可用方法报原生原因、hints ⊆ 签名声明空间）——引擎不判断先验的科学性；
-        baseline 是 agent 自填的透传标记，机器不指派、不校验（#275 裁定 2）。
+        baseline 是 agent 自填的透传标记（bool，不改型），机器不指派、不校验语义（#275 裁定 2）。
 
         external_baseline 结构化对标（#169/#170 建模域先验）由
         `_validate_external_baseline` 校验（口径同域 + 权威度白名单 fail-loud）。
@@ -220,30 +226,47 @@ class CVCard:
 
         catalog = modeling_methods()  # 只含当前环境可用的已声明方法（#271）
         raw_cands = (
-            list(candidates) if candidates else [{"family": f, "baseline": False} for f in sorted(catalog)]
+            list(candidates) if candidates else [{"method": m, "baseline": False} for m in sorted(catalog)]
         )  # 缺省候选不指派 baseline（#275 裁定 2——参照候选由 agent 自标）
         if not raw_cands:
             blocked = unavailable_methods()  # 有声明、无可用：原因随拒绝出账（不留一句空清单）
             detail = f"；当前环境不可用：{blocked}" if blocked else ""
-            raise ValueError(f"candidates 不可为空清单（可用族目录：{sorted(catalog)}{detail}）")
+            raise ValueError(f"candidates 不可为空清单（可用方法清单：{sorted(catalog)}{detail}）")
         normalized: list[dict] = []
         for c in raw_cands:
-            fam = c.get("family")
-            if fam not in catalog:
-                blocked = unavailable_methods()
-                if fam in blocked:  # 点名了已声明但当前环境不可用的族——报真实原因
-                    raise ValueError(f"{unavailable_refusal(fam, blocked[fam])}（可用族目录：{sorted(catalog)}）")
+            if not isinstance(c, Mapping):
+                raise ValueError(f"候选条目 {c!r} 须为对象（候选条目键：{list(CANDIDATE_KEYS)}）")
+            if LEGACY_CANDIDATE_KEY in c:  # 旧键入参：指明改名，不落到「候选 None 不在清单」的误导报错
                 raise ValueError(
-                    f"候选 {fam!r} 不在已声明族目录 {sorted(catalog)}（@node 的 extra 带 design_hint 声明者）"
+                    f"候选条目 {c!r} 仍用旧键 {LEGACY_CANDIDATE_KEY!r}——#275 BREAKING：family 已全链路"
+                    f"改名为 method（候选条目键：{list(CANDIDATE_KEYS)}）"
                 )
+            unknown = sorted(set(c) - set(CANDIDATE_KEYS))
+            if unknown:  # 封闭键面：未知键不静默丢弃（红线 1）——baseline 透传标记靠键名承载
+                raise ValueError(f"候选条目 {c!r} 有未知键 {unknown}（候选条目键：{list(CANDIDATE_KEYS)}）")
+            method = c.get("method")
+            if not isinstance(method, str) or not method:
+                raise ValueError(f"候选条目 {c!r} 缺 method（候选条目键：{list(CANDIDATE_KEYS)}）")
+            if method not in catalog:
+                blocked = unavailable_methods()
+                if method in blocked:  # 点名了已声明但当前环境不可用的方法——报真实原因
+                    raise ValueError(
+                        f"{unavailable_refusal(method, blocked[method])}（可用方法清单：{sorted(catalog)}）"
+                    )
+                raise ValueError(
+                    f"候选 {method!r} 不在已声明方法清单 {sorted(catalog)}（@node 的 extra 带 design_hint 声明者）"
+                )
+            baseline = c.get("baseline", False)  # agent 自填的透传标记——机器不指派、不校验语义，也不改型
+            if not isinstance(baseline, bool):  # bool("false") 是 True：静默改型会把 agent 自标的参照候选翻转（红线 1）
+                raise ValueError(f"候选 {method!r} 的 baseline 须为 bool（透传标记原样入账），得到 {baseline!r}")
             entry = {
-                "family": fam,
-                "baseline": bool(c.get("baseline", False)),  # agent 自填的透传标记——机器不指派不校验
-                "space_hints": _validate_hints(fam, c.get("space_hints")),
+                "method": method,
+                "baseline": baseline,
+                "space_hints": _validate_hints(method, c.get("space_hints")),
                 "seed": c.get("seed", RANDOM_STATE),
-            }
+            }  # 键面 = CANDIDATE_KEYS
             if not isinstance(entry["seed"], int) or isinstance(entry["seed"], bool):
-                raise ValueError(f"候选 {fam} 的 seed 须为 int（搜索环境参数），got {entry['seed']!r}")
+                raise ValueError(f"候选 {method} 的 seed 须为 int（搜索环境参数），got {entry['seed']!r}")
             normalized.append(entry)
 
         return cls(

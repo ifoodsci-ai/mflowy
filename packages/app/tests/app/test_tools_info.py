@@ -214,8 +214,8 @@ def test_get_node_info_exposes_extra_for_available_nodes(monkeypatch):
 _XGB_DESIGN_HINT = {"design_hint": {"cat_support": "native", "scaling_need": False, "min_samples": 30}}
 
 
-def test_get_node_info_delivers_family_design_hint_across_availability_states(monkeypatch):
-    """#272：族节点的 design_hint 经 extra 下发（真节点、真可用性回调，不经替身）——
+def test_get_node_info_delivers_method_design_hint_across_availability_states(monkeypatch):
+    """#272：方法节点的 design_hint 经 extra 下发（真节点、真可用性回调，不经替身）——
     全栈 + local：可用节点带 extra；未声明附带说明的节点（loader）不带该键；
     瘦装 + local：不可用形状、不带 extra；执行模式非 local：缺库也可用，extra 照常下发。"""
     from typing import cast

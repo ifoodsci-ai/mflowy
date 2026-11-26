@@ -1,10 +1,10 @@
 """瘦装门会话远程冒烟（#218 第 5 条，CI thin job 消费）：mock provider 受理下
 modeling_* 会话工具全链可用——start → select_model → run_hpo → observe。
 
-- donor run 预置：真跑 RF search（sklearn-only 族，瘦装可跑；study live 窗口 +
+- donor run 预置：真跑 RF search（sklearn-only 的方法，瘦装可跑；study live 窗口 +
   mflowy.node tag）——mock provider 以 finished JobOutcome 指向它
 - CLI 子进程四连（真实旗标编译面）；断言账本 u_inner / observation_json 往返
-- 全程零平台（mock 零 submitted）、零本地重栈（RF 族 sklearn 面）
+- 全程零平台（mock 零 submitted）、零本地重栈（RF 方法只依赖 sklearn）
 
 用法（CI thin job / 本地瘦装环境）::
 
@@ -130,7 +130,7 @@ def main() -> None:
                     "target": "target",
                     "task": "regression",
                     "metric": "mae",
-                    "candidates": [{"family": "RF", "baseline": True}],
+                    "candidates": [{"method": "RF", "baseline": True}],
                 },
                 ensure_ascii=False,
             ),
@@ -144,7 +144,7 @@ def main() -> None:
             "modeling_apply",
             "--kwargs-json",
             json.dumps(
-                {"observation_json": observation_json, "node": "select_model", "params": {"family": "RF"}},
+                {"observation_json": observation_json, "node": "select_model", "params": {"method": "RF"}},
                 ensure_ascii=False,
             ),
         )

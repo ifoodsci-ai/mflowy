@@ -569,13 +569,13 @@ def _oof_surface(study, *, split: TrainSplit, make_pipe: Callable[..., ModelPipe
 # ========== 最终训练 ==========
 
 
-def search_evidence(study, family: str, scoring: MetricName) -> dict:
+def search_evidence(study, method: str, scoring: MetricName) -> dict:
     """search 行为产物（节点返回面）：θ*/u_inner/std/n_trials 派生自 study 本体。"""
     best = study.best_trial
     scores = best.user_attrs.get("scores", [])
     sign = 1.0 if MetricName.higher_is_better(scoring) else -1.0
     return {
-        "family": family,
+        "method": method,
         "u_inner": round(sign * best.value, 4),
         "best_params": dict(best.params),
         "n_trials": len(study.trials),

@@ -49,7 +49,7 @@ def _start(sessions_root, reg_csv):
         card={"target": "target"},
         task="regression",
         metric="mae",
-        candidates=[{"family": "RF", "baseline": True}],
+        candidates=[{"method": "RF", "baseline": True}],
         max_steps=4,
     )
 
@@ -62,7 +62,7 @@ def test_run_hpo_tail_produces_statistics(sessions_root, reg_csv):
     """收尾步（OOF 面）：run_hpo 响应 biz.statistics 带证据摘要 + 图集落 oof run
     工件树 + entry.oof.plots / entry.statistics 落账。"""
     observation_json, _ = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     r = ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
     stats = r.biz["statistics"]
     assert stats["key"] == _K and stats["n"] > 0 and stats["plots"]
@@ -86,7 +86,7 @@ def test_final_train_test_tail_holdout_face(sessions_root, reg_csv):
     """收尾步（holdout 面，对称）：final_train_test 响应带 statistics + 图集落终训
     run 工件树 + entry.statistics 落账（y_pred 副产物带 indices、指纹 tag 已旁记）。"""
     observation_json, _ = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     r = ModelingSession().apply(observation_json, "final_train_test")
     stats = r.biz["statistics"]
@@ -102,7 +102,7 @@ def test_statistics_fingerprint_gate_inside_action(sessions_root, reg_csv):
     """工件契约指纹门（节点单源）：开局后源数据换血 → run_hpo 收尾步 fail-loud
     （动作失败吃步——按旧工件统计 = 撒谎的证据）。"""
     observation_json, _ = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     p = Path(reg_csv)
     df = pd.read_csv(p)
     df.loc[0, "target"] = 999.0
@@ -122,7 +122,7 @@ def test_statistics_album_existence_gating(sessions_root, tmp_path):
     csv = tmp_path / "reg.csv"
     df.to_csv(csv, index=False)
     observation_json, _ = _start(sessions_root, str(csv))
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     r = ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     plots = r.biz["statistics"]["plots"]
     assert any("prediction_scatter" in p for p in plots)  # 误差族图在
@@ -136,7 +136,7 @@ def test_statistics_album_existence_gating(sessions_root, tmp_path):
 def test_rule_findings_retired_single_source(sessions_root, reg_csv):
     """#226 ⑥ 判读退役：run_hpo 后账本 findings 空（单源 llm）——落账走 report_findings。"""
     observation_json, _ = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     o = ModelingSession().observe(observation_json)
     assert o.biz["models"][_K].get("findings") in (None, [])

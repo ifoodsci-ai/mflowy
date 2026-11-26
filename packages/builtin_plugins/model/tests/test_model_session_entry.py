@@ -37,7 +37,7 @@ CV_CARD = "cv: 3"  # cv.split 配置 yaml 明文
 
 def _start(root, csv, cv_card=CV_CARD, **kw):
     kw.setdefault("task", "regression")
-    kw.setdefault("candidates", [{"family": "RF", "baseline": True}])
+    kw.setdefault("candidates", [{"method": "RF", "baseline": True}])
     kw.setdefault("max_steps", 4)
     return ModelingSession().load_or_start(file_path=csv, cv_card=cv_card, card=kw.pop("card", CARD), **kw)
 
@@ -66,7 +66,7 @@ def test_start_with_protocol_enters_run_plane(sessions_root, reg_csv):
 
     assert s.validation.steps == 0 and s.validation.max_steps == 4
     assert s.prior is not None
-    assert [c["family"] for c in s.prior["candidates"]] == ["RF"]
+    assert [c["method"] for c in s.prior["candidates"]] == ["RF"]
     assert (Path(observation_json).parent / "split.pkl").exists()
 
 
@@ -198,3 +198,78 @@ def test_load_minted_but_unstarted_orphan_fails_loud(sessions_root, reg_csv):
         ModelingSession().load_or_start(str(orphan / "observation.json"))
     with pytest.raises(ValueError, match="绝对路径"):
         ModelingSession().load_or_start("relative/observation.json")  # 相对锚 → 壳绝对路径门，非孤儿误报
+
+
+# ── #275 改名契约：family → method（BREAKING——动作名 select_model 不变）─────────
+
+_LEGACY_DIR = r"#275.*旧会话目录.*弃置重开"
+
+
+def test_select_model_takes_method_and_rejects_legacy_family(sessions_root, reg_csv):
+    """``select_model`` 的参数名是 ``method``（动作名不变）：旧名 ``family`` 被当多余参数
+    拒绝；决策日志的参数键随之为 ``method``。"""
+    observation_json, s = _start(sessions_root, reg_csv, candidates=[{"method": "RF"}])
+    r = ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
+    assert r.biz["cursor"]["m"] == "RF"
+    [record] = [json.loads(x) for x in (Path(observation_json).parent / "decision.log").read_text().splitlines() if x]
+    assert record["action"] == "select_model" and record["params"] == {"method": "RF"}
+    with pytest.raises(ValueError, match=r"只收 method.*多余参数 \['family'\]"):
+        ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+
+
+def test_candidate_entry_key_is_method_and_legacy_key_is_refused(sessions_root, reg_csv):
+    """候选条目键 = ``method``（卡 / 冻结协议 / 观测 prior 三处同形）；仍带旧键 ``family``
+    的开局入参被拒并指明改名（不落到「候选 None 不在清单」的误导报错）。"""
+    observation_json, s = _start(sessions_root, reg_csv, candidates=[{"method": "RF", "baseline": True}])
+    assert s.prior is not None
+    assert s.prior["candidates"] == [{"method": "RF", "baseline": True, "space_hints": {}, "seed": 42}]
+    assert s.prior["protocol"]["candidates"] == s.prior["candidates"]
+    with pytest.raises(ValueError, match=r"旧键 'family'.*method"):
+        _start(sessions_root, reg_csv, candidates=[{"family": "RF"}])
+
+
+def _to_legacy_shape(observation_json: str, *, candidates: bool, ledger: bool) -> None:
+    """把盘上形状改回 #275 之前：候选条目 / 账本条目的 ``method`` 键换回 ``family``。"""
+
+    def _legacy(entry: dict) -> dict:
+        return {("family" if k == "method" else k): v for k, v in entry.items()}
+
+    path = Path(observation_json)
+    if candidates:
+        obs = json.loads(path.read_text(encoding="utf-8"))
+        for group in (obs["prior"]["candidates"], obs["prior"]["protocol"]["candidates"]):
+            group[:] = [_legacy(c) for c in group]
+        path.write_text(json.dumps(obs, ensure_ascii=False), encoding="utf-8")
+    if ledger:
+        board_file = path.parent / "board.json"
+        board = json.loads(board_file.read_text(encoding="utf-8"))
+        for entry in board["models"].values():
+            entry["family"] = entry.pop("method")
+        board_file.write_text(json.dumps(board, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.mark.parametrize("stale", ["candidates", "ledger"], ids=["legacy-candidates", "legacy-ledger"])
+def test_legacy_family_shaped_session_dir_fails_loud_on_continuation(sessions_root, reg_csv, stale):
+    """#275 BREAKING：改名前落的会话目录（候选 / 账本条目带 ``family`` 键）续局读盘即
+    fail-loud——说明是旧会话目录、须弃置重开；不做迁移，不让用户撞裸 ``KeyError``。
+    弃置（abandon）本身仍可用——它正是旧目录的出路。"""
+    observation_json, s = _start(sessions_root, reg_csv)
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
+    ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
+    _to_legacy_shape(observation_json, candidates=stale == "candidates", ledger=stale == "ledger")
+    before = Path(observation_json).read_text(encoding="utf-8")
+
+    entry_points = {  # 全部读盘续局入口同门（弃置入口不在内）
+        "load": lambda: ModelingSession().load_or_start(observation_json),
+        "observe": lambda: ModelingSession().observe(observation_json),
+        "apply": lambda: ModelingSession().apply(observation_json, "select_model", {"method": "RF"}),
+        "rollback": lambda: ModelingSession().rollback(observation_json),
+        "finish": lambda: ModelingSession().finish(observation_json, pdf="/no/such/report.pdf"),
+        "taylor": lambda: ModelingSession().taylor_report(observation_json, ["r1"]),
+        "skeleton": lambda: ModelingSession().report_skeleton(observation_json),
+    }
+    for name, enter in entry_points.items():
+        with pytest.raises(ValueError, match=_LEGACY_DIR):  # 裸 KeyError 会在本断言处原样穿出
+            enter()
+        assert Path(observation_json).read_text(encoding="utf-8") == before, name  # 拒绝零副作用
+    assert ModelingSession().abandon(observation_json, reason="#275 前的旧会话目录")["abandoned"] is True

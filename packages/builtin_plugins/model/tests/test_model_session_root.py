@@ -50,7 +50,7 @@ def _start(tmp_path: Path):
         cv_card=CV_CARD,
         card=CARD,
         task="regression",
-        candidates=[{"family": "RF", "baseline": True}],
+        candidates=[{"method": "RF", "baseline": True}],
         max_steps=4,
     )
 

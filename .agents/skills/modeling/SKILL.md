@@ -32,7 +32,7 @@ modeling_load_or_start(observation_json=None, file_path, cv_card=<cv.split 配�
 
 配置编辑（零步费零奖励，只改光标，生效于下一次 run_hpo；**单表 H**：同一参数
 唯一槽位——pin 覆盖空间或反向都是显式 last-write-wins，决策日志记前后值）：
-`select_model{family}` 定候选（注入该候选 hints/seed 缺省）→
+`select_model{method}` 定候选（注入该候选 hints/seed 缺省）→
 `set_hp{param: 值}` pin 常量 / `set_hp_space{param: [lo,hi]|[v1,v2,…]}` 收窄动态维 /
 `set_seed{seed}`（换 seed = 换目标 = study 重开）→ `select_FE{node}` 换 FE 档
 （对当前候选结构非冗余的槽才合法）。
@@ -58,7 +58,7 @@ remote 模式须带 `platform_experiment_id`（先 `ensure_platform_experiment` 
 
 **读观测，自构动作**——引擎不出菜单：`modeling_observe(observation_json)` 回决策面——`findings`
 （**只投影本 combo 键**，你落诊的判读——单源，机器规则判读已退役）、`combo_key`、
-`models` 账本摘要（θ*/u_inner/冻结旗）、`has_cat`、`face`（各候选族超参面——只含当前
+`models` 账本摘要（θ*/u_inner/冻结旗）、`has_cat`、`face`（各候选方法超参面——只含当前
 环境可用的候选：不可用的方法不进观测面，`select_model` 点名它即被拒并报原生原因）。
 
 **判读回路**（#226 ⑥——统计证据 → 你的推理 → 落账 → 决策）：

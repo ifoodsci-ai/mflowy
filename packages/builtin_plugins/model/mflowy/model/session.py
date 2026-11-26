@@ -23,7 +23,7 @@ stamp，(s,a,r,s′) 可从日志重建）。
   日志追加（commit）→ 观测投影
 - split.pkl / study_*.db / loader_*.pkl / plans/ / deliverables/ —— 工件
 
-- **run_hpo**：sqlite study per (family,F) 增量续跑；reward = Δu_inner（新键 =
+- **run_hpo**：sqlite study per (method,F) 增量续跑；reward = Δu_inner（新键 =
   u_inner）；账本条目随附证据配置快照（final_train_test 交付面）；findings 浮出
   进 o.biz（π 的过程决策面）
 - **final_train_test**（#66 终训走 modeling 工具）：先搜后门店——渲染 per-combo
@@ -37,7 +37,7 @@ stamp，(s,a,r,s′) 可从日志重建）。
   永不与盘分叉（#58 P1 根治）
 - **observe**（#117/#120 取代 propose——菜单退役；#226 ③ 计算语义）：对真态
   只读、观测派生面写盘、零转移，读时投影 π 的决策面（本 combo 键 findings——
-  #66、账本摘要、has_cat、候选族超参面）；π 自构动作，词表外动作由 apply 边界
+  #66、账本摘要、has_cat、候选方法超参面）；π 自构动作，词表外动作由 apply 边界
   fail-loud 拒绝；收局时机 π 从观测自决
 - 划分身份 = cv.split 副产物 split.pkl 的 run_id 引用（开局走节点中间件链条
   物化——mlflow 窗口/log_cv 留痕/print 捕获；终训 plan 以 cv.load 按引用复用）
@@ -48,6 +48,7 @@ from __future__ import annotations
 import json
 import logging
 import pickle
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -59,8 +60,8 @@ from mflowy.utils.file import write_atomic, write_bytes_atomic, write_text_atomi
 
 # 重栈链（registry / model._pipeline / model.study / model.types / model.utils）顶层
 # import 惰性化（#218）：瘦装环境可 import 本模块、start/observe/select_* 配置动作
-# 可用——重栈（sklearn/optuna 随 mlflow/bo 传递、五族随 [local] extra）只在计算
-# 动作的真实消费点导入；瘦装+local provider 下缺重栈的族在 plan 渲染后的 Builder
+# 可用——重栈（sklearn/optuna 随 mlflow/bo 传递、五个内置方法随 [local] extra）只在计算
+# 动作的真实消费点导入；瘦装+local provider 下缺重栈的方法在 plan 渲染后的 Builder
 # 编译期被拒（NodeUnavailable 带原生原因，#261——不包装，#273）。
 
 logger = logging.getLogger(__name__)
@@ -115,6 +116,29 @@ def _board_write(ss: POMDPSession, board: dict) -> None:
     write_text_atomic(str(ss.dir / BOARD_FILE), json.dumps(board, ensure_ascii=False, indent=1, default=str))
 
 
+# #275 BREAKING（family → method 全链路改名）之前的盘上形状：候选 / 账本条目带旧键
+# （旧键名单源 = protocol.LEGACY_CANDIDATE_KEY——候选条目键面的归属模块）
+_LEGACY_SHAPE_MSG = (
+    "#275 之前的旧会话目录（盘上候选 / 账本条目仍带 `family` 键——已随 #275 BREAKING 改名为 `method`），"
+    "不做迁移：请弃置重开（modeling_abandon 后以新协议开局）；过期条目示例："
+)
+
+
+def _assert_current_shape(prior: Mapping, board: Mapping) -> None:
+    """盘上形状门：候选条目（prior 与冻结协议两处）或账本条目带旧键 ``family`` 即拒绝续局
+    ——不让用户撞裸 ``KeyError``（#275 BREAKING，不做迁移；弃置入口不受此门管）。"""
+    from mflowy.model.protocol import LEGACY_CANDIDATE_KEY
+
+    groups = (
+        prior.get("candidates"),
+        (prior.get("protocol") or {}).get("candidates"),
+        board.get("models", {}).values(),
+    )
+    stale = next((entry for entries in groups for entry in (entries or []) if LEGACY_CANDIDATE_KEY in entry), None)
+    if stale is not None:
+        raise ValueError(f"{_LEGACY_SHAPE_MSG}{stale}")
+
+
 def _mview(ss: POMDPSession, o: Observation, board: dict) -> dict:
     """manifest 形状的域逻辑视图：prior（冻结协议）+ o.biz 投影 + board 引用。
 
@@ -122,6 +146,7 @@ def _mview(ss: POMDPSession, o: Observation, board: dict) -> dict:
     的变更，commit 时一次落盘。session_id 从壳独立传参穿线（#226 ②——Observation
     不再携带，纯寻址不进观测）。"""
     p, d = o.prior or {}, o.biz
+    _assert_current_shape(p, board)
     return {
         "session_id": ss.id,
         **p,
@@ -172,7 +197,7 @@ def _metric_of(m: dict) -> MetricName:
 
 def _card_methods(m: dict) -> list[str]:
     """卡 candidates 的方法名（冻结协议面——不随当前可用性 / 目录变更缩）。"""
-    return [c["family"] for c in m.get("candidates") or []]
+    return [c["method"] for c in m.get("candidates") or []]
 
 
 def _split_candidates(m: dict) -> tuple[list[str], dict[str, str]]:
@@ -184,11 +209,11 @@ def _split_candidates(m: dict) -> tuple[list[str], dict[str, str]]:
 
     card = set(_card_methods(m))
     available, blocked = registry.modeling_methods(), registry.unavailable_methods()
-    return sorted(card & available.keys()), {f: blocked[f] for f in sorted(card & blocked.keys())}
+    return sorted(card & available.keys()), {name: blocked[name] for name in sorted(card & blocked.keys())}
 
 
-def _candidates(m: dict) -> list[str]:
-    """可选候选面：卡候选面 ∩ 当前环境可用的方法（face 的选项面、报错清单的居住面）。"""
+def _selectable_methods(m: dict) -> list[str]:
+    """当前可点选的方法面：卡候选面 ∩ 当前环境可用的方法（face 的选项面）。"""
     return _split_candidates(m)[0]
 
 
@@ -200,12 +225,18 @@ def _candidate_hint(selectable: list[str], blocked: dict[str, str]) -> str:
     return f"卡内候选当前均不可用：{blocked}"
 
 
-def _candidate_of(m: dict, family: str) -> dict:
-    """结构化候选条目（family 级唯一——baseline/hints/seed 的居住面）。"""
+def _not_in_card(method: str, m: dict) -> ValueError:
+    """「未在卡 candidates 声明」报错（口径单源——卡成员门的拒绝面，select_model / run_hpo /
+    候选条目读取共用）：候选清单走 ``_candidate_hint``，只取可用面。"""
+    return ValueError(f"候选 `{method}` 未在卡 candidates 声明（{_candidate_hint(*_split_candidates(m))}）")
+
+
+def _candidate_of(m: dict, method: str) -> dict:
+    """结构化候选条目（method 级唯一——baseline/hints/seed 的居住面）。"""
     for c in m.get("candidates") or []:
-        if c["family"] == family:
+        if c["method"] == method:
             return c
-    raise ValueError(f"候选 `{family}` 不在卡 candidates（可用：{_candidates(m)}）")
+    raise _not_in_card(method, m)
 
 
 def _has_cat(m: dict) -> bool:
@@ -213,9 +244,9 @@ def _has_cat(m: dict) -> bool:
     return any(not pd.api.types.is_numeric_dtype(X[c]) for c in X.columns)
 
 
-def _structure_key(family: str, fe: dict) -> str:
-    """账本键 = (family, FE 组合)——不同 FE 下成绩并排可比。"""
-    return f"{family}|{fe['cat']}|{fe['num']}"
+def _structure_key(method: str, fe: dict) -> str:
+    """账本键 = (method, FE 组合)——不同 FE 下成绩并排可比。"""
+    return f"{method}|{fe['cat']}|{fe['num']}"
 
 
 def _key_file(key: str) -> str:
@@ -227,11 +258,11 @@ def _study_db_name(key: str) -> str:
     return f"study_{_key_file(key)}.db"
 
 
-def _family_params(family: str) -> dict:
-    """族签名用户超参面——单源委托 registry.family_face（协议卡 space_hints 校验同源现查）。"""
+def _method_params(method: str) -> dict:
+    """方法签名用户超参面——单源委托 registry.method_face（协议卡 space_hints 校验同源现查）。"""
     from mflowy.model import registry
 
-    return registry.family_face(family)
+    return registry.method_face(method)
 
 
 # 空间声明/持久化的单源件住 model/utils：normalize_space / space_to_json /
@@ -334,7 +365,9 @@ class ModelingSession:
                     f"会话目录存在但未开局（minted-but-unstarted——开局物化中断所致），孤儿不可续，请开新局: {p.parent}"
                 )
             ss = POMDPSession.load_or_start(observation_json=observation_json, counts_step=_counts_step)
-            return ss.observation_json, ss.observation
+            o = ss.observation
+            _assert_current_shape(o.prior or {}, _board_load(ss))  # #275 旧形状会话目录：续局读盘即拒
+            return ss.observation_json, o
         goal = goal or ""
         card = card or {}
         if not cv_card or not str(cv_card).strip():
@@ -385,7 +418,7 @@ class ModelingSession:
             "cursor": cursor,
             # 光标快照：rollback 弹栈只回退光标——账本/study 永不回退（盘上 append-only）
             "snapshots": [{"m": None, "H": {}, "seed": None, "F": dict(cursor["F"])}],
-            "models": {},  # 账本：per (family,F) 条目（真源 = 盘上 sqlite study）
+            "models": {},  # 账本：per (method,F) 条目（真源 = 盘上 sqlite study）
             "verdict": None,
         }
         m = {
@@ -546,9 +579,9 @@ class ModelingSession:
         """观测（幂等只读零转移，#117 取代 propose）：盘上观测 + 读时决策面投影。
 
         - 本 combo 键 findings（#66 作用域——规则与 LLM 落诊同粒度，证据不跨 FE 组合）
-        - 光标 combo_key、账本摘要（family/frozen/u_inner/θ*/n_trials）、has_cat（FE
+        - 光标 combo_key、账本摘要（method/frozen/u_inner/θ*/n_trials）、has_cat（FE
           cat 槽资格的数据面）
-        - face：候选族超参面（动态维 Space 可收窄 / 静态常量可 pin——原菜单的黑盒开箱
+        - face：候选方法超参面（动态维 Space 可收窄 / 静态常量可 pin——原菜单的黑盒开箱
           证据上浮；选项面 = 卡内**当前环境可用**的全部候选，不截断——不可用方法不进
           观测面，#275 裁定 1）
         投影只回调用方（壳 observe_ctx 零写）；终态会话照常可观测。
@@ -570,7 +603,7 @@ class ModelingSession:
                 "combo_key": key,
                 "models": {
                     k: {
-                        "family": e["family"],
+                        "method": e["method"],
                         "frozen": e["frozen"],
                         "u_inner": e.get("u_inner"),
                         "best_params": e.get("best_params") or {},
@@ -579,7 +612,7 @@ class ModelingSession:
                     for k, e in m["models"].items()
                 },
                 "has_cat": _has_cat(m),
-                "face": {family: _space_summary(family) for family in _candidates(m)},
+                "face": {method: _space_summary(method) for method in _selectable_methods(m)},
             }
         return o
 
@@ -634,7 +667,7 @@ class ModelingSession:
             board_rows.append(
                 {
                     "key": k,
-                    "family": e["family"],
+                    "method": e["method"],
                     "fe": e["fe"],
                     "u_inner": e["u_inner"],
                     "u": e["u"],
@@ -747,7 +780,7 @@ def _materialize(ss: POMDPSession, m: dict, df: pd.DataFrame, raw_task: str) -> 
     # 血缘认证 post-hoc 补打（节点链窗口外——同 final_train_test 形态）
     import mlflow
 
-    for k, v in _lineage_tags(m, action="session_start", key=None, family=None).items():
+    for k, v in _lineage_tags(m, action="session_start", key=None, method=None).items():
         mlflow.MlflowClient().set_tag(m["split"]["run_id"], k, v)
     from mflowy.utils.mlflow import download_run_artifact
 
@@ -758,13 +791,13 @@ def _materialize(ss: POMDPSession, m: dict, df: pd.DataFrame, raw_task: str) -> 
     m["task"] = xy.task.value
 
 
-def _lineage_tags(m: dict, action: str, key: str | None, family: str | None) -> dict[str, str]:
+def _lineage_tags(m: dict, action: str, key: str | None, method: str | None) -> dict[str, str]:
     """run 血缘认证 tag 面（fluent 窗口与 post-hoc 补打共用单源）。"""
     return {
         "mflowy.session_id": m["session_id"],
         "mflowy.action": action,
         "mflowy.combo_key": key or "",
-        "mflowy.family": family or "",
+        "mflowy.method": method or "",
         "mflowy.split_run_id": str(m["split"].get("run_id") or ""),
         "mflowy.split_test_size": str(m["split"].get("test_size")),
         "mflowy.split_group_by": str(m["split"].get("group_by")),
@@ -820,10 +853,10 @@ def _commit(
 
 
 def _require_cursor_model(m: dict) -> str:
-    fam = m["cursor"]["m"]
-    if not fam:
+    method = m["cursor"]["m"]
+    if not method:
         raise RuntimeError("先 select_model 选定候选——配置编辑与计算动作都作用于当前候选配置")
-    return fam
+    return method
 
 
 def _push_snapshot(m: dict) -> None:
@@ -836,30 +869,39 @@ def _push_snapshot(m: dict) -> None:
 
 def _select_model(ss, o, m, board, log, params: dict) -> None:
     from mflowy.model import registry
+    from mflowy.model.protocol import LEGACY_CANDIDATE_KEY
 
-    unknown = set(params) - {"family"}
+    unknown = set(params) - {"method"}
     if unknown:
-        raise ValueError(f"select_model 只收 family，多余参数 {sorted(unknown)}")
-    family = params.get("family")
-    selectable, blocked = _split_candidates(m)
-    if not isinstance(family, str) or not family:
-        raise ValueError(f"select_model 须带 family（{_candidate_hint(selectable, blocked)}）")
-    if family in blocked:  # 卡内已声明、当前不可用：报原生原因（与开局准入同口径，#275 裁定 1）
-        raise ValueError(
-            f"{registry.unavailable_refusal(family, blocked[family])}（{_candidate_hint(selectable, blocked)}）"
+        legacy = (
+            f"（{LEGACY_CANDIDATE_KEY} 已随 #275 BREAKING 改名为 method）" if LEGACY_CANDIDATE_KEY in unknown else ""
         )
-    if family not in selectable:
-        raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{sorted([*selectable, *blocked])}）")
+        raise ValueError(f"select_model 只收 method，多余参数 {sorted(unknown)}{legacy}")
+    method = params.get("method")
+    selectable, blocked = _split_candidates(m)
+    if not isinstance(method, str) or not method:
+        raise ValueError(f"select_model 须带 method（{_candidate_hint(selectable, blocked)}）")
+    if method in blocked:  # 卡内已声明、当前不可用：报原生原因（与开局准入同口径，#275 裁定 1）
+        raise ValueError(
+            f"{registry.unavailable_refusal(method, blocked[method])}（{_candidate_hint(selectable, blocked)}）"
+        )
+    if method not in selectable:
+        if method in _card_methods(m):  # 卡内有、两面清单都不在：方法模块装载失败被跳过，或所在插件已卸载
+            raise ValueError(
+                f"候选 `{method}` 在卡 candidates 内，但不在当前已声明的方法清单（方法模块装载失败，"
+                f"或所在插件已卸载）——{_candidate_hint(selectable, blocked)}"
+            )
+        raise _not_in_card(method, m)
     _push_snapshot(m)
-    m["cursor"]["m"] = family
-    if m["snapshots"][-1]["m"] != family:
-        # 切族：清 H 后注入该候选的 hints 缺省（卡是先验不是边界——π 回合内可覆盖；
+    m["cursor"]["m"] = method
+    if m["snapshots"][-1]["m"] != method:
+        # 切方法：清 H 后注入该候选的 hints 缺省（卡是先验不是边界——π 回合内可覆盖；
         # 单表 H：标量 hint = pin、空间 hint = 收窄，同槽位直写）
-        cand = _candidate_of(m, family)
+        cand = _candidate_of(m, method)
         m["cursor"]["H"] = dict(cand.get("space_hints") or {})
         if m["cursor"]["seed"] is None and cand.get("seed") is not None:
             m["cursor"]["seed"] = cand["seed"]  # 候选缺省 seed（未显式 set_seed 时生效）
-    _commit(ss, o, m, board, log, "select_model", {"family": family}, note=f"光标候选 → {family}", reward=0)
+    _commit(ss, o, m, board, log, "select_model", {"method": method}, note=f"光标候选 → {method}", reward=0)
 
 
 def _slot_repr(v) -> str:
@@ -872,17 +914,17 @@ def _slot_repr(v) -> str:
 def _set_hp(ss, o, m, board, log, params: dict) -> None:
     if not params:
         raise ValueError("set_hp 须带至少一个 {param: 值} pin")
-    family = _require_cursor_model(m)
+    method = _require_cursor_model(m)
     from mflowy.model.model.utils import MACHINERY_SKIP
 
-    face = _family_params(family)
+    face = _method_params(method)
     for param in params:
         if param == "random_state":
             raise ValueError("random_state 是种子参数——走 set_seed 专用动作（seed 是搜索的环境参数）")
         if param in MACHINERY_SKIP:
             raise ValueError(f"参数 `{param}` 是 plumbing（{sorted(MACHINERY_SKIP)}）——不可 pin")
         if param not in face:
-            raise ValueError(f"not_a_param：`{param}` 不在族 `{family}` 签名超参面（可用：{sorted(face)}）")
+            raise ValueError(f"not_a_param：`{param}` 不在方法 `{method}` 签名超参面（可用：{sorted(face)}）")
     overrides = [
         f"{k}: 空间 {_slot_repr(m['cursor']['H'][k])} → pin {v}"
         for k, v in params.items()
@@ -899,12 +941,12 @@ def _set_hp(ss, o, m, board, log, params: dict) -> None:
 def _set_hp_space(ss, o, m, board, log, params: dict) -> None:
     if not params:
         raise ValueError("set_hp_space 须带至少一个 {param: [lo, hi] | [v1, v2, …]} 收窄")
-    family = _require_cursor_model(m)
-    face = _family_params(family)
+    method = _require_cursor_model(m)
+    face = _method_params(method)
     normalized = {}
     for param, value in params.items():
         if param not in face:
-            raise ValueError(f"not_a_param：`{param}` 不在族 `{family}` 签名超参面（可用：{sorted(face)}）")
+            raise ValueError(f"not_a_param：`{param}` 不在方法 `{method}` 签名超参面（可用：{sorted(face)}）")
         from mflowy.model.model.utils import normalize_space, space_to_json
 
         normalized[param] = space_to_json(normalize_space(param, face[param], value))
@@ -953,16 +995,16 @@ def _select_fe(ss, o, m, board, log, params: dict) -> None:
     vocab = registry.fe_vocab()
     if node not in vocab:
         raise ValueError(f"动作 `{node}` 不在 FE 词表（{sorted(vocab)}）")
-    family = _require_cursor_model(m)
-    hint = registry.family_meta(family)
+    method = _require_cursor_model(m)
+    hint = registry.method_meta(method)
     slot = vocab[node]
     if slot == "cat":
         if hint["cat_support"] == "native":
-            raise ValueError(f"{family} 原生类别支持（cat_support=native）——cat 编码冗余")
+            raise ValueError(f"{method} 原生类别支持（cat_support=native）——cat 编码冗余")
         if not _has_cat(m):
             raise ValueError("数据无类别列——cat 槽无对象")
     elif not hint["scaling_need"]:
-        raise ValueError(f"{family} 不需缩放（scaling_need=False）——num 槽冗余")
+        raise ValueError(f"{method} 不需缩放（scaling_need=False）——num 槽冗余")
     option = (
         {v: k for k, v in registry.FE_CAT_NODES.items()}[node]
         if slot == "cat"
@@ -989,7 +1031,7 @@ def _select_fe(ss, o, m, board, log, params: dict) -> None:
 # ── 计算动作：run_hpo（增量搜索 + OOF 观察面） ─────────────────────────────
 
 
-def _check_structure(m: dict, family: str) -> dict:
+def _check_structure(m: dict, method: str) -> dict:
     """结构相容门——只放行或拒绝（#275 裁定 3：自动装配退役，光标不被机器改写）。
 
     相容性 = 该方法 design_hint 自声明的 ``cat_support`` × 数据面 has_cat × 光标 FE 槽位。
@@ -997,29 +1039,29 @@ def _check_structure(m: dict, family: str) -> dict:
     ``select_FE`` 设类别槽）——配置归 agent（红线 10：机器面不代写光标）。"""
     from mflowy.model import registry
 
-    hint = registry.family_meta(family)
+    hint = registry.method_meta(method)
     fe = m["cursor"]["F"]
     has_cat = _has_cat(m)
     if registry.valid_structure((fe["cat"], fe["num"]), has_cat, hint):
         return fe
     if has_cat and fe["cat"] == "passthrough":  # 该分支下 hint["cat_support"] 恒为 encode（valid_structure 判据）
         raise ValueError(
-            f"方法 `{family}` 无原生类别支持（design_hint：cat_support={hint['cat_support']}——触发本门的"
+            f"方法 `{method}` 无原生类别支持（design_hint：cat_support={hint['cat_support']}——触发本门的"
             f"结构先验），而数据含类别列、光标类别槽为空（F.cat=passthrough）：run_hpo 被拒。机器不代装配"
             '（光标不被改写）——修法：先 select_FE 设类别槽（如 {"node": "ordinal_encoder"}；'
             f"编码档位 {sorted(registry.FE_CAT_NODES.values())}）再 run_hpo"
         )
     raise ValueError(
-        f"pipeline FE {fe['cat']}/{fe['num']} 与族 `{family}` 结构不相容（相容性 = 族节点 design_hint 自声明的 "
+        f"pipeline FE {fe['cat']}/{fe['num']} 与方法 `{method}` 结构不相容（相容性 = 方法节点 design_hint 自声明的 "
         "cat_support；数据无类别列时编码槽须为 passthrough——清槽走 rollback）"
     )
 
 
-def _tag_run(run, m: dict, *, action: str, key: str, family: str) -> None:
+def _tag_run(run, m: dict, *, action: str, key: str, method: str) -> None:
     """mlflow 血缘认证（fluent 窗口内）：委托 _lineage_tags 单源。"""
     import mlflow
 
-    mlflow.set_tags(_lineage_tags(m, action=action, key=key, family=family))
+    mlflow.set_tags(_lineage_tags(m, action=action, key=key, method=method))
 
 
 def _run_hpo(ss, o, m, board, log, params: dict) -> None:
@@ -1029,7 +1071,7 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     submitted（平台链：阻塞拉日志 → zip 解包 → 查询）。study 采用（``add_trial``
     增量并入会话正典库）+ OOF 工件回读，账本条目两形态同形。
 
-    提交前不做依赖预检（#273）：local 下缺重栈的族由 plan 渲染后的 Builder 编译期
+    提交前不做依赖预检（#273）：local 下缺重栈的方法由 plan 渲染后的 Builder 编译期
     拒绝——``NodeUnavailable`` 带原生原因上抛（#261），安装哪个 extra 见词表 ``requires``。
 
     结构相容门（``_check_structure``）只放行或拒绝（#275 裁定 3）：需编码的方法遇类别列
@@ -1045,14 +1087,14 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 1:
         raise ValueError(f"n_trials 须为 ≥1 的 int，got {n_trials!r}")
 
-    family = _require_cursor_model(m)
+    method = _require_cursor_model(m)
     # 卡成员门只看冻结协议（不看当前可用性 / 目录）：开局可用、中途缺库的光标候选照常
     # 进 plan 渲染，由 Builder 编译期带原生原因拒绝（#273——提交前不做重栈 import 预检）
-    if family not in _card_methods(m):
-        raise ValueError(f"候选 `{family}` 未在卡 candidates 声明（开局先验：{_card_methods(m)}）")
-    fe = _check_structure(m, family)
-    key = _structure_key(family, fe)
-    entry = m["models"].setdefault(key, _new_entry(key, family, fe))
+    if method not in _card_methods(m):
+        raise _not_in_card(method, m)  # 判据看冻结协议，报错清单仍只取可用面
+    fe = _check_structure(m, method)
+    key = _structure_key(method, fe)
+    entry = m["models"].setdefault(key, _new_entry(key, method, fe))
     if entry["frozen"]:
         raise RuntimeError(f"combo `{key}` 已冻结（final_train_test 后同键不可再搜索——掐断用 test 反复挑参）")
 
@@ -1063,7 +1105,7 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
         board,
         log,
         entry=entry,
-        family=family,
+        method=method,
         fe=fe,
         key=key,
         n_trials=n_trials,
@@ -1071,14 +1113,14 @@ def _run_hpo(ss, o, m, board, log, params: dict) -> None:
     )
 
 
-def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials, platform_experiment_id) -> None:
+def _run_hpo_provider(ss, o, m, board, log, *, entry, method, fe, key, n_trials, platform_experiment_id) -> None:
     """run_hpo 的 provider 执行面（#218/#225 裁定 1）：plan 渲染（remote_transport
     provider → uploads 寻址 + cv.split 确定性复现；其余 → 本径 + cv.load 按引用
     复用会话划分）→ 提交 → 消费 → study 采用 + OOF 回读 → 账本更新。
 
     全 pin 退化形（有效空间空 × n_trials=1）：单值 DiscreteSpace 渲染保持 search
     行为（DAG 两行为判据下裸全 pin 会转 training——碰 holdout，越权）；无动态维
-    的族不可退化评估（fail-loud）。稳态链 = ``inherit_platform_job_id``（工作区
+    的方法不可退化评估（fail-loud）。稳态链 = ``inherit_platform_job_id``（工作区
     恢复）+ plan 内 ``inherit_study_run_id``（study 寻址，#244 外部锚）两层。"""
     from mflowy.model.model.study import STUDY_NAME, ContinuousSpace, DiscreteSpace
     from mflowy.model.model.types import MetricName
@@ -1114,7 +1156,7 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
             )
 
     # 有效空间 / 退化形判定（单源：face 动态维 ∪ 光标空间槽位）
-    face = _family_params(family)
+    face = _method_params(method)
     pinned = {k for k, v in m["cursor"]["H"].items() if not isinstance(v, dict)}
     dynamic_face = {k for k, v in face.items() if isinstance(v, (ContinuousSpace, DiscreteSpace))}
     effective_space = {k for k in dynamic_face if k not in pinned} | {
@@ -1126,14 +1168,14 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
             raise ValueError("全 pin 候选（有效空间为空）走 n_trials=1 退化形——多余 trial 是同一参数的重复评估")
         from mflowy.model import registry
 
-        # 单点渲染面：优先 pinned 动态维；静态缺省族（如 MLP）退到签名类型面收
-        # Space 的维（registry.family_space_dims——值取 pin 或声明缺省）
+        # 单点渲染面：优先 pinned 动态维；静态缺省方法（如 MLP）退到签名类型面收
+        # Space 的维（registry.method_space_dims——值取 pin 或声明缺省）
         degenerate_dim = next(iter(sorted(pinned & dynamic_face)), None) or next(
-            iter(sorted(registry.family_space_dims(family))), None
+            iter(sorted(registry.method_space_dims(method))), None
         )
         if degenerate_dim is None:
             raise ValueError(
-                f"族 `{family}` 签名无 Space 类型维——全 pin 评估无空间可渲染（search 行为不可达），不可 run_hpo"
+                f"方法 `{method}` 签名无 Space 类型维——全 pin 评估无空间可渲染（search 行为不可达），不可 run_hpo"
             )
 
     provider = get_job_provider()
@@ -1147,7 +1189,7 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
     plan_text = _hpo_plan_yaml(
         m,
         fe,
-        family=family,
+        method=method,
         n_trials=n_trials,
         seed=seed,
         scoring=scoring,
@@ -1171,10 +1213,10 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
             raise RuntimeError(
                 f"搜索受理 DAG 未完成（status={getattr(dag, 'status', None)}）：{getattr(dag, 'error', '')}"
             )
-        node = next((r for r in dag.runs if r.node == f"model__{family}" and r.status == "FINISHED" and r.run_id), None)
+        node = next((r for r in dag.runs if r.node == f"model__{method}" and r.status == "FINISHED" and r.run_id), None)
         if node is None:
             raise RuntimeError(
-                f"受理 DAG 无完成的 model__{family} 节点（runs：{[(r.node, r.status) for r in dag.runs]}）"
+                f"受理 DAG 无完成的 model__{method} 节点（runs：{[(r.node, r.status) for r in dag.runs]}）"
             )
         face_run = session_remote.LocalRunFace(run_id=node.run_id)
         job_id = None
@@ -1183,7 +1225,7 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
         client = provider.client if isinstance(provider, RemoteJobProvider) else session_remote.platform_client()
         session_remote.await_job(client, outcome.job_id)
         unpacked = session_remote.fetch_workspace(client, outcome.job_id, platform_experiment_id, ss.dir / "jobs")
-        face_run = session_remote.find_model_run(unpacked, family)
+        face_run = session_remote.find_model_run(unpacked, method)
         job_id = outcome.job_id
 
     # 产品回读：study db（链锚定位——#244 外部锚续跑不落本 run 根；树主 = 链簿锚定面）
@@ -1209,7 +1251,7 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
         import mlflow
 
         client = mlflow.MlflowClient()
-        for k, v in _lineage_tags(m, action="run_hpo", key=key, family=family).items():
+        for k, v in _lineage_tags(m, action="run_hpo", key=key, method=method).items():
             client.set_tag(face_run.run_id, k, v)
         client.set_tag(face_run.run_id, "mflowy.source_fingerprint", m["source_fingerprint"])
         client.log_artifact(face_run.run_id, str(session_db))
@@ -1217,7 +1259,7 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, family, fe, key, n_trials,
     else:
         oof_src_path = face_run.artifact("oof_y_pred.parquet")
         assert oof_src_path is not None  # 上行在场过门已抛（strict 缺省）——收窄
-        oof_run_id = _mirror_oof_run(m, family, key, oof_src=oof_src_path, half_width=half_width, face=face_run)
+        oof_run_id = _mirror_oof_run(m, method, key, oof_src=oof_src_path, half_width=half_width, face=face_run)
 
     # 机器统计收尾步（裁定 2026-11-22）：宿主 = OOF 证据 run——图集/证据表落其工件树
     stats = {"key": key, **_statistics_tail(m, oof_run_id, "oof_y_pred.parquet")}
@@ -1311,7 +1353,7 @@ def _statistics_tail(m: dict, run_id: str, artifact: str) -> dict:
         )
 
 
-def _mirror_oof_run(m: dict, family: str, key: str, *, oof_src: Path, half_width, face) -> str:
+def _mirror_oof_run(m: dict, method: str, key: str, *, oof_src: Path, half_width, face) -> str:
     """remote 分支的本地镜像 run（输出对齐 local，#225 裁定 1）：lineage tags +
     源指纹 + OOF 证据 parquet + 半宽 tag + 会话 study db 只读投影——账本 oof.run_id
     指向本地库，下游（统计工具/报告/终训复制面）零分叉。返回镜像 run_id。"""
@@ -1320,7 +1362,7 @@ def _mirror_oof_run(m: dict, family: str, key: str, *, oof_src: Path, half_width
     from mflowy.utils.mlflow import log_file
 
     with _session_run(m, f"run_hpo:{key}") as run:
-        _tag_run(run, m, action="run_hpo", key=key, family=family)
+        _tag_run(run, m, action="run_hpo", key=key, method=method)
         log_file(oof_src, artifact_file="oof_y_pred.parquet")
         if (oof_proba_src := face.artifact("oof_y_proba.parquet", strict=False)) is not None:
             log_file(oof_proba_src, artifact_file="oof_y_proba.parquet")  # 伴生概率面随镜像（存在性——分类独有）
@@ -1365,9 +1407,9 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
             f"final_train_test 只收 platform_experiment_id（remote 提交面；θ* 恒从账本读——先搜后店），"
             f"多余参数 {sorted(unknown)}"
         )
-    family = _require_cursor_model(m)
+    method = _require_cursor_model(m)
     fe = m["cursor"]["F"]
-    key = _structure_key(family, fe)
+    key = _structure_key(method, fe)
     entry = m["models"].get(key)
     searched = sorted(k for k, v in m["models"].items() if v.get("u_inner") is not None and not v["frozen"])
     if entry is None or entry.get("u_inner") is None:
@@ -1400,7 +1442,7 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
             file_path=f"{REMOTE_UPLOADS_DIR}/{Path(m['source_file']).name}",
             split_params=split_params,
         )
-        plan_text = _final_flow_yaml(plan_flow, family, key, final_params)
+        plan_text = _final_flow_yaml(plan_flow, method, key, final_params)
     else:
         plan_text = _plan_yaml(m, key, final_params)
     plan_path = ss.dir / "plans" / f"final_{_key_file(key)}_v{loader_v}.yaml"
@@ -1420,10 +1462,10 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
         dag = result.dag_result
         if dag.status != "finished":
             raise RuntimeError(f"终训 DAG 未完成（status={dag.status}）：{dag.error}")
-        nodes = [r for r in dag.runs if r.node == f"model__{family}"]
+        nodes = [r for r in dag.runs if r.node == f"model__{method}"]
         node = next((r for r in nodes if r.status == "FINISHED" and r.run_id), None)
         if node is None:
-            raise RuntimeError(f"终训 DAG 无完成的 model__{family} 节点（runs：{[(r.node, r.status) for r in nodes]}）")
+            raise RuntimeError(f"终训 DAG 无完成的 model__{method} 节点（runs：{[(r.node, r.status) for r in nodes]}）")
         loader = node.value
         holdout = getattr(loader, "holdout", None)
         if not holdout:
@@ -1431,7 +1473,7 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
         target_run = node.run_id
     elif result.status == "submitted":
         target_run, loader, holdout = _final_train_test_remote(
-            ss, m, family, key, outcome=result, scoring=_metric_of(m)
+            ss, m, method, key, outcome=result, scoring=_metric_of(m)
         )
     else:
         raise RuntimeError(f"终训受理面意外形态（status={result.status}）——JobOutcome 契约违规")
@@ -1456,7 +1498,7 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
     import mlflow
 
     client = mlflow.MlflowClient()
-    for k, v in _lineage_tags(m, action="final_train_test", key=key, family=family).items():
+    for k, v in _lineage_tags(m, action="final_train_test", key=key, method=method).items():
         client.set_tag(target_run, k, v)
     # #236 工件契约：终训 run 旁记原始帧指纹（锚单源 = m.source_fingerprint，与 oof run 同尺）
     client.set_tag(target_run, "mflowy.source_fingerprint", m["source_fingerprint"])
@@ -1504,11 +1546,11 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
     )
 
 
-def _new_entry(key: str, family: str, fe: dict) -> dict:
+def _new_entry(key: str, method: str, fe: dict) -> dict:
     """账本条目初值（真源 = 盘上 study；u_inner/θ* 为派生缓存）。"""
     return {
         "key": key,
-        "family": family,
+        "method": method,
         "fe": dict(fe),
         "study": None,
         "objective": None,
@@ -1661,17 +1703,17 @@ def _verdict_response(m: dict, decision_log: list) -> FinishVerdict:
     )
 
 
-def _final_flow_yaml(flow: list[dict], family: str, key: str, final_params: dict) -> str:
+def _final_flow_yaml(flow: list[dict], method: str, key: str, final_params: dict) -> str:
     """remote 终训 plan 序列化（前缀已由 _flow_prefix 产——uploads/cv.split 形态）。"""
     from mflowy.driver.config import NodeConf
     from mflowy.driver.serializer import flow_to_yaml
 
-    model_key = f"model__{family}"
+    model_key = f"model__{method}"
     flow.append({model_key: NodeConf(node_key=model_key, name=f"终局训练-{key}", params=dict(final_params))})
     return flow_to_yaml(tuple(flow))
 
 
-def _final_train_test_remote(ss, m, family, key, *, outcome, scoring):
+def _final_train_test_remote(ss, m, method, key, *, outcome, scoring):
     """终训 remote 分支（#218 门拆除，#225 裁定 5）：await/fetch/find 模型步 run →
     holdout 指标解析（run metrics 展平面 ``{target}.{metric}`` 逆向，terminal_u 单源）
     + 副产物/模型镜像本地 run → (镜像 run_id, loader, holdout)。账本两分支同形
@@ -1687,7 +1729,7 @@ def _final_train_test_remote(ss, m, family, key, *, outcome, scoring):
     client = provider.client if isinstance(provider, RemoteJobProvider) else session_remote.platform_client()
     session_remote.await_job(client, outcome.job_id)
     unpacked = session_remote.fetch_workspace(client, outcome.job_id, outcome.platform_experiment_id, ss.dir / "jobs")
-    face = session_remote.find_model_run(unpacked, family)
+    face = session_remote.find_model_run(unpacked, method)
     metrics = session_remote.metrics_from_flat(face.client.get_run(face.run_id).data.metrics)
     if not metrics:
         raise RuntimeError(f"终训 remote run 无 holdout 指标（run={face.run_id[:8]}）——training 行为契约不符")
@@ -1710,7 +1752,7 @@ def _final_train_test_remote(ss, m, family, key, *, outcome, scoring):
         import mlflow
 
         mlflow.log_artifacts(str(model_dir), artifact_path="final")
-    loader = ModelLoader(name=family, _model_uri=f"runs:/{mirror.info.run_id}/final")
+    loader = ModelLoader(name=method, _model_uri=f"runs:/{mirror.info.run_id}/final")
     loader.holdout = holdout
     return mirror.info.run_id, loader, holdout
 
@@ -1769,7 +1811,7 @@ def _flow_prefix(m: dict, fe: dict, *, file_path: str | None = None, split_param
 def _plan_yaml(m: dict, key: str, final_params: dict | None = None) -> str:
     """per-combo 终训计划（Conf → flow_to_yaml 单源序列化，可独立重放 = 那次终训
     本身）：load__file → x_y（target + id_columns 剔除——与开局同数据面）→ cv.load
-    （from_run_id 按引用复用会话划分）→ [FE 节点] → 族节点（final_params 全 pin →
+    （from_run_id 按引用复用会话划分）→ [FE 节点] → 方法节点（final_params 全 pin →
     空间空 → training 行为，确定性重放）。"""
     from mflowy.driver.config import NodeConf
     from mflowy.driver.serializer import flow_to_yaml
@@ -1777,7 +1819,7 @@ def _plan_yaml(m: dict, key: str, final_params: dict | None = None) -> str:
     entry = m["models"][key]
     flow = _flow_prefix(m, entry["fe"])
     params = dict(final_params if final_params is not None else (entry["final_params"] or {}))
-    model_key = f"model__{entry['family']}"
+    model_key = f"model__{entry['method']}"
     flow.append({model_key: NodeConf(node_key=model_key, name=f"终局训练-{key}", params=params)})
     return flow_to_yaml(tuple(flow))
 
@@ -1786,7 +1828,7 @@ def _hpo_plan_yaml(
     m: dict,
     fe: dict,
     *,
-    family: str,
+    method: str,
     n_trials: int,
     seed,
     scoring,
@@ -1794,7 +1836,7 @@ def _hpo_plan_yaml(
     remote_transport: bool,
     degenerate_dim: str | None = None,
 ) -> str:
-    """run_hpo 搜索 plan（provider 全形态共用）：load → x_y → cv → [FE] → 族节点
+    """run_hpo 搜索 plan（provider 全形态共用）：load → x_y → cv → [FE] → 方法节点
     （search 行为：光标 H 空间/标量 + n_trials + scoring + seed +
     inherit_study_run_id）。remote_transport → uploads 寻址 + cv.split 确定性复现
     （无本地 run 引用可依）；否则本径 + cv.load 按引用复用会话划分。退化形
@@ -1819,8 +1861,8 @@ def _hpo_plan_yaml(
         k: (space_from_json(v) if isinstance(v, dict) else v) for k, v in m["cursor"]["H"].items()
     }  # 空间槽位（JSON 形态）→ Space 本体（序列化回 YAML 构造形）
     if degenerate_dim is not None:  # 全 pin 退化形：单点空间——DAG 侧保持 search 行为
-        v = params.get(degenerate_dim, _family_params(family)[degenerate_dim])  # pin 值或声明缺省
-        declared = _family_params(family)[degenerate_dim]  # 空间类型随签名（float|Continuous vs int|Discrete）
+        v = params.get(degenerate_dim, _method_params(method)[degenerate_dim])  # pin 值或声明缺省
+        declared = _method_params(method)[degenerate_dim]  # 空间类型随签名（float|Continuous vs int|Discrete）
         params[degenerate_dim] = (
             ContinuousSpace(float(v), float(v))
             if isinstance(declared, float)
@@ -1832,21 +1874,21 @@ def _hpo_plan_yaml(
         params["random_state"] = seed
     if inherit_study_run_id:
         params["inherit_study_run_id"] = inherit_study_run_id
-    model_key = f"model__{family}"
-    flow.append({model_key: NodeConf(node_key=model_key, name=f"会话搜索-{family}", params=params)})
+    model_key = f"model__{method}"
+    flow.append({model_key: NodeConf(node_key=model_key, name=f"会话搜索-{method}", params=params)})
     return flow_to_yaml(tuple(flow))
 
 
 # ── observe：读时投影（π 的决策面——菜单退役，#117/#120） ───────────────────
 
 
-def _space_summary(family: str) -> dict:
+def _space_summary(method: str) -> dict:
     """签名超参面摘要：动态维（Space 声明，含边界）vs 静态常量——π 的参数化依据。"""
     from mflowy.model.model.study import ContinuousSpace, DiscreteSpace
     from mflowy.model.model.utils import space_to_json
 
     dynamic, static = {}, {}
-    for name, default in _family_params(family).items():
+    for name, default in _method_params(method).items():
         if isinstance(default, (ContinuousSpace, DiscreteSpace)):
             dynamic[name] = space_to_json(default)
         else:
@@ -1858,7 +1900,7 @@ def _board(m: dict) -> dict:
     """账本板面（排序面；真源 = 盘上 study，条目值为派生缓存）。"""
     return {
         k: {
-            "family": v["family"],
+            "method": v["method"],
             "fe": v["fe"],
             "u_inner": v["u_inner"],
             "n_trials": v["n_trials_at_last_eval"],

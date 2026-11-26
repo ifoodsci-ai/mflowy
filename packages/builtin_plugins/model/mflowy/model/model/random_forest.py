@@ -26,7 +26,7 @@ def _model_cls():
 
 
 # design_hint：机器面验证门的判据（节点的附带说明，经 get-node-info 下发）——
-# 三键语义与声明义务见 model README「族目录声明义务」节
+# 三键语义与声明义务见 model README「方法清单声明义务」节
 @node(
     namespace="model",
     extra={"design_hint": {"cat_support": "encode", "scaling_need": False, "min_samples": 30}},

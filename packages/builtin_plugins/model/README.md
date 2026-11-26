@@ -42,19 +42,19 @@ findings 是真态的多对一投影——同聚合不同病灶不可分；u_inn
 - 标注：`extras.py`（model/cv/x_transformer/plot 四顶层目录 → `[local]`——目录全标，标注 = 节点不可用时该装的 extra，与条目的 `available`/`reason` 并列下发）；`check_model_runtime_available(*modules)` 产出节点可用性回调（可用 = 依赖就绪，或执行模式不是 local；`find_spec` 探测不加载库，原因原生）
 - 判据：镜像路径有对应测试（`tests/`），`uv sync` 后 `list-nodes` 可见（新模块须重跑 `uv sync`）
 
-## 族节点两行为派生（#62：extract_search_spaces 空否即判据）
+## 方法节点两行为派生（#62：extract_search_spaces 空否即判据）
 
 - 参数含搜索空间 → **hyperparameters_search 行为**：inner CV 选参（θ*/u_inner 证据），
   不终训不碰 holdout——配 `hyperparameters_search` compute 工具做候选扫描
 - 全 pin（空间空）→ **training 行为**：全量拟合 + holdout 终评 + loader
   （`modeling` 工具 / plan 重放 / resume 的生产路径）
-- 共享底座 = `_pipeline.hyperparameters_search` + `_pipeline.training`；estimator 机器 = 各族
+- 共享底座 = `_pipeline.hyperparameters_search` + `_pipeline.training`；estimator 机器 = 各方法
   模块的 `make_machinery` 闭包——hyper 只由 `fixed`（非签名的机器参数）与节点体显式传入的
   签名超参组成（缺省超参单一真源 = 签名；闭包不查注册表兜底，节点体漏传由契约测试静态钉住）
 
-## 族目录声明义务（design_hint——会话 SDK 契约面）
+## 方法清单声明义务（design_hint——会话 SDK 契约面）
 
-建模会话的族目录 = 运行期目录的 model 词表里带 design_hint 声明的节点，逐个经
+建模会话的方法清单 = 运行期目录的 model 词表里带 design_hint 声明的节点，逐个经
 `get_node` 三步解析（#271：枚举与解析走目录唯一 adapter——「发现表键 = 注册表键」的
 硬门对清单同样生效，未装饰 / 错 namespace / 别名键的声明过不了开局准入）——
 **强制完整声明：未声明 = 对会话不可见**（DAG 词表不受影响）。第三方模型作者在节点的
@@ -69,11 +69,12 @@ def MY_MODEL(...):
     ...
 ```
 
-design_hint 是节点附带说明（`@node(extra=...)`——装饰期深拷贝后冻结为只读的
-`Node.extra`）里 model 域自定的一项：**纯机器面先验，agent 所设计模型的验证门的判据**
+design_hint 是节点附带说明（`@node(extra=...)`——装饰期深拷贝后冻结为顶层只读的
+`Node.extra`，嵌套为纯 JSON 数据）里 model 域自定的一项：**纯机器面先验，agent 所设计模型的验证门的判据**
 ——`cat_support`（原生类别支持 / 需编码）与 `scaling_need`（是否需要数值缩放）由会话
 FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容门），`min_samples` 为预留的
-声明位；经 `get-node-info` 对可用节点下发（`extra` 键）。值须 JSON 可编码。
+声明位；经 `get-node-info` 对可用节点下发（`extra` 键）。值须严格 JSON（键为 str、不含
+NaN / Infinity）。
 
 结构相容门只放行或拒绝（#275——自动装配退役）：需编码的方法（`cat_support=encode`）
 遇类别列而光标类别槽为空时 `run_hpo` 被拒，报错带该先验与修法（先 `select_FE` 设
@@ -92,6 +93,10 @@ local 下缺重栈的 XGB/LGBM/CAT）时不进清单——开局点名即拒绝�
 即被拒并报原生原因。开局可用、会话中途才不可用的方法：已在光标上时其声明仍读得到
 （FE 守卫照常裁决），`run_hpo` 渲染的 plan 在编译期被拒（`NodeUnavailable`）。
 
+**建模方法（method）**是会话面对这些节点的统一称谓（候选条目键 / `select_model` 参数 /
+账本键 / mlflow 标签 `mflowy.method` 同名）；旧称 family 已随 #275 BREAKING 退役——
+改名前落的会话目录（候选 / 账本条目带 `family` 键）续局读盘即被拒，须弃置重开（不做迁移）。
+
 ## 会话观察面（#35/#64 起；机器判读已随 #226 ⑥ 退役）
 
 - findings 单源 source=llm：π 基于 run 证据（`run_hpo`/`final_train_test` 收尾步
@@ -103,7 +108,7 @@ local 下缺重栈的 XGB/LGBM/CAT）时不进清单——开局点名即拒绝�
   （`modeling_report_skeleton`：表格从账本渲染 + 图片清单 + 叙事槽）；终局报告不在
   引擎——π 撰写后 `finish(pdf)` 收编进 deliverables（tmp/rename 原子落盘，不编译不验内容）
 - 观测面：`modeling_observe` 幂等只读，读时投影 π 的决策面（本 combo 键 findings / 账本摘要 /
-  has_cat / 候选族超参面——只含当前环境可用的候选）——出题规则与菜单随 #120 退役，finding kind 词表单源 `taxonomy.py`
+  has_cat / 候选方法超参面——只含当前环境可用的候选）——出题规则与菜单随 #120 退役，finding kind 词表单源 `taxonomy.py`
 
 ## JobProvider：compute 工具的执行委派
 

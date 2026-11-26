@@ -5,7 +5,7 @@ ImportError 原生即可达用户（CLI 对任何异常打 ``Error: {e}``——M
 ``requires`` 标注说。
 
 - import ``mflowy.model.session`` 不拉重栈（#218 顶层惰性化的行为契约）
-- local 下对缺重栈的族 ``run_hpo``：plan 渲染后的 Builder 编译期 ``NodeUnavailable``
+- local 下对缺重栈的方法 ``run_hpo``：plan 渲染后的 Builder 编译期 ``NodeUnavailable``
   带原生原因（#261 节点可用性；提交前不做重栈 import 预检）
 - 机器面只出可用建模方法（#275 裁定 1，承接 #271）：开局默认候选与观测面 ``face``
   只含当前环境可用的方法；点名不可用方法（开局 / ``select_model``）一律报原生原因
@@ -67,8 +67,8 @@ def test_session_warm_path_passthrough():
     assert isinstance(tools._session(), ModelingSession)
 
 
-def test_session_import_pulls_no_family_stack():
-    """瘦装面（#218）：import mflowy.model.session 零牵五族重栈模块（方法清单随
+def test_session_import_pulls_no_method_stack():
+    """瘦装面（#218）：import mflowy.model.session 零牵五个内置方法重栈模块（方法清单随
     registry.modeling_methods() 惰性现查 + 降级跳过）——session 顶层惰性化的行为契约，
     子进程干净 sys.modules 实证（全栈环境不因装了重栈而放宽判据）。"""
     import subprocess
@@ -97,12 +97,12 @@ def _csv_for(sessions_root):
     return csv
 
 
-def test_run_hpo_in_local_without_family_lib_is_rejected_at_compile_time(sessions_root, monkeypatch):
-    """local 下对缺重栈的族 ``run_hpo`` → plan 渲染后的 Builder 编译期 ``NodeUnavailable``，原因
+def test_run_hpo_in_local_without_method_lib_is_rejected_at_compile_time(sessions_root, monkeypatch):
+    """local 下对缺重栈的方法 ``run_hpo`` → plan 渲染后的 Builder 编译期 ``NodeUnavailable``，原因
     原生（``No module named 'xgboost'``）——不是安装提示包装的 RuntimeError；提交前不做重栈
     import 预检（#273）。
 
-    到达路径 = 开局时该族可用、会话中途依赖不可发现。开局就点名不可用的族另有拒绝点
+    到达路径 = 开局时该方法可用、会话中途依赖不可发现。开局就点名不可用的方法另有拒绝点
     （见下一个用例，#271），走不到 ``run_hpo``。"""
     from mflowy.driver.node import NodeUnavailable
 
@@ -112,10 +112,10 @@ def test_run_hpo_in_local_without_family_lib_is_rejected_at_compile_time(session
         target="target",
         task="regression",
         metric="mae",
-        candidates=[{"family": "XGB", "baseline": True}],
+        candidates=[{"method": "XGB", "baseline": True}],
     )
     observation_json = started["observation_json"]
-    tools.modeling_apply(observation_json, "select_model", {"family": "XGB"})
+    tools.modeling_apply(observation_json, "select_model", {"method": "XGB"})
 
     _hide_module(monkeypatch, "xgboost")  # 中途依赖不可发现
     with pytest.raises(NodeUnavailable) as ei:
@@ -127,7 +127,7 @@ def test_run_hpo_in_local_without_family_lib_is_rejected_at_compile_time(session
 
 
 def test_start_refuses_unavailable_candidate_with_native_reason(sessions_root, local_without_xgboost):
-    """开局点名当前环境不可用的族即被拒（#271）：报原生原因，不包装、不开局。"""
+    """开局点名当前环境不可用的方法即被拒（#271）：报原生原因，不包装、不开局。"""
     with pytest.raises(ValueError, match=r"XGB.*当前环境不可用.*No module named 'xgboost'"):
         tools.modeling_load_or_start(
             file_path=str(_csv_for(sessions_root)),
@@ -135,7 +135,7 @@ def test_start_refuses_unavailable_candidate_with_native_reason(sessions_root, l
             target="target",
             task="regression",
             metric="mae",
-            candidates=[{"family": "XGB", "baseline": True}],
+            candidates=[{"method": "XGB", "baseline": True}],
         )
     assert not (sessions_root / "modeling_sessions").exists()  # 拒绝发生在 mint 之前——不留孤儿目录
 
@@ -143,7 +143,7 @@ def test_start_refuses_unavailable_candidate_with_native_reason(sessions_root, l
 # ── 机器面只出可用建模方法（#275 裁定 1）────────────────────────────────────
 
 
-_RF_XGB = [{"family": "RF", "baseline": True}, {"family": "XGB"}]
+_RF_XGB = [{"method": "RF", "baseline": True}, {"method": "XGB"}]
 
 
 def _start(sessions_root, **kw):
@@ -164,7 +164,7 @@ def test_default_candidates_open_only_available_methods(sessions_root, thin_loca
     from mflowy.model.registry import modeling_methods
 
     started = _start(sessions_root)
-    names = [c["family"] for c in started["observation"]["prior"]["candidates"]]
+    names = [c["method"] for c in started["observation"]["prior"]["candidates"]]
     assert names == sorted(modeling_methods())
     assert not {"XGB", "LGBM", "CAT"} & set(names)
 
@@ -179,7 +179,17 @@ def test_face_lists_only_currently_available_methods(sessions_root, monkeypatch)
     o = tools.modeling_observe(observation_json)
     assert set(o["biz"]["face"]) == {"RF"}
     assert set(o["biz"]["face"]["RF"]) == {"dynamic", "static"}
-    assert [c["family"] for c in o["prior"]["candidates"]] == ["RF", "XGB"]  # 冻结协议照旧
+    assert [c["method"] for c in o["prior"]["candidates"]] == ["RF", "XGB"]  # 冻结协议照旧
+
+
+def test_face_at_opening_lists_only_available_methods(sessions_root, thin_local):
+    """瘦装 + local 开局：观测面 ``face`` 只含当前环境可用的方法（#275 验收①——face 不含
+    XGB），与默认候选同集。"""
+    from mflowy.model.registry import modeling_methods
+
+    face = tools.modeling_observe(_start(sessions_root)["observation_json"])["biz"]["face"]
+    assert set(face) == set(modeling_methods())
+    assert not {"XGB", "LGBM", "CAT"} & set(face)
 
 
 def test_select_model_refuses_unavailable_candidate_with_native_reason(sessions_root, monkeypatch):
@@ -189,7 +199,7 @@ def test_select_model_refuses_unavailable_candidate_with_native_reason(sessions_
     _hide_module(monkeypatch, "xgboost")  # 中途依赖不可发现
 
     with pytest.raises(ValueError, match=r"候选 'XGB' 当前环境不可用：No module named 'xgboost'") as rejected:
-        tools.modeling_apply(observation_json, "select_model", {"family": "XGB"})
+        tools.modeling_apply(observation_json, "select_model", {"method": "XGB"})
     assert "可用候选：['RF']" in str(rejected.value)
     o = tools.modeling_observe(observation_json)
     assert o["biz"]["cursor"]["m"] is None and o["validation"]["steps"] == 0

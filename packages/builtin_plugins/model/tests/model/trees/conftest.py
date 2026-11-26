@@ -1,4 +1,4 @@
-"""trees 四族共享夹具（#224 P3：sample_data 逐字复制 ×4 收敛单源——族差异留在各自文件）。"""
+"""trees 四个方法共享夹具（#224 P3：sample_data 逐字复制 ×4 收敛单源——方法差异留在各自文件）。"""
 
 import pandas as pd
 import pytest

@@ -253,7 +253,7 @@ def test_multi_model_isolation_and_node_inherit_zero_copy(tmp_path, monkeypatch)
                 ]
             )
 
-        # diabetes 形状四族（e2e-bench THRESHOLDS 同面）：各自 n_trials=1
+        # diabetes 形状四个方法（e2e-bench THRESHOLDS 同面）：各自 n_trials=1
         rf = {"model__RF": {"name": "搜索RF", "params": {"n_trials": 1}}}
         xgb = {"model__XGB": {"name": "搜索XGB", "params": {"n_estimators": 20, "n_trials": 1}}}
         cat = {"model__CAT": {"name": "搜索CAT", "params": {"n_trials": 1}}}
@@ -274,7 +274,7 @@ def test_multi_model_isolation_and_node_inherit_zero_copy(tmp_path, monkeypatch)
         tags1, _ = run_tags_and_artifact_uri(run1)
         assert tags1[STUDY_TRACE_TAG] == "study.db"
 
-        # 第二轮（diabetes 形状）：四族并排——各 study 直驻各自 run 工件根互不污染
+        # 第二轮（diabetes 形状）：四个方法并排——各 study 直驻各自 run 工件根互不污染
         r2 = _run(_steps([rf, xgb, cat, lgbm]))
         assert r2.dag_result is not None
         model2 = {r.node: r for r in r2.dag_result.runs if str(r.node).startswith("model__") and r.status == "FINISHED"}

@@ -138,7 +138,7 @@ min_row_retention: 0.9      # 过激动作会被引擎拒绝
 
 1. **目标**：这个模型拿来干什么？
 2. **指标**：默认按任务选 R²/MAE，有偏好吗？
-3. **约束**：要可解释吗？有禁用的模型族吗？
+3. **约束**：要可解释吗？有禁用的建模方法吗？
 4. **外部基线**：文献或经验公式给过参照数吗？
 
 **U**：目标是**替代三分之二的验证实验**——模型筛掉没希望的工艺组合，只做 promising 的。要可解释，组会要向导师解释每个结论。数据不到 500 行，神经网络就别上了。实验室有个经验公式，R² 大概 0.6。
@@ -149,7 +149,7 @@ min_row_retention: 0.9      # 过激动作会被引擎拒绝
 
 ## 第四幕 · 建模 POMDP：从基线到终局
 
-**A**：开局后先读决策面（`modeling_observe`）——预算 8 个实验数、候选族超参面、光标就位。**选项面不设菜单**：八动作面 = `select_model / set_hp / set_hp_space / set_seed / select_FE`（配置编辑，零步费）+ `run_hpo / final_train_test`（计算动作，吃步）。基线段——逐族 `select_model` 定光标 → `run_hpo`（Optuna 增量搜索，inner-CV 出证，全程不碰 test）：
+**A**：开局后先读决策面（`modeling_observe`）——预算 8 个实验数、候选方法超参面、光标就位。**选项面不设菜单**：八动作面 = `select_model / set_hp / set_hp_space / set_seed / select_FE`（配置编辑，零步费）+ `run_hpo / final_train_test`（计算动作，吃步）。基线段——逐方法 `select_model` 定光标 → `run_hpo`（Optuna 增量搜索，inner-CV 出证，全程不碰 test）：
 
 ```
 board（inner CV，均值−std）:
@@ -173,7 +173,7 @@ board（inner CV，均值−std）:
 **A**：`final_train_test` → **holdout R² = 0.76**，MAE 3.1（百分单位）。收局剧本固定序走完（素材两工具 → 撰写 → 收编 → 交付）：泰勒图对比误差结构（`draw_taylor_diagram`，多终训 run 才有对比面）→ 报告素材（`modeling_report_skeleton`——表格数字抄账本，叙事归我写）→ 报告落盘后 `modeling_finish(pdf)` 收局 → 问址交付（清单现写），交付：
 
 - **holdout R² = 0.76**，MAE 3.1（百分单位）；
-- 对照系：经验公式 0.60 → **模型 +0.16**；四个族同场排名，LGBM 胜出可归因（同折同种子，律二/律四）；
+- 对照系：经验公式 0.60 → **模型 +0.16**；四个方法同场排名，LGBM 胜出可归因（同折同种子，律二/律四）；
 - findings 三项体检：无过拟合信号（inner−holdout 差 5%）；无切片塌陷；**`粒径_um` 误差集中（|ρ|=0.41）**——模型的误差系统性地堆在这一列上；
 - 交付物：模型 loader（mlflow run 内，`predict`/`explanation` 直接消费）+ modeling_steps（可重放计划）+ 终局报告（pdf，finish 收编）+ findings。
 
@@ -231,7 +231,7 @@ board（inner CV，均值−std）:
 | 终局 U / skill | 终态数据上 train-fold 快速学习器的相对基线提升；skill ≤ 0 = "干净但不可学"警戒线 → 回滚而非收局 |
 | 清洗计划（plan_yaml） | 会话决策日志的可执行形态，可入 DAG 全量重放对账（审计/重放工件，非交接必需品） |
 | board | 建模会话的记分板：结构 × inner-CV 分数（均值−std），过程证据的居所 |
-| 光标 / 账本 | 建模会话的两件状态：光标 = 当前候选配置（族/超参空间/FE/seed——配置编辑零步费，生效于下次 run_hpo）；账本 = 已评估 combo 的 inner 证据（θ*/u_inner，永不回退） |
+| 光标 / 账本 | 建模会话的两件状态：光标 = 当前候选配置（方法/超参空间/FE/seed——配置编辑零步费，生效于下次 run_hpo）；账本 = 已评估 combo 的 inner 证据（θ*/u_inner，永不回退） |
 | 折间波动 | CV 折间指标的离散度；模型间差距小于它时判"无显著差异" |
 | 单向门（final_train_test） | 先搜后店的全量终训 + **test 集唯一一次触碰**；门后 combo 冻结、不可回退（no-peeking 的硬边界） |
 | findings | 建模收局的三项体检：过拟合信号 / 切片塌陷 / 误差集中列（回流线索） |

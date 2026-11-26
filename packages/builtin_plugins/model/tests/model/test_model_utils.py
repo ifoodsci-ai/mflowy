@@ -47,7 +47,7 @@ class TestValidateInput:
 
 class TestAsYFrame:
     """as_y_frame 双态归一（B2，#72）：sklearn cross_val_predict(proba) 的 encode=True
-    路径传标签编码 ndarray——五族 fit 原假设 DataFrame 必炸的统一转换位。"""
+    路径传标签编码 ndarray——五个内置方法 fit 原假设 DataFrame 必炸的统一转换位。"""
 
     def test_dataframe_identity(self):
         y = pd.DataFrame({"target": [0, 1, 2]})
@@ -73,12 +73,12 @@ class TestAsYFrame:
 
 # ---------- make_machinery（#272：闭包不查注册表，签名超参由节点体显式传全） ----------
 
-_FAMILIES = [("xgboost", "XGB"), ("lightgbm", "LGBM"), ("catboost", "CAT"), ("random_forest", "RF"), ("mlp", "MLP")]
+_METHODS = [("xgboost", "XGB"), ("lightgbm", "LGBM"), ("catboost", "CAT"), ("random_forest", "RF"), ("mlp", "MLP")]
 # 不进 estimator 参数面的签名 Annotated 参数：搜索编排三件（节点体自行消费）
 _PIPELINE_PARAMS = frozenset({"n_trials", "scoring", "inherit_study_run_id"})
 
 
-def _family_ast(mod_name: str) -> ast.Module:
+def _method_ast(mod_name: str) -> ast.Module:
     path = Path(importlib.import_module(f"mflowy.model.model.{mod_name}").__file__ or "")
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
@@ -107,11 +107,11 @@ class TestMakeMachinery:
     """``make_machinery``（#272）：hyper 只由 ``fixed`` 与调用方的 ``overrides`` 组成——
     注册表不再兜底签名缺省，节点体漏传一个用户可配参数 = 该参数静默落到 estimator 自身缺省。"""
 
-    @pytest.mark.parametrize(("mod_name", "fn_name"), _FAMILIES)
+    @pytest.mark.parametrize(("mod_name", "fn_name"), _METHODS)
     def test_node_body_passes_every_annotated_hyperparam(self, mod_name, fn_name):
         """静态契约：节点体传给 machinery 闭包的关键字参数 = 签名 Annotated 超参
-        − 管道参数 − 该族 ``skip``（random_state 经 ``seed=`` 归一）。"""
-        tree = _family_ast(mod_name)
+        − 管道参数 − 该方法 ``skip``（random_state 经 ``seed=`` 归一）。"""
+        tree = _method_ast(mod_name)
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn_name)
         skip_kw = _call_kwargs(tree, "make_machinery").get("skip")
         skip = frozenset(ast.literal_eval(skip_kw)) if skip_kw is not None else frozenset()
@@ -122,9 +122,9 @@ class TestMakeMachinery:
         assert kwargs.keys() - expected == set(), f"{fn_name} 节点体传了签名外的超参 {sorted(kwargs.keys() - expected)}"
         assert expected - kwargs.keys() == set(), f"{fn_name} 节点体漏传超参 {sorted(expected - kwargs.keys())}"
 
-    @pytest.mark.parametrize(("mod_name", "fn_name"), _FAMILIES)
-    def test_family_module_import_does_not_query_registry(self, monkeypatch, mod_name, fn_name):
-        """族节点模块导入期不查注册表（``make_machinery`` 不按 node_key 取条目）：节点解析
+    @pytest.mark.parametrize(("mod_name", "fn_name"), _METHODS)
+    def test_method_module_import_does_not_query_registry(self, monkeypatch, mod_name, fn_name):
+        """方法节点模块导入期不查注册表（``make_machinery`` 不按 node_key 取条目）：节点解析
         一律视为违规，reload 重跑装饰器仍成功并重新登记同一键。"""
         from mflowy.driver import discover
         from mflowy.driver.node import NODE_REGISTRY
@@ -133,7 +133,7 @@ class TestMakeMachinery:
             """adapter 缝位替身：只把节点解析换成断言失败，其余委托真目录。"""
 
             def node(self, key: str):
-                raise AssertionError(f"族节点模块导入期查了注册表：{key}")
+                raise AssertionError(f"方法节点模块导入期查了注册表：{key}")
 
             def __getattr__(self, name):
                 return getattr(real, name)

@@ -60,7 +60,7 @@ def _start(csv, max_steps=8):
         task="regression",
         metric="mae",
         max_steps=max_steps,
-        candidates=[{"family": "RF", "baseline": True}],
+        candidates=[{"method": "RF", "baseline": True}],
     )
 
 
@@ -235,7 +235,7 @@ def _pin_all_dynamic_dims(observation_json: str) -> None:
     from mflowy.model import registry
     from mflowy.model.model.study import ContinuousSpace, DiscreteSpace
 
-    face = registry.family_face("RF")
+    face = registry.method_face("RF")
     pins = {
         k: v.start
         for k, v in face.items()
@@ -252,7 +252,7 @@ def test_run_hpo_submitted_full_chain(tmp_path, monkeypatch, isolate, reg_csv):
     """submitted 全链：plan uploads 寻址 + 提交 → 终态拉 zip → 解包查询 → study
     采用入正典库 + OOF 镜像本地 run——账本条目对齐 local 分支形状 + remote 链簿。"""
     observation_json, _ = _start(reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
 
     import optuna
 
@@ -338,7 +338,7 @@ def test_run_hpo_finished_outcome_consumes_dag_result(tmp_path, isolate, reg_csv
     """finished 受理（自定义进程内 provider）：DAGResult 节点 run 本地寻址——同一
     套采用/镜像机械，mock/瘦装门（CI）即此形态。"""
     observation_json, _ = _start(reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
 
     # 供体 run：真实 RF search（本库 tracking）——study/OOF 同名工件
     import mlflow
@@ -406,7 +406,7 @@ def test_run_hpo_finished_outcome_consumes_dag_result(tmp_path, isolate, reg_csv
 
 def test_run_hpo_remote_requires_platform_experiment_id(tmp_path, monkeypatch, isolate, reg_csv):
     observation_json, _ = _start(reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     _install_remote_provider(monkeypatch, FakePlatform(zips={}))
     with pytest.raises(ValueError, match="ensure_platform_experiment"):
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
@@ -418,7 +418,7 @@ def test_run_hpo_degenerate_all_pin_via_single_value_space(tmp_path, isolate, re
     渲染保持 search 行为（inner CV 评估，不碰 holdout——DAG 两行为判据下裸全 pin
     会转 training 越权读 test）。"""
     observation_json, _ = _start(reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     _pin_all_dynamic_dims(observation_json)
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     entry = _state(observation_json)["models"][_K_RF]
@@ -432,7 +432,7 @@ def test_run_hpo_degenerate_all_pin_via_single_value_space(tmp_path, isolate, re
 def test_run_hpo_rejects_degenerate_with_extra_trials(tmp_path, isolate, reg_csv):
     """退化形 × n_trials>1 仍拒绝（多余 trial 是同一参数的重复评估）。"""
     observation_json, _ = _start(reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     _pin_all_dynamic_dims(observation_json)
     with pytest.raises(ValueError, match="n_trials=1 退化形"):
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
@@ -442,7 +442,7 @@ def test_run_hpo_rejects_legacy_history_outside_chain(tmp_path, monkeypatch, iso
     """链外历史门：provider 化之前的存量会话库（有 trial、无链簿/采用留痕）→
     拒绝续跑（红线 1 宁可拒绝——存量 study 语义不可经链重建）。"""
     observation_json, _ = _start(reg_csv, max_steps=8)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     # 直接在正典位造存量 study（模拟 provider 化之前的会话：有 trial、零链面）
     import optuna
     from mflowy.model.session import _study_db_name
@@ -654,7 +654,7 @@ def test_final_train_test_submitted_branch(tmp_path, monkeypatch, isolate, reg_c
     """终训 remote：submitted → 拉取解包 → holdout 指标解析 + 副产物/模型镜像本地
     run → combo 冻结（账本两分支同形；loader 指镜像 run 的 runs:/ URI）。"""
     observation_json, _ = _start(reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})  # local 先搜（先搜后店）
 
     fake = FakePlatform(zips={})
@@ -682,7 +682,7 @@ def test_final_train_test_submitted_branch(tmp_path, monkeypatch, isolate, reg_c
     arts = run_artifacts(entry["run_id"])
     assert {"y_pred.parquet", "final"} <= set(arts) and "X_test.parquet" not in arts
     tags = mlflow.get_run(entry["run_id"]).data.tags
-    assert tags["mflowy.action"] == "final_train_test" and tags["mflowy.family"] == "RF"
+    assert tags["mflowy.action"] == "final_train_test" and tags["mflowy.method"] == "RF"
 
     # loader：镜像 run 的 runs:/ URI（惰性 pipe 可载）+ 盘上世代文件
     from mflowy.model.session import load_loader
@@ -705,7 +705,7 @@ def test_commit_keyed_merge_preserves_parallel_branch_entries(tmp_path, isolate,
     from mflowy.model import session as ms
 
     observation_json, _ = _start(reg_csv)  # 候选 RF baseline
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
 
     ss_a = ms._open(observation_json)
@@ -719,7 +719,7 @@ def test_commit_keyed_merge_preserves_parallel_branch_entries(tmp_path, isolate,
             {"key": _K_RF, "findings": [{"kind": "error_concentrated", "severity": 0.5, "message": "并行分支落诊"}]},
         )
         # 分支 A 后提交（锁内重读合并面）
-        ms._select_model(ss_a, o_a, m_a, board_a, log_a, {"family": "RF"})
+        ms._select_model(ss_a, o_a, m_a, board_a, log_a, {"method": "RF"})
 
     st = _state(observation_json)
     entry = st["models"][_K_RF]

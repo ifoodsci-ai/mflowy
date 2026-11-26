@@ -37,7 +37,7 @@ def _fit_params(**overrides) -> dict:
 
 
 # design_hint：机器面验证门的判据（节点的附带说明，经 get-node-info 下发）——
-# 三键语义与声明义务见 model README「族目录声明义务」节
+# 三键语义与声明义务见 model README「方法清单声明义务」节
 @node(
     namespace="model",
     available_callback=check_model_runtime_available("lightgbm"),

@@ -83,7 +83,7 @@ CARD = {"domain": "测试", "target": "target"}
 CV_CARD = "cv: 3"  # cv.split 配置 yaml 明文（划分构建参数之外的协议走显式参数）
 
 
-def _start(root, csv, card=CARD, fams=("RF",), max_steps=8, metric="mae", **kw):
+def _start(root, csv, card=CARD, methods=("RF",), max_steps=8, metric="mae", **kw):
     return ModelingSession().load_or_start(
         file_path=csv,
         cv_card=CV_CARD,
@@ -91,7 +91,7 @@ def _start(root, csv, card=CARD, fams=("RF",), max_steps=8, metric="mae", **kw):
         task="regression",
         metric=metric,
         max_steps=max_steps,
-        candidates=[{"family": f, "baseline": i == 0} for i, f in enumerate(fams)],
+        candidates=[{"method": method, "baseline": i == 0} for i, method in enumerate(methods)],
         **kw,
     )
 
@@ -126,7 +126,7 @@ def _hpo(root, csv, fe=(), **params):
     ``fe`` = agent 显式选的 FE 节点序列（如含类别列数据的 ``("ordinal_encoder",)``——结构门
     只放行或拒绝、不代装配，#275 裁定 3）。"""
     observation_json, s = _start(root, csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     for node in fe:
         ModelingSession().apply(observation_json, "select_FE", {"node": node})
     return (
@@ -167,16 +167,16 @@ def test_start_cursor_and_budget(sessions_root, reg_csv):
 
 def test_select_model_sets_cursor_zero_cost(sessions_root, reg_csv):
     observation_json, s = _start(sessions_root, reg_csv)
-    r = ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    r = ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     _floor_observation(r)
     assert r.biz["cursor"]["m"] == "RF" and r.validation.steps == 0 and r.validation.reward == 0  # 配置编辑零步费零奖励
     with pytest.raises(ValueError, match="候选"):
-        ModelingSession().apply(observation_json, "select_model", {"family": "NOPE"})
+        ModelingSession().apply(observation_json, "select_model", {"method": "NOPE"})
 
 
 def test_set_hp_pins_scalar(sessions_root, reg_csv):
     observation_json, s = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     r = ModelingSession().apply(observation_json, "set_hp", {"n_estimators": 25})
     assert r.biz["cursor"]["H"] == {"n_estimators": 25} and r.validation.steps == 0
     with pytest.raises(ValueError, match="not_a_param"):
@@ -189,20 +189,20 @@ def test_set_hp_pins_scalar(sessions_root, reg_csv):
 
 
 def test_set_hp_space_narrows_and_switch_clears_pins(sessions_root, reg_csv):
-    observation_json, s = _start(sessions_root, reg_csv, fams=("RF", "XGB"))
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    observation_json, s = _start(sessions_root, reg_csv, methods=("RF", "XGB"))
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     r = ModelingSession().apply(observation_json, "set_hp_space", {"max_depth": [3, 5]})
     assert r.biz["cursor"]["H"]["max_depth"] == {"kind": "continuous", "lo": 3, "hi": 5, "step": None}
     with pytest.raises(ValueError, match="静态"):
         ModelingSession().apply(observation_json, "set_hp_space", {"n_estimators": [10, 20]})  # RF 缺省静态常量
-    # 切族清 pin/空间（另一族签名不适用）；同族重选保留
+    # 切方法清 pin/空间（另一方法签名不适用）；同方法重选保留
     ModelingSession().apply(observation_json, "set_hp", {"n_estimators": 25})
-    r2 = ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    r2 = ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     assert r2.biz["cursor"]["H"] == {
         "n_estimators": 25,
         "max_depth": {"kind": "continuous", "lo": 3, "hi": 5, "step": None},
     }
-    r3 = ModelingSession().apply(observation_json, "select_model", {"family": "XGB"})
+    r3 = ModelingSession().apply(observation_json, "select_model", {"method": "XGB"})
     assert r3.biz["cursor"]["H"] == {}
 
 
@@ -210,7 +210,7 @@ def test_cursor_single_table_last_write_wins(sessions_root, reg_csv):
     """#66 单表 H：set_hp/set_hp_space 写同一槽位——覆盖显式可观测（note 记前后值）、
     rollback 弹栈回退；同参数不可能同时持有 pin 与空间两份值。"""
     observation_json, s = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "set_hp_space", {"max_depth": [3, 5]})
     r = ModelingSession().apply(observation_json, "set_hp", {"max_depth": 4})  # 空间 → pin（显式覆盖）
     assert r.biz["cursor"]["H"]["max_depth"] == 4  # 唯一槽位，空间值不再并存
@@ -241,7 +241,7 @@ def test_select_fe_guards_and_slot_update(sessions_root, cat_csv):
     observation_json, s = _start(sessions_root, cat_csv)
     with pytest.raises(RuntimeError, match="select_model"):
         ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     r = ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
@@ -260,7 +260,7 @@ def test_run_hpo_refuses_encode_method_with_empty_cat_slot_without_rewriting_cur
     那条先验与修法；光标 ``F.cat`` 不被机器改写（此前悄悄改成 ordinal）。计算动作拒绝
     同样吃步（#225）。"""
     observation_json, s = _start(sessions_root, cat_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     with pytest.raises(ValueError, match="cat_support=encode") as rejected:
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     message = str(rejected.value)
@@ -282,23 +282,58 @@ def test_method_unavailable_mid_session_face_shrinks_and_select_refuses(sessions
 
     - 观测面 ``face`` 随当前可用性缩（候选面本身不缩——冻结协议照旧）
     - 点名卡内已声明、当前不可用的方法 → 拒绝并报原生原因（不是「未在卡声明」）
-    - 已在光标上的方法变得不可用：结构声明照读得到（``registry.family_meta`` 单方法
+    - 已在光标上的方法变得不可用：结构声明照读得到（``registry.method_meta`` 单方法
       读取——FE 守卫按声明裁决），拒绝归计算动作——不产生裸 KeyError
     """
     from mflowy.model import registry
 
-    observation_json, s = _start(sessions_root, reg_csv, fams=("RF", "XGB"))
-    ModelingSession().apply(observation_json, "select_model", {"family": "XGB"})  # 开局时可用
+    observation_json, s = _start(sessions_root, reg_csv, methods=("RF", "XGB"))
+    ModelingSession().apply(observation_json, "select_model", {"method": "XGB"})  # 开局时可用
     request.getfixturevalue("thin_local")  # 中途切换：瘦装 + local——XGB 不可用
     assert "XGB" not in registry.modeling_methods()
 
     assert set(ModelingSession().observe(observation_json).biz["face"]) == {"RF"}
     with pytest.raises(ValueError, match="原生类别支持"):  # 光标方法的声明读得到——FE 守卫按声明裁决
         ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     with pytest.raises(ValueError, match=r"候选 'XGB' 当前环境不可用：No module named 'xgboost'"):
-        ModelingSession().apply(observation_json, "select_model", {"family": "XGB"})  # 不可点选
+        ModelingSession().apply(observation_json, "select_model", {"method": "XGB"})  # 不可点选
     assert ModelingSession().observe(observation_json).biz["cursor"]["m"] == "RF"
+
+
+def test_not_in_card_error_lists_only_available_candidates(sessions_root, reg_csv, request):
+    """「未在卡 candidates 声明」的报错清单只取可用面（#275 裁定 1——与 ``face``、点名拒绝同
+    口径）：卡内含当前不可用的 XGB 时，清单里只出现可点选的 RF。"""
+    observation_json, s = _start(sessions_root, reg_csv, methods=("RF", "XGB"))
+    request.getfixturevalue("thin_local")  # 中途切换：瘦装 + local——XGB 不可用
+
+    with pytest.raises(ValueError, match=r"未在卡 candidates 声明（可用候选：\['RF'\]）") as rejected:
+        ModelingSession().apply(observation_json, "select_model", {"method": "SVM"})
+    assert "XGB" not in str(rejected.value)
+
+
+def test_select_model_method_in_card_but_no_longer_declared_reports_true_cause(sessions_root, reg_csv, monkeypatch):
+    """卡内有、但当前不在已声明方法清单（方法模块装载失败被跳过 / 所在插件已卸载）：点名它的
+    报错说真实原因，不冒充「未在卡 candidates 声明」；候选清单照旧只取可用面。"""
+    import mflowy.driver.discover as discover_mod
+
+    observation_json, s = _start(sessions_root, reg_csv, methods=("RF", "XGB"))
+    real = discover_mod._DEFAULT_CATALOG
+
+    class _XGBUnreadable:  # adapter 缝位替身：只让 XGB 读不到条目，其余委托真目录
+        def node(self, key):
+            if key == "model__XGB":
+                raise ImportError("No module named 'inside_xgboost'")
+            return real.node(key)
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _XGBUnreadable())
+    with pytest.raises(ValueError, match="在卡 candidates 内") as rejected:
+        ModelingSession().apply(observation_json, "select_model", {"method": "XGB"})
+    message = str(rejected.value)
+    assert "`XGB`" in message and "可用候选：['RF']" in message and "未在卡" not in message, message
 
 
 def test_run_hpo_returns_delta_reward_and_writes_study(sessions_root, reg_csv):
@@ -374,7 +409,7 @@ def test_final_train_test_delivers_search_time_evidence(sessions_root, reg_csv):
 def test_final_train_test_requires_prior_search(sessions_root, reg_csv):
     """先搜后门店：未搜直训不合法（候选清单带已搜键）。"""
     observation_json, s = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     with pytest.raises(ValueError, match="先搜后店"):
         ModelingSession().apply(observation_json, "final_train_test")
     with pytest.raises(RuntimeError, match="select_model"):
@@ -396,10 +431,10 @@ def test_id_columns_same_data_face(sessions_root, reg_csv, tmp_path):
         card=CARD,
         task="regression",
         id_columns=["row_id"],
-        candidates=[{"family": "RF", "baseline": True}],
+        candidates=[{"method": "RF", "baseline": True}],
         max_steps=8,
     )
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "set_hp", {"n_estimators": 15})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     r = ModelingSession().apply(observation_json, "final_train_test")
@@ -420,7 +455,7 @@ def test_id_columns_same_data_face(sessions_root, reg_csv, tmp_path):
 
 def test_budget_only_counts_compute_actions(sessions_root, reg_csv):
     observation_json, s = _start(sessions_root, reg_csv, max_steps=1)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "set_seed", {"seed": 3})  # 零步费——预算不吃
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     with pytest.raises(RuntimeError, match="预算"):
@@ -435,11 +470,11 @@ def test_terminal_empty_action_face(sessions_root, reg_csv, tmp_path):
     with pytest.raises(RuntimeError, match="终态"):
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     with pytest.raises(RuntimeError, match="终态"):
-        ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+        ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
 
 
 def test_word_list_is_eight_faces(sessions_root, reg_csv):
-    """词表 = 八动作面（done=finish 控制面独立入口）；旧词表词（族名直 apply）退役。"""
+    """词表 = 八动作面（done=finish 控制面独立入口）；旧词表词（方法名直 apply）退役。"""
     observation_json, s = _start(sessions_root, reg_csv)
     with pytest.raises(ValueError, match="词表"):
         ModelingSession().apply(observation_json, "RF", {"n_trials": 1})
@@ -451,7 +486,7 @@ def test_run_hpo_rejects_extra_params(sessions_root, reg_csv):
     """run_hpo 参数面 = n_trials——pin/收窄走配置动作（防第三入口）。计算动作
     拒绝同样吃步（#225 失败吃步）：失败条目进决策日志（r=None、错误入 note）。"""
     observation_json, s = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     with pytest.raises(ValueError, match="set_hp"):
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1, "max_depth": 4})
     rec = _log(sessions_root, observation_json)[-1]
@@ -594,7 +629,7 @@ def test_findings_drive_only_same_combo(sessions_root, cat_csv):
     #84 注记：确定性依赖 run_hpo 的盘上 study sampler 带 seed（`_open_study`）——
     曾走未钉缺省 sampler，θ* 每进程漂移导致本用例非确定性失败。"""
     observation_json, s = _start(sessions_root, cat_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})  # RF|ordinal
     ModelingSession().apply(observation_json, "select_FE", {"node": "onehot_encoder"})
@@ -621,7 +656,7 @@ def test_run_hpo_theta_deterministic_across_studies(sessions_root, cat_csv):
     thetas = []
     for _ in range(2):
         observation_json, s = _start(sessions_root, cat_csv)
-        ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+        ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
         ModelingSession().apply(observation_json, "select_FE", {"node": "ordinal_encoder"})
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
         thetas.append(_state(sessions_root, observation_json)["models"]["RF|ordinal|passthrough"]["best_params"])
@@ -629,18 +664,18 @@ def test_run_hpo_theta_deterministic_across_studies(sessions_root, cat_csv):
 
 
 def test_observe_projection_covers_decision_faces(sessions_root, reg_csv):
-    """观测读时投影 = π 的决策面（原菜单的证据上浮）：开局 = 候选族超参面（动态维可收窄 /
+    """观测读时投影 = π 的决策面（原菜单的证据上浮）：开局 = 候选方法超参面（动态维可收窄 /
     静态常量可 pin）；选模型后 = combo 键；搜索后 = 账本摘要（θ*/u_inner/冻结旗）。
     #226 ③ 计算语义：observe 对真态只读（决策日志/真态工件逐字节不动）、观测派生
     面（observation.json）写盘。"""
-    observation_json, s = _start(sessions_root, reg_csv, fams=("RF", "XGB"))
+    observation_json, s = _start(sessions_root, reg_csv, methods=("RF", "XGB"))
     o = ModelingSession().observe(observation_json)
     _floor_observation(o)
-    assert set(o.biz["face"]) == {"RF", "XGB"}  # 候选族超参面全集（不截断选项）
+    assert set(o.biz["face"]) == {"RF", "XGB"}  # 候选方法超参面全集（不截断选项）
     assert set(o.biz["face"]["RF"]) == {"dynamic", "static"}
     assert o.biz["combo_key"] is None and o.biz["models"] == {}
 
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     assert ModelingSession().observe(observation_json).biz["combo_key"] == _K_RF
 
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
@@ -667,20 +702,29 @@ def test_observe_projection_covers_decision_faces(sessions_root, reg_csv):
 
 
 def test_run_tags_carry_split_identity(sessions_root, reg_csv):
-    """mlflow 拿血缘认证不拿工件：run tag 补划分身份（run_id 引用/session 归属）。"""
+    """mlflow 拿血缘认证不拿工件：run tag 补划分身份（run_id 引用/session 归属）。
+
+    #275 改名契约（BREAKING）：方法标签键 = ``mflowy.method``（旧键 ``mflowy.family`` 不再写），
+    账本条目与观测摘要的方法键 = ``method``。"""
     observation_json, s, _ = _hpo(sessions_root, reg_csv, n_trials=1)
     m = _state(sessions_root, observation_json)
     import mlflow
 
-    tags = mlflow.get_run(m["models"][_K_RF]["oof"]["run_id"]).data.tags
+    entry = m["models"][_K_RF]
+    assert entry["method"] == "RF" and "family" not in entry  # 账本条目键
+    assert ModelingSession().observe(observation_json).biz["models"][_K_RF]["method"] == "RF"  # 观测摘要键
+    tags = mlflow.get_run(entry["oof"]["run_id"]).data.tags
     assert tags["mflowy.split_run_id"] == m["split"]["run_id"]
+    assert tags["mflowy.method"] == "RF" and "mflowy.family" not in tags  # 血缘 tag 键（run_hpo）
     assert (
         tags["mflowy.session_id"] == Path(observation_json).parent.name
     )  # tag 面短名（内部寻址），锚 = 状态文件绝对路径
+    split_tags = mlflow.get_run(m["split"]["run_id"]).data.tags
+    assert split_tags["mflowy.method"] == ""  # 开局血缘 tag 同键（非模型步 run：方法留空）
 
 
 # ── B2 分类会话回归钉（#72）：run_hpo 的 OOF proba 路径（sklearn encode=True 传
-#    标签编码 ndarray y）五族必经——此前会话测试全 task="regression" 漏网 ──────────
+#    标签编码 ndarray y）五个内置方法必经——此前会话测试全 task="regression" 漏网 ──────────
 
 
 @pytest.fixture
@@ -703,7 +747,7 @@ def cls_csv(tmp_path) -> str:
     return str(p)
 
 
-def _cls_hpo(root, csv, family: str):
+def _cls_hpo(root, csv, method: str):
     """最短分类合法链：start(classification) → select_model → run_hpo。"""
     observation_json, s = ModelingSession().load_or_start(
         file_path=csv,
@@ -712,17 +756,17 @@ def _cls_hpo(root, csv, family: str):
         task="classification",
         metric="f1",
         max_steps=8,
-        candidates=[{"family": f, "baseline": f == family} for f in ("RF", "XGB", "LGBM", "CAT")],
+        candidates=[{"method": f, "baseline": f == method} for f in ("RF", "XGB", "LGBM", "CAT")],
     )
-    ModelingSession().apply(observation_json, "select_model", {"family": family})
+    ModelingSession().apply(observation_json, "select_model", {"method": method})
     return observation_json, s, ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
 
 
-@pytest.mark.parametrize("family", ["RF", "XGB", "LGBM", "CAT"])
-def test_classification_run_hpo_all_families(sessions_root, cls_csv, family):
-    """分类会话 run_hpo 族面回归：搜索 + OOF（含 proba encode 路径）全绿，产物落 run。"""
-    observation_json, s, r = _cls_hpo(sessions_root, cls_csv, family)
-    key = f"{family}|passthrough|passthrough"
+@pytest.mark.parametrize("method", ["RF", "XGB", "LGBM", "CAT"])
+def test_classification_run_hpo_all_methods(sessions_root, cls_csv, method):
+    """分类会话 run_hpo 方法面回归：搜索 + OOF（含 proba encode 路径）全绿，产物落 run。"""
+    observation_json, s, r = _cls_hpo(sessions_root, cls_csv, method)
+    key = f"{method}|passthrough|passthrough"
     m = _state(sessions_root, observation_json)
     entry = m["models"][key]
     assert entry["u_inner"] is not None and entry["oof"]["run_id"]
@@ -743,9 +787,9 @@ def test_classification_run_hpo_mlp(sessions_root, cls_csv):
         task="classification",
         metric="f1",
         max_steps=8,
-        candidates=[{"family": "MLP", "baseline": True}],
+        candidates=[{"method": "MLP", "baseline": True}],
     )
-    ModelingSession().apply(observation_json, "select_model", {"family": "MLP"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "MLP"})
     ModelingSession().apply(observation_json, "set_hp", {"max_epochs": 2, "batch_size": 16, "hidden_dims": [8]})
     r = ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 1})
     m = _state(sessions_root, observation_json)
@@ -779,8 +823,8 @@ def test_rollback_after_rerun_preserves_deliverables(sessions_root, reg_csv, tmp
     """
     from mflowy.utils.file import sha256_of
 
-    observation_json, s = _start(sessions_root, reg_csv, fams=("RF", "XGB"))
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    observation_json, s = _start(sessions_root, reg_csv, methods=("RF", "XGB"))
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
     ModelingSession().apply(observation_json, "final_train_test")  # RF 冻结 + loader/plan 落盘
     loader_file = Path(observation_json).parent / f"loader_{_K_RF.replace('|', '__')}_v1.pkl"
@@ -789,7 +833,7 @@ def test_rollback_after_rerun_preserves_deliverables(sessions_root, reg_csv, tmp
     assert plan_file.exists()
 
     ModelingSession().rollback(observation_json)  # 光标回退（账本/冻结面不动——盘上 append-only）
-    ModelingSession().apply(observation_json, "select_model", {"family": "XGB"})  # 重跑另一 combo
+    ModelingSession().apply(observation_json, "select_model", {"method": "XGB"})  # 重跑另一 combo
     ModelingSession().apply(observation_json, "set_hp", {"n_estimators": 15})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
     ModelingSession().apply(observation_json, "final_train_test")

@@ -216,6 +216,14 @@ _Avoid_: 菜单/候选生成（#113 退役——菜单是不完整过滤器，�
 
 ### 预测模型训练子系统（Model）
 
+**建模方法（method）**:
+model 域对候选模型的统一称谓：内置方法 + 第三方在节点上声明 design_hint 的模型节点。
+运行期方法清单 = `registry.modeling_methods()`（只含当前环境可用的
+已声明方法，#271）。会话面只出可用（#275）：候选条目键、`select_model` 的参数名、账本键
+（method, FE 组合）与 mlflow 标签 `mflowy.method` 同用此名；点名当前环境不可用的方法即
+被拒并报原生原因，观测面 `face` 不列不可用方法。
+_Avoid_: 族 / family（本子系统的退役别名，#275 BREAKING——持久化键已改名，改名前落的会话目录不可续局；「cv 族」等 namespace 分组义的「族」不在此列）
+
 **协议卡（CVCard）**:
 建模 POMDP 的冻结输入：建模域对局规则（task/metric/CV/预算/约束，
 model-prior-survey 问卷编译、JSON 交棒 modeling 开局）+ 建模域先验面（#169/#170——external_baseline 结构化对标
@@ -232,9 +240,9 @@ _Avoid_: ExperimentCard、ModelBrief、ModelingCard（协议卡禁用别名）�
 model 域对建模方法的结构相容声明：节点经 `@node(namespace="model", extra={"design_hint": {...}})`
 自带的附带说明（extra 的 model 域内容），恰好三键平铺——`cat_support`（原生类别支持 /
 需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`。纯机器面先验，作为 agent 所
-设计模型的验证门的判据（会话 FE 守卫读它裁决）；同时是「是不是建模方法」的身份键——带它
-的 model 词表节点进族目录，未声明 = 对会话不可见。经 `get-node-info` 对可用节点下发；
-声明义务与准入校验见 [model 包 README](packages/builtin_plugins/model/README.md)。
+设计模型的验证门的判据（会话 FE 守卫读它裁决——门只放行或拒绝，不代装配）；同时是「是不是
+建模方法」的身份键——带它的 model 词表节点进方法清单，未声明 = 对会话不可见。经
+`get-node-info` 对可用节点下发；声明义务与准入校验见 [model 包 README](packages/builtin_plugins/model/README.md)。
 _Avoid_: structure / mdp_family（旧称——随节点函数上的属性尾巴退役）；把它当给 π 的建议或可选项（名称带 hint，实际是机器面的裁决依据，不是提示语）
 
 **平台实验（platform experiment）**:

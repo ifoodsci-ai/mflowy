@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 会话面只出可用——开局与 face、拒绝不可用候选、baseline 透传、自动装配改拒绝；family 改名 method（#275，refactor·BREAKING 随 0.2.0 门禁）
+
+伞票 #261 的最后一张子票，四条用户裁定。
+
+- **会话面只出可用建模方法**（承接 #271）：观测面 `face` 只含当前环境可用的候选方法
+  （条目形状不变）；`select_model` 点名卡内已声明、但当前不可用的方法即被拒并报原生
+  原因——`候选 'XGB' 当前环境不可用：No module named 'xgboost'（可用候选：[…]）`，与
+  开局准入同口径（文案单源 `registry.unavailable_refusal`）；「未在卡 candidates 声明」的
+  拒绝同样只列可用面（文案单源）；卡内有、但当前不在已声明方法清单的（方法模块装载失败 /
+  所在插件已卸载）另有文案，不冒充「未在卡声明」。开局可用、会话中途才不可用的方法：已在光标上时结构
+  声明照读得到（FE 守卫照常裁决），`run_hpo` 渲染的 plan 在编译期被拒（`NodeUnavailable`，
+  #273 口径不变）
+- **BREAKING（行为面）：baseline 是 agent 自填的透传标记**——机器不指派、不校验。开局
+  缺省候选的 `baseline` 全为 false（此前排序首个为 true）；「baseline 恰一」校验删除
+  （零个 / 多个都合法）；自填值原样进 `o.prior.candidates`，机器不消费——值须为 bool，
+  非 bool 即拒、不改型（`bool("false")` 是 True：静默改型会把 agent 自标的参照候选翻转）
+- **BREAKING（行为面）：`run_hpo` 的结构门只放行或拒绝——自动装配退役**。需编码的方法
+  （design_hint `cat_support=encode`）× 数据含类别列 × 光标类别槽为空时，此前机器悄悄把
+  光标 `F.cat` 改成 `ordinal` 再跑；现在拒绝 `run_hpo`，报错带触发它的那条先验与修法
+  （先 `select_FE` 设类别槽，如 `ordinal_encoder`），光标不被改写（计算动作拒绝同样
+  吃步）。`select_FE` 的两条冗余守卫不变
+- **CI 瘦装门补会话面断言**：local 下 `modeling_methods()` 只剩 RF、缺省候选即 `RF` 且
+  不指派 baseline、点名 XGB 开局被拒并报原生原因；mock provider 下五个内置方法全含
+- **BREAKING：`family` 全链路改名 `method`**（动作名 `select_model` 不变）：
+  - `select_model` 的参数名 `family` → `method`（传 `family` 即被当多余参数拒绝）
+  - 候选条目键 `family` → `method`：`candidates=[{method, baseline, space_hints, seed}]`
+    （键面是封闭集 `protocol.CANDIDATE_KEYS`）；仍带旧键的开局入参被拒并指明改名
+  - **候选条目的未知键 fail-loud**（此前静默丢弃）：键面之外的多余键、非对象条目都在开局
+    被拒并列出可用键——`baseline` 是 agent 自填的透传标记，键名打错不再悄悄丢标记
+  - 持久化键：账本条目 `models[键]["method"]`、决策日志里 `select_model` 的参数
+    `{"method": …}`、mlflow 标签 `mflowy.method`（原 `mflowy.family`——仅会话自写，前端 /
+    服务端 / bo 不读）；观测摘要 `biz.models` / `biz.board` 与 `modeling_report_skeleton`
+    板面行同键
+  - Python 标识符：`registry.family_face` → `method_face`、`family_meta` → `method_meta`、
+    `family_space_dims` → `method_space_dims`、`family_param_defaults` →
+    `method_param_defaults`（`_admit_method` / `_method_params` 等私有名同改）；方法节点
+    search 行为返回的搜索证据键 `family` → `method`
+  - **旧形状会话目录不可续局（不做迁移）**：改名前落的会话目录（候选 / 账本条目带
+    `family` 键）续局读盘即被拒——「#275 之前的旧会话目录…请弃置重开」，覆盖加载 /
+    observe / apply / rollback / finish / 报告素材，不再撞裸 `KeyError`；`modeling_abandon`
+    照常可用（弃置入口）
+  - 该概念的中文「族」统一为「方法」：族目录 → 方法清单、候选族 → 候选方法、族节点 →
+    方法节点、族签名 → 方法签名、五族 → 五个内置方法。`CONTEXT.md` 登记「建模方法
+    （method）」词条，族 / family 标为该子系统退役别名。不受影响：BO 基准的函数族、
+    matplotlib `font.family`、「cv 族 / 能力族」等 namespace 分组义的「族」、
+    `external_baseline`（另一个概念）
+- 文档同频：model README（「方法清单声明义务」节、会话面只出可用、结构门不代装配）；
+  modeling / model-prior-survey / model-research-review 三 skill（`select_model{method}`、
+  baseline 自定不校验、run_hpo 前自配 FE）；`modeling_load_or_start` / `modeling_apply` /
+  `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。#263
+  （全命令 e2e 矩阵与 `examples/iris/e2e/*`）不在本分支，其键名适配随两条线汇合时带上
+
 ### 族目录清偿注册表绕行——清单经 get_node 解析、只含可用方法（#271，chore·BREAKING）
 
 `registry.families()` 自出生起直接 `namespace_nodes("model")` + `ep.load()`，绕过注册表
@@ -18,7 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **成为债务**：#126（`fca52b70`）注册表出生时消费方清单没看见它；#140（`620d32e6`、
   `2b0c878c`）把「发现表键 = 注册表键」立成硬门，复审补了 `list_nodes`；
   #141（`af8d67bb`）验收点名它却只迁了 `family_face`。
-
 - **清单改名并走正规解析**：`families()` → `registry.modeling_methods()`——枚举与
   解析全经目录唯一 adapter（`list_all()` 取名、逐个 `get_node` 三步解析），坏声明
   （`DeclarationMismatch`）照常上抛；读不到声明（import 失败）维持跳过 + warning；
@@ -48,10 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 伞票 #261 的债务·声明面。
 
-- **`@node(extra=...)` 与 `Node.extra`**：节点自带的结构化说明——值须 JSON 可编码
-  （不合规在 `node()` 调用时刻即拒；已冻结的只读映射形态同样重新过闸，非映射入参——
+- **`@node(extra=...)` 与 `Node.extra`**：节点自带的结构化说明——值须严格 JSON 可编码
+  （键须为 str、不含 NaN / Infinity：非 str 键经 JSON 往返会撞键静默覆盖，NaN 会写出非法
+  JSON；不合规在 `node()` 调用时刻即拒；已冻结的只读映射形态同样重新过闸，非映射入参——
   包括 `0` / `""` 这类假值——一律拒绝，不当成空），装饰期深拷贝后冻结为顶层只读映射
-  （嵌套值是纯 JSON 数据，按约定不可写），缺省空；装饰器层面拼错参数名照常 TypeError
+  （嵌套值是纯 JSON 数据；`get_node_info` 下发深拷贝，调用方与注册表条目零共享），缺省空；装饰器层面拼错参数名照常 TypeError
   （不设 `**kwargs` 兜底）。`get-node-info` 对可用节点下发 `extra`（仅节点声明了的时候
   在场），driver 对内容零域感知
 - **BREAKING：`.mdp_family` 退役（第三方族声明的形状变了）**：族节点函数上的属性尾巴
@@ -75,7 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   按 node_key 查注册表兜底签名缺省，hyper 只由 `fixed` 与调用方的 `overrides` 组成
   （导入族节点模块不再触碰注册表）；`skip` 的名字不进 estimator 参数面——出现在 `fixed`
   或 `overrides` 即 raise。`family_param_defaults` 与 `MACHINERY_SKIP` 保留
-  （`registry.family_face` 在用）
+  （名称随后被 #275 改掉：`method_param_defaults` / `registry.method_face`）
 - 契约测试：五个族节点体传给 machinery 闭包的关键字参数覆盖签名全部 Annotated 超参
   （静态 AST 检查——扣除管道参数与该族 `skip`）；导入族节点模块不查注册表（节点解析
   缝位换成断言后 reload 仍成功）；design_hint 准入矩阵；第三方节点声明 design_hint 即进
@@ -113,8 +165,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   在、`available=false`、`reason` 原生（`No module named 'torch'` / `'shap'`）；`shap` 边与
   explanation / load 的 `expect` 渲染串由 `Explanation` 变为 `ShapExplanation`。各节点
   `param_schema` 逐字节不变
-- **族目录**：瘦装下 `registry.families()` 不再因 import 失败跳过 MLP（五族齐）——候选能否
-  执行归节点可用性（编译期拒绝）；会话面「只出可用」另归 #275
+- **方法清单**（#271 起即 `registry.modeling_methods()`，只含当前环境可用的）：瘦装下 MLP
+  不再因 import 失败而读不到声明——能否执行归节点可用性（local 缺 torch 即不进清单、
+  引用即编译期拒绝）；会话面「只出可用」另归 #275
+- **`make test` 本地护栏**：`test_lazy_heavy_imports` 的瘦装模拟（子进程 + meta_path
+  拦截 [local] 六库）扩到全部内置 entry point——哪个节点模块新增模块级重栈导入，完全体
+  环境当场红，不必等 CI 瘦装门（伞票的起因正是「本地没有靶子」）
 - **CI 瘦装门**：local 断言扩到 MLP 与三个 SHAP 节点的回调形状，并断言全词表无
   `upstream=null`；mock provider 态对四个节点对称断言
 - 文档：`log_shap_explanation` 中间件 docstring 改述为事实（文件里并无「缺 extra 跳过 +
@@ -150,8 +206,8 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
   消失，同 driver 词表枚举 / model 方法清单的降级姿势）。可用性回调自身抛出的异常（含
   导入类）原样上抛，不被动作面过滤吞掉（#261 裁定 2）。此前是纯元数据投影，不判可用性
 - `apply` 预检遇不可用节点在吃步之前拒绝（`NodeUnavailable`，#269 已落地）
-- data README「π 可见面 = clean 词表全集」与 data-clean skill 同步改述
-
+- data README「π 可见面 = clean 词表全集」与 data-clean skill 同步改述（CONTEXT.md、driver
+  README、`routing.py`、`_atom.py` 的同句一并改述）
 
 ### 节点可用性机制——@node available_callback（#269，feat·BREAKING 随 0.2.0 门禁）
 
@@ -159,7 +215,8 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 （#217 靠「五族模块统一 import shap」，#218 惰性化把它移走，CI thin job 自此一直红）。
 
 - **可用性声明面**：`@node(available_callback=...)`——无参 callable，返回 `None` 表示可用，
-  `str`/`Exception` 为不可用原因（原样透传，不包装）；`Node.available` 恒为可调用；回调
+  `str`/`Exception` 为不可用原因（原样透传，不包装）；`Node.available` 恒为可调用（只有
+  `None` 表示未声明——假值可调用照常生效，不按真值判）；回调
   自身抛出的异常原样上抛（含导入类：解析点在异常实例上打来源标记，词表枚举 / 方法清单 /
   `get-node-info` / data 动作面的「import 失败 → 降级」分支据此放行——回调的报错不被吞成
   「读不到条目」或「不可用」）。装饰期不求值、注册不因不可用而跳过
@@ -172,11 +229,14 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 - **词表如实标注**：`list-nodes` 条目恒带 `available`，不可用带 `reason`（仅不可用时在场）
   ——回调节点保留 bindings，import 失败条目 `upstream=null`；`get-node-info` 对不可用节点
   只回身份、`available=false` 与原生原因，不出 schema。两个分支统一，不再拼装安装句
-  （`requires` 标注照旧说该装哪个 extra）
+  （`requires` 标注照旧说该装哪个 extra）；原因只走结构化条目这一条通道，不另记 warning
 - **回调工厂**：`extras.check_model_runtime_available(*modules)`——可用 = 依赖就绪，或执行
-  模式不是 local；判定 provider 优先；`find_spec` 探测不加载库；XGB/LGBM/CAT 挂载
-- **CI 瘦装门**：改为两态断言——local 下三族 `available=false`、引用它们的 YAML 编译被拒；
-  mock provider 下同三族可用、同一份 YAML 可编译
+  模式不是 local；判定 provider 优先；`find_spec` 探测不加载库（探测缝位
+  `extras._find_spec`——测试模拟缺库只换它，不动 stdlib 全局）；执行模式判不了（坏值 /
+  坏 spec；#268 的 settings.json 在盘但读不了、HOME 空串）同样作为节点不可用的原生原因
+  返回，词表查询不因它崩掉；XGB/LGBM/CAT 挂载
+- **CI 瘦装门**：改为两态断言——local 下三个树方法 `available=false`、引用它们的 YAML
+  编译被拒；mock provider 下同三个树方法可用、同一份 YAML 可编译
 - `@edge` 零改动
 
 ### BREAKING：settings.json 跨进程租约文件锁 + 读侧 fail-loud——锁层·原子写·用户目录三处单源收敛（#268）

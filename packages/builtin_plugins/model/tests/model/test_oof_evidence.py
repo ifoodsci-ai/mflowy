@@ -140,7 +140,7 @@ class TestOofSurfaceInPipeline:
         tags = mlflow.get_run(run_id).data.tags
         half_width = json.loads(tags[OOF_HALF_WIDTH_TAG])
         assert set(half_width) == {"target"} and half_width["target"] > 0  # 回归半宽 tag
-        assert evidence["family"] == "RF"  # 搜索证据面不因产面移动改变
+        assert evidence["method"] == "RF"  # 搜索证据面不因产面移动改变
 
     def test_classification_search_run_carries_oof_figures(self):
         """分类 search run：confusion/roc/pr/calibration 图族 + proba 证据列。"""
