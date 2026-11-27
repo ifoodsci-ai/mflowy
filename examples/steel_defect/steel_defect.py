@@ -6,7 +6,7 @@
 点蚀密度、划痕长度显著上升，随轧制温度/轧制力偏高上升，夜班工艺控制略差。
 表干净无缺失（脏表角色由 soft_sensor 承担）。``plate_id`` 为板件标识
 （示例 YAML 经 ``id_columns`` 结构性剔除）。确定性种子 1969（可复现）。
-供 ``make e2e-bench`` steel_defect 不平衡分类链与示例复现。
+供示例复现（同目录 YAML）。
 """
 
 import numpy as np

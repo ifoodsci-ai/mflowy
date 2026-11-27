@@ -1,5 +1,5 @@
 """基准任务生成器契约（#74 决议）：examples/<task>/<task>.py 的 load() 可独立导入，
-schema 与缺失/相关结构复刻钉住——e2e-bench 数据面的单一来源。
+schema 与缺失/相关结构复刻钉住——示例 YAML 与 e2e 测试数据面的单一来源。
 """
 
 import pytest

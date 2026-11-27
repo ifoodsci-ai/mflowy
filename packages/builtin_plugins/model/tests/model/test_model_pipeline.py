@@ -72,7 +72,7 @@ class TestModelPipelineContract:
         assert len(pred) == 2
         # 值级下限（#224 P3）：y=f1*3+1 确定性——5 树 RF 样本内实测偏 15%（叶平均
         # 不可精确插值），rtol=0.25 钉「非垃圾尺度」（常数/零/错列均出界）；
-        # 质量地板归 e2e-bench，此处不越位
+        # 质量下限不在此处（防越位）
         np.testing.assert_allclose(pred, [4.0, 7.0], rtol=0.25)
 
     def test_input_column_alignment(self, trained_pipe):

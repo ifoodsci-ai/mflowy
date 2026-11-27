@@ -335,6 +335,24 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
   工具 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；`_e2e_cli.py` 五段断言迁
   `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`
 
+### 系统 e2e 设计（#232）——旧物清理（#265，chore）
+
+新覆盖（#263 全工具矩阵、#264 全流程链）落地之后，旧 e2e 入口退役、不迁移（用户裁定
+2026-11-25：不以旧 bench 为参照设计 `e2e_mock` / `e2e`）。
+
+- **脚本删除**：`scripts/_e2e_bench.py`（六条 DAG 链 + 分类会话链 + 应用面）/
+  `scripts/_e2e_cli.py`（断言已迁 `e2e_mock`）/ `scripts/_e2e_remote_tools.py`（断言面已改写
+  为 app 包 remote 模块的 `e2e` 用例）/ `scripts/_e2e_payload.py`（消费方只有 `e2e-info`
+  与 `_e2e_bench`，随之退役）
+- **Makefile 旧目标删除**：`e2e-bench` / `e2e-info` / `e2e-statistic` / `e2e-cli`，以及只
+  服务 `e2e-statistic` 的追踪隔离变量 `E2E_TRACKING`；`make e2e` 的新定义不受影响
+- **六条 DAG 链的指标下限门随之消失**——未裁定另立基准门；`make bo-bench`（BO 推荐
+  质量门）与 `make e2e-remote`（平台契约回归）不动
+- **引用面清账**：examples 生成器 docstring 的「供 `make e2e-bench`」句、测试注释、
+  bo-bench 的「仿 e2e-bench 纪律」说法
+- **回潮守卫** `tests/test_retired_e2e_artifacts.py`：退役目标、脚本、引用面三处不得
+  再现（引用面扫全部受控文本件；CHANGELOG 追加式历史豁免）
+
 ### 债清理批次二（#254/#255/#257/#258）
 
 - **镜像测试补齐×4（#254）**：numerical_binner / log_prediction / hash_encoder /

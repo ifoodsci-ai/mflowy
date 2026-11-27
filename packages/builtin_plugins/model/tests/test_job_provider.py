@@ -253,7 +253,7 @@ def test_multi_model_isolation_and_node_inherit_zero_copy(tmp_path, monkeypatch)
                 ]
             )
 
-        # diabetes 形状四个方法（e2e-bench THRESHOLDS 同面）：各自 n_trials=1
+        # diabetes 形状四个方法：各自 n_trials=1
         rf = {"model__RF": {"name": "搜索RF", "params": {"n_trials": 1}}}
         xgb = {"model__XGB": {"name": "搜索XGB", "params": {"n_estimators": 20, "n_trials": 1}}}
         cat = {"model__CAT": {"name": "搜索CAT", "params": {"n_trials": 1}}}
