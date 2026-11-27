@@ -56,8 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 文档同频：model README（「方法清单声明义务」节、会话面只出可用、结构门不代装配）；
   modeling / model-prior-survey / model-research-review 三 skill（`select_model{method}`、
   baseline 自定不校验、run_hpo 前自配 FE）；`modeling_load_or_start` / `modeling_apply` /
-  `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。#263
-  （全命令 e2e 矩阵与 `examples/iris/e2e/*`）不在本分支，其键名适配随两条线汇合时带上
+  `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。系统 e2e 线
+  （#232：#263 全工具矩阵用例与 `examples/*/e2e/*.json` 单源件）的键名随本改名同步
 
 ### 系统 e2e 设计（#232）——三子系统全流程链（#264）
 

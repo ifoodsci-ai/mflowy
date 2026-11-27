@@ -110,9 +110,10 @@ def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
     名字取 ``list_all()``、逐个经 ``get_node`` 三步解析（#271——目录唯一 adapter 是
     枚举与解析的唯一姿势）：坏声明（``DeclarationMismatch``——未装饰 / 错 namespace /
     别名键）照常上抛；读不到条目（``get_node`` 抛 ``ImportError``）跳过 + warning
-    （红线 5），其余方法照常；可用性回调自身抛出的异常（含导入类）原样上抛——方法
-    不会无声地从两张清单同时消失（#261 裁定 2）。准入校验对读得到的声明一律生效——可用与否只决定落哪
-    一面，坏声明不因暂不可用而潜伏。
+    （红线 5），其余方法照常——内置方法缺依赖不走这条（模块级零重栈导入 + 可用性回调，
+    #261/#270：落 unavailable 一面），读不到条目只剩第三方插件会触达；可用性回调自身
+    抛出的异常（含导入类）原样上抛——方法不会无声地从两张清单同时消失（#261 裁定 2）。
+    准入校验对读得到的声明一律生效——可用与否只决定落哪一面，坏声明不因暂不可用而潜伏。
 
     返回 ``(可用 {方法名: 校验后的 design_hint}, 不可用 {方法名: 原生原因})``。
     """
@@ -127,7 +128,7 @@ def _resolve_methods() -> tuple[dict[str, dict], dict[str, str]]:
             resolved = get_node(key)
         except CatalogMiss:
             raise  # 枚举中段目录 miss（如 TOCTOU）fail-loud 透传——miss 不是「坏节点降级」
-        except ImportError as e:  # 缺 extra 优雅降级（M6/#49，同 module.py 富化降级姿势）：跳过 + warning（带条目路径），其余方法照常——无 torch 环境开得了 RF 会话
+        except ImportError as e:  # 读不到条目（import 失败）的优雅降级（红线 5，同 module.py 富化降级姿势）：跳过 + warning（带条目路径），其余方法照常
             if raised_by_available_callback(e):
                 raise  # 回调自身的报错原样上抛（#261 裁定 2）——方法不会无声地从两张清单同时消失
             ep = entry(key)  # 元数据视图（零 import）：条目路径随 warning 出账
@@ -153,7 +154,7 @@ def modeling_methods() -> dict[str, dict]:
     条目 = 平铺的 design_hint（``cat_support`` / ``scaling_need`` / ``min_samples``——
     机器面验证门的判据），**不复制签名搜索空间**（防第二真源漂移；空间单一真源 =
     节点签名）。坏声明在聚合期 raise（``_admit_method``——带声明义务指引）；读不到
-    条目的方法装载降级跳过（M6/#49）。
+    条目的方法装载降级跳过（import 失败——红线 5；内置方法缺依赖不走这条，见 ``_resolve_methods``）。
     """
     return _resolve_methods()[0]
 

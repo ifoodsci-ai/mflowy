@@ -217,8 +217,10 @@ def test_unavailable_declared_method_is_listed_with_its_reason(monkeypatch):
 
 
 def test_import_failure_skips_method_with_warning(monkeypatch, caplog):
-    """缺依赖优雅降级（红线 5）：``get_node`` 抛 ``ImportError``（读不到声明）→ 该方法
-    跳过 + warning（带条目路径），其余方法照常——无 torch 环境开得了 RF 会话。"""
+    """读不到条目的优雅降级（红线 5）：``get_node`` 抛 ``ImportError``（读不到声明）→ 该方法
+    跳过 + warning（带条目路径），其余方法照常。内置方法缺依赖不走这条——模块级零重栈
+    导入 + 可用性回调，落 unavailable 一面（#261/#270，见
+    ``test_unavailable_declared_method_is_listed_with_its_reason``）。"""
     _inject(
         monkeypatch,
         TREG_BROKEN=EntryPoint("model.TREG_BROKEN", "no_such_module_for_registry_test:fn", "mflowy.builtin_plugins"),
