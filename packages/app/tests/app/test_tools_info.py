@@ -276,18 +276,33 @@ def test_get_node_info_available_carries_flag_and_no_reason():
 
 def test_get_node_info_propagates_callback_raised_import_error(monkeypatch):
     """#261 裁定 2：可用性回调自身抛出的异常原样上抛——不被「import 失败 → 不可用形状」的分支
-    冒充成节点不可用（XGB 带 requires 标注，正是会走该分支的情形）。只换这一个节点的回调。"""
-    from mflowy.driver.discover import get_node
+    冒充成节点不可用。
+
+    替身 = 用公开装饰器声明的、回调有缺陷的节点，经 adapter 缝位（``_DEFAULT_CATALOG``）接入：
+    节点解析全部委托真目录（暖命中 + 解析点打来源标记，与生产同路）；条目元数据对它回真 XGB
+    的 entry point——带 requires 标注，正是会走该降级分支的情形（无标注的导入失败本就维持原报错）。"""
+    import mflowy.driver.discover as discover_mod
+    from mflowy.driver.node import node
 
     boom = ModuleNotFoundError("No module named 'inside_callback'", name="inside_callback")
 
     def _raise():
         raise boom
 
-    monkeypatch.setattr(get_node("model__XGB").node, "_available", _raise)
+    @node(namespace="model", available_callback=_raise)
+    def _app_callback_defect(payload, **_):
+        """回调有缺陷的节点替身。"""
+
+    real = discover_mod._DEFAULT_CATALOG
+
+    class _DefectiveWithRequires(_CatalogStandIn):
+        def entry(self, key):
+            return real.entry("model__XGB") if key == "model___app_callback_defect" else real.entry(key)
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _DefectiveWithRequires(real, lambda key: real.node(key)))
     monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")  # 不读真实 settings.json
     with pytest.raises(ModuleNotFoundError) as ei:
-        get_node_info("model", "XGB")
+        get_node_info("model", "_app_callback_defect")
     assert ei.value is boom
 
 

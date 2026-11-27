@@ -210,16 +210,28 @@ def _with_unreadable_clean_nodes(monkeypatch, unreadable: dict[str, ImportError]
 
 def test_o_actions_callback_defect_propagates_not_filtered(sessions_root, dirty_csv, monkeypatch):
     """#261 裁定 2：可用性回调自身抛出的异常（含导入类）原样上抛，不被动作面过滤吞成
-    「不在 o.actions」——那是插件 bug，不冒充「不可用」或「读不到条目」。只换 fill_median
-    这一个节点的回调，解析走真目录。"""
+    「不在 o.actions」——那是插件 bug，不冒充「不可用」或「读不到条目」。
+
+    替身 = 用公开装饰器声明的、回调有缺陷的 clean 节点：动作面按 entry point 表取节点名，所以它
+    顶替 ``clean__fill_median`` 这一个注册表条目（monkeypatch 用例后还原真条目），其余节点照常；
+    解析走真目录——暖命中 + 解析点打来源标记，与生产同路（不动 driver 私有类的私有槽）。"""
     from mflowy.driver.discover import get_node
+    from mflowy.driver.node import NODE_REGISTRY, node
+
+    get_node("clean__fill_median")  # priming：真节点的模块加载与装饰先于替身（注册表条目随后才在）
 
     boom = ImportError("No module named 'inside_callback'")
 
     def _raise():
         raise boom
 
-    monkeypatch.setattr(get_node("clean__fill_median").node, "_available", _raise)
+    monkeypatch.setitem(NODE_REGISTRY, "clean__fill_median", NODE_REGISTRY["clean__fill_median"])
+
+    @node(namespace="clean", available_callback=_raise)
+    def fill_median(df, cols):
+        """回调有缺陷的节点替身（只解析、不执行）。"""
+        raise AssertionError("回调有缺陷的节点不应被执行")
+
     with pytest.raises(ImportError) as ei:
         CleaningSession().load_or_start(file_path=dirty_csv, prior={"target": "target", "id_columns": ["sid"]})
     assert ei.value is boom
