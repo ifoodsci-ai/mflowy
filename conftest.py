@@ -7,8 +7,10 @@
 - _reset_mlflow_global_state：mlflow 全局态的用例间隔离（autouse）
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
-- CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli
-  调用骨架 + 平台绑定用例的 deselect 钩子
+- CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli 调用骨架、
+  真跑台工厂、单源件读取件
+  + 平台绑定用例的 deselect 钩子。两套调用骨架都把开发机 shell 的 MFLOWY_* / MLFLOW_* 环境挡在
+  外（测试与生产隔离：平台地址、执行模式、插件注入不进被测入口；遥测恒 off）
 """
 
 from __future__ import annotations
@@ -306,7 +308,16 @@ def cli_main(monkeypatch, capsys) -> Callable[..., CliResult]:
     """进程内 CLI 入口（``e2e_mock`` 骨架）：``cli_main("tool", "--flag", …)`` → CliResult。
 
     遥测压成 off：非 TTY 场景缺省默认开，测试绝不触网。``SystemExit`` 的码即退出码
-    （0 成功 / 1 运行期 / 2 用法与参数校验——runner 单源契约）。"""
+    （0 成功 / 1 运行期 / 2 用法与参数校验——runner 单源契约）。
+
+    测试与生产隔离：开发机 shell 的 ``MFLOWY_*`` / ``MLFLOW_*``（平台地址、执行模式、插件
+    注入……）不下发给被测入口——只留 autouse 钉的按例追踪库（in-process 与子进程同一座）。"""
+    tracking = os.environ.get("MLFLOW_TRACKING_URI")  # autouse 已先于本夹具钉好
+    for key in list(os.environ):
+        if key.startswith(("MFLOWY_", "MLFLOW_")):
+            monkeypatch.delenv(key)
+    if tracking is not None:
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", tracking)
     monkeypatch.setenv("MFLOWY_TELEMETRY", "off")
 
     def _run(*argv: str) -> CliResult:
@@ -359,17 +370,18 @@ def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
 
     隔离缺省（真跑用例不碰机器级状态）：遥测 off；``MFLOWY_TASK_DIR`` 与 cwd 钉给定根
     （工件锚不落仓库）；HOME 隔离——``~/.mflowy`` 的 settings / credentials 不可见
-    （默认追踪库自 #268 起随任务目录落位，不再在 ``~/.mflowy``）；shell 里钉住的执行模式
-    （env ``MFLOWY_JOB_PROVIDER``，解析序最高）不继承——两条路都会把开发者机器上的 remote
-    设置变成真跑用例的平台提交。
-    ``**env`` 叠加上下文变量（模块级台须自备追踪库：autouse 的按例 tmp sqlite 不跨例）。"""
+    （默认追踪库自 #268 起随任务目录落位，不再在 ``~/.mflowy``）；追踪库随台自备
+    （``<根>/mlflow.db``）——模块级台构造时继承到的 autouse 按例 tmp sqlite 是恰在跑的
+    那个用例的私有库，跨例读它是侥幸。测试与生产隔离：开发机 shell 的 ``MFLOWY_*`` /
+    ``MLFLOW_*``（平台地址、执行模式、插件注入、追踪库……）一律不继承——否则 shell 里的
+    remote 设置会变成真跑用例的平台提交。``**env`` 叠加上下文变量（同名覆盖缺省）。"""
     mpl = tmp_path_factory.getbasetemp() / "mplconfig"  # 会话级共享：matplotlib 字体缓存只建一次
     mpl.mkdir(exist_ok=True)
 
     def _make(root: Path, **env: str) -> MflowyCli:
         home = root / "home"
         home.mkdir(parents=True, exist_ok=True)
-        inherited = {k: v for k, v in os.environ.items() if k != "MFLOWY_JOB_PROVIDER"}
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith(("MFLOWY_", "MLFLOW_"))}
         return MflowyCli(
             {
                 **inherited,
@@ -377,6 +389,7 @@ def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
                 "MPLCONFIGDIR": str(mpl),
                 "MFLOWY_TELEMETRY": "off",
                 "MFLOWY_TASK_DIR": str(root),
+                "MLFLOW_TRACKING_URI": f"sqlite:///{root / 'mlflow.db'}",
                 **env,
             },
             root,
@@ -388,7 +401,7 @@ def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
 @pytest.fixture
 def mflowy_cli(tmp_path, mflowy_cli_factory) -> MflowyCli:
     """真 ``mflowy`` 子进程（``e2e`` 骨架）：``mflowy_cli("tool", "--flags", …)`` → CompletedProcess。
-    根 = 本例 tmp；追踪库沿 autouse 的 tmp sqlite（env 继承）。隔离缺省见工厂。"""
+    根 = 本例 tmp；追踪库 = ``<根>/mlflow.db``，与 autouse 给 in-process 面钉的是同一座。隔离缺省见工厂。"""
     return mflowy_cli_factory(tmp_path)
 
 

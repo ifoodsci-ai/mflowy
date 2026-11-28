@@ -45,7 +45,7 @@ def chain(
     generator = example_generator("soft_sensor")
     root = tmp_path_factory.mktemp("full_flow")
     return SimpleNamespace(
-        cli=mflowy_cli_factory(root, MLFLOW_TRACKING_URI=f"sqlite:///{root / 'mlflow.db'}"),
+        cli=mflowy_cli_factory(root),
         final_run=final_run,
         open_clean=data_open,
         open_modeling=modeling_open,

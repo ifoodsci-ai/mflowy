@@ -23,7 +23,7 @@ def stage(mflowy_cli_factory, modeling_open, modeling_train, example_data, e2e_p
     params = e2e_params("iris", "modeling_session")
     root = tmp_path_factory.mktemp("model_stage")
     return SimpleNamespace(
-        cli=mflowy_cli_factory(root, MLFLOW_TRACKING_URI=f"sqlite:///{root / 'mlflow.db'}"),
+        cli=mflowy_cli_factory(root),
         open=modeling_open,
         train=modeling_train,
         root=root,

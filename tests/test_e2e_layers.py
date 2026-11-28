@@ -117,6 +117,18 @@ class TestCliMainFixture:
 
         assert os.environ["MFLOWY_TELEMETRY"] == "off"
 
+    def test_shields_the_developers_environment(self, request, monkeypatch):
+        """测试与生产隔离：开发机 shell 的 MFLOWY_* / MLFLOW_* 不下发——平台地址、执行模式都不在；
+        autouse 钉的按例追踪库保留（in-process 与子进程同一座库）。"""
+        monkeypatch.setenv("MFLOWY_BASE_URL", "https://platform.example.internal")
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "remote")  # shell 里钉住的执行模式（解析序最高）
+        tracking = os.environ["MLFLOW_TRACKING_URI"]
+
+        request.getfixturevalue("cli_main")  # 之后才起公共件
+
+        assert "MFLOWY_BASE_URL" not in os.environ and "MFLOWY_JOB_PROVIDER" not in os.environ
+        assert os.environ["MLFLOW_TRACKING_URI"] == tracking
+
     def test_json_reads_business_channel(self, cli_main, tmp_path):
         """``result.json()``：查询类回显的单 JSON 文档 → 解析对象（空文件 sha256 = 已知字面量）。"""
         target = tmp_path / "empty.csv"
@@ -183,6 +195,48 @@ class TestExampleSourceFixtures:
         assert callable(mod.load) and callable(mod.purity_truth)
 
 
+class TestStageFactory:
+    """``mflowy_cli_factory``：真跑台的隔离缺省单源——只看 env 字典，不起子进程。"""
+
+    def test_stage_owns_its_tracking_db(self, mflowy_cli_factory, tmp_path):
+        """追踪库随台自备（``<根>/mlflow.db``）：模块级台不继承 autouse 的按例 tmp sqlite——
+        那是构造台时恰在跑的那个用例的私有库，跨例读它是侥幸。"""
+        stage = tmp_path / "stage"
+        stage.mkdir()
+
+        cli = mflowy_cli_factory(stage)
+
+        assert cli.env["MLFLOW_TRACKING_URI"] == f"sqlite:///{stage / 'mlflow.db'}"
+
+    def test_function_stage_shares_the_autouse_tracking_db(self, mflowy_cli):
+        """函数级 ``mflowy_cli``（根 = 本例 tmp）的库 = autouse 钉的那座——例内 in-process 与子进程同一个库。"""
+        assert mflowy_cli.env["MLFLOW_TRACKING_URI"] == os.environ["MLFLOW_TRACKING_URI"]
+
+    def test_explicit_env_overrides_stage_defaults(self, mflowy_cli_factory, tmp_path):
+        explicit = f"sqlite:///{tmp_path / 'elsewhere.db'}"
+
+        cli = mflowy_cli_factory(tmp_path, MLFLOW_TRACKING_URI=explicit)
+
+        assert cli.env["MLFLOW_TRACKING_URI"] == explicit
+
+    def test_stage_shields_the_developers_mflowy_and_mlflow_environment(
+        self, mflowy_cli_factory, tmp_path, monkeypatch
+    ):
+        """测试与生产隔离：开发机 shell 里的 MFLOWY_* / MLFLOW_*（平台地址、执行模式、插件注入、
+        追踪库……）一律不进真跑子进程——子进程的这两族变量只有工厂给的隔离缺省与用例显式传入。"""
+        monkeypatch.setenv("MFLOWY_BASE_URL", "https://platform.example.internal")
+        monkeypatch.setenv("MFLOWY_EXTRA_MODULES", "shell-injected-plugin")
+        monkeypatch.setenv("MLFLOW_EXPERIMENT_ID", "7")
+
+        env = mflowy_cli_factory(tmp_path).env
+
+        assert {k: v for k, v in env.items() if k.startswith(("MFLOWY_", "MLFLOW_"))} == {
+            "MFLOWY_TELEMETRY": "off",  # CLI e2e 关遥测
+            "MFLOWY_TASK_DIR": str(tmp_path),
+            "MLFLOW_TRACKING_URI": f"sqlite:///{tmp_path / 'mlflow.db'}",
+        }
+
+
 @pytest.mark.e2e
 class TestMflowyCliFixture:
     """``mflowy_cli``：真 ``mflowy`` 子进程调用骨架——自身即真跑用例，归 ``make e2e``。
@@ -224,12 +278,11 @@ class TestMflowyCliFixture:
         """模块级共享真跑台：按给定根目录造调用器，隔离缺省与函数级骨架同源，可叠加上下文 env。"""
         stage = tmp_path / "stage"
 
-        cli = mflowy_cli_factory(stage, MFLOWY_TRACKING_URI=f"sqlite:///{stage / 'mlflow.db'}")
+        cli = mflowy_cli_factory(stage)
 
         assert cli.cwd == stage
         assert cli.env["MFLOWY_TASK_DIR"] == str(stage)
         assert Path(cli.env["HOME"]) == stage / "home"
-        assert cli.env["MFLOWY_TRACKING_URI"].endswith("/stage/mlflow.db")
         target = stage / "data.bin"
         target.write_bytes(b"abc")
         assert cli.json("file_hash", path=str(target))["size_bytes"] == 3

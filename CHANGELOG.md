@@ -80,16 +80,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 系统 e2e 设计（#232）——全工具矩阵（#263）
 
-- **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（99 条，进程内 + mock 输入/状态/
-  领域层接口；`bo_tell` 四场景以 mock study 状态驱动）；本地可跑的 36 个工具都有 `e2e`
-  真跑（43 条，真 `mflowy` 子进程：app 6 / data 9 / model 17 / bo 11）；平台绑定 4 工具的
+- **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（124 条，进程内 + mock 输入/状态/
+  领域层接口；`bo_tell` 四场景以 mock study 状态驱动；关键失败路径走真实领域代码——不存在
+  的会话 / 数据文件 / study db、幻觉 finding_id、词表外动作与节点）；本地可跑的 36 个工具
+  都有 `e2e` 真跑（44 条，真 `mflowy` 子进程：app 6 / data 9 / model 18 / bo 11）；平台绑定 4 工具的
   `e2e` 住 app 包 remote 模块 `test_app_cli_remote_e2e.py`（8 条，`make e2e-remote-tools`
   选入——配方从 `scripts/_e2e_remote_tools.py` 切到 pytest，前提不满足即失败不跳过）；
-  `tests/test_cli_tool_matrix.py` 审计矩阵差集，新工具入注册表而无用例即红
+  `tests/test_cli_tool_matrix.py` 审计矩阵差集（覆盖 / 落位 / 每工具至少两条用例——成败
+  与否由用例自己的断言表达），新工具入注册表而无用例即红
 - **参数与状态单源**（`examples/<task>/e2e/`）：清洗会话 / 建模会话与步骤片段 / BO 参数与
   mock 状态，两类用例同读；iris 片段与会话动作钉住随机森林的 `min_samples_leaf` /
   `ccp_alpha`（150 行小数据下缺省搜索空间会把树压成只预测多数类的单叶桩，macro-F1
-  0.17，真跑「训练好的会话」名不副实）；指标下限不在本票范围，见 #264
+  0.17，真跑「训练好的会话」名不副实）；步骤片段同过示例 YAML 反漂移门
+  （`tests/test_examples_yaml.py`——`e2e_mock` 的替身从不编译片段，不受此门则词表漂移要到
+  `make e2e` 才暴露）；指标下限不在本票范围，见 #264
 - **矩阵钉出的产品缺陷修复**：
   - `get_run` 工件路径粘连（mlflow 3 的 `artifact_uri` 末尾无斜杠，拼出
     `…/artifactsnotes.txt` 这类不存在的路径）
@@ -332,8 +336,13 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
   发布前人肉门）；原 `make e2e`（e2e-info + e2e-statistic + e2e-cli）让位，旧目标
   过渡期保留、随 #265 删除
 - **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架 + 平台绑定
-  工具 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；`_e2e_cli.py` 五段断言迁
-  `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`
+  工具 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；真跑台工厂的隔离缺省单源
+  （HOME / 任务目录 / 追踪库随台自备）；两套调用骨架都把开发机 shell 的 `MFLOWY_*` /
+  `MLFLOW_*` 环境挡在外（测试与生产隔离：平台地址、执行模式、插件注入不进被测入口，遥测
+  恒 off）；`_e2e_cli.py` 五段断言迁
+  `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`；
+  根 dev 组声明测试面直用的 pandas / pyarrow / numpy，model 包声明自身 parquet 读写所需的
+  pyarrow（import 即声明，不靠传递——红线 6）
 
 ### 系统 e2e 设计（#232）——旧物清理（#265，chore）
 

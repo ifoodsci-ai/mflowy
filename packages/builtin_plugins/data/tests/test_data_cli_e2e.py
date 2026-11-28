@@ -22,7 +22,7 @@ def stage(mflowy_cli_factory, data_open, example_data, e2e_params, tmp_path_fact
     params = e2e_params("soft_sensor", "clean_session")
     root = tmp_path_factory.mktemp("data_stage")
     return SimpleNamespace(
-        cli=mflowy_cli_factory(root, MLFLOW_TRACKING_URI=f"sqlite:///{root / 'mlflow.db'}"),
+        cli=mflowy_cli_factory(root),
         open=data_open,
         root=root,
         params=params,
