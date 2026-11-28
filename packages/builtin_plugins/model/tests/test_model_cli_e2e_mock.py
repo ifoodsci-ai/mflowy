@@ -17,7 +17,7 @@ pytestmark = pytest.mark.e2e_mock
 
 _ANCHOR = "/task/modeling_sessions/ms_1/observation.json"
 _RUN_ID = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
-_COMBO_KEY = "RF|passthrough|passthrough"
+_K_RF = "RF|passthrough|passthrough"
 
 
 class _FakeModelingSession:
@@ -154,13 +154,13 @@ def test_validate_modeling_steps_returns_error_document_for_unknown_step(cli_mai
     result = cli_main(
         "validate_modeling_steps",
         "--kwargs-json",
-        json.dumps({"modeling_steps": "- no_such_step:\n    name: 词表外\n"}),
+        json.dumps({"modeling_steps": "- no_such_node:\n    name: 词表外\n"}),
     )
 
     assert result.rc == 0  # 校验失败是该工具的领域结果（走返回值），不是进程失败
     out = result.json()
     assert out["valid"] is False
-    assert "no_such_step" in out["error"]
+    assert "no_such_node" in out["error"]
 
 
 def test_validate_modeling_steps_without_steps_is_usage_error(cli_main):
@@ -429,14 +429,14 @@ def test_modeling_report_findings_passes_key_and_findings(cli_main, fake_session
         "--observation-json",
         _ANCHOR,
         "--key",
-        _COMBO_KEY,
+        _K_RF,
         "--findings",
         json.dumps(params["findings"]),
     )
 
     assert result.rc == 0
     assert fake_session._calls == [
-        ("apply", _ANCHOR, "report_findings", {"key": _COMBO_KEY, "findings": params["findings"]})
+        ("apply", _ANCHOR, "report_findings", {"key": _K_RF, "findings": params["findings"]})
     ]
 
 

@@ -28,6 +28,8 @@ import pytest
 from mflowy.utils.constants import REMOTE_UPLOADS_DIR
 
 E2E_REQUIRES_PLATFORM = True  # 根 conftest 据此缺省反选本模块的 e2e 用例
+# 平台绑定工具清单——矩阵审计（tests/test_cli_tool_matrix.py）经 AST 读它：这些工具的 e2e 真跑住本模块、
+# 不要求本地用例。本模块自身不消费；清单单源在此，不另抄一份。
 PLATFORM_BOUND_TOOLS = {
     "login",
     "ensure_platform_experiment",

@@ -71,11 +71,11 @@ def test_validate_modeling_steps_accepts_real_fragment(stage):
     assert "model__RF" in out["graph"]
 
 
-def test_validate_modeling_steps_rejects_unknown_step(stage):
-    out = stage.cli.json("validate_modeling_steps", modeling_steps="- no_such_step:\n    name: 词表外\n")
+def test_validate_modeling_steps_rejects_unknown_node(stage):
+    out = stage.cli.json("validate_modeling_steps", modeling_steps="- no_such_node:\n    name: 词表外\n")
 
     assert out["valid"] is False
-    assert "no_such_step" in out["error"]
+    assert "no_such_node" in out["error"]
 
 
 # ── compute 四件（local provider 真跑）──────────────────────────────────────

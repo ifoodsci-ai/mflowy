@@ -7,7 +7,6 @@
 （不绑定任务的工具入参落位待裁定——#263 未裁项）。每个工具至少一条正常路径 + 一条关键失败路径。
 """
 
-import hashlib
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -125,7 +124,11 @@ def test_file_hash_returns_fingerprint_json(cli_main, tmp_path):
     result = cli_main("file_hash", "--path", str(target))
 
     assert result.rc == 0
-    assert result.json() == {"path": str(target), "sha256": hashlib.sha256(b"abc").hexdigest(), "size_bytes": 3}
+    assert result.json() == {
+        "path": str(target),
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",  # sha256("abc") 已知字面量
+        "size_bytes": 3,
+    }
 
 
 def test_file_hash_missing_path_exits_one(cli_main):
@@ -190,13 +193,22 @@ def test_get_node_info_returns_node_schema(cli_main):
 
 def test_get_node_info_missing_extra_reports_unavailable(cli_main, monkeypatch):
     """读得到但导不进（import 失败）：结构化降级——available=false + 原生原因 + 所需 extra，
-    不出参数 schema；原因原生透传，不拼装安装句（#261/#273）。"""
+    不出参数 schema；原因原生透传，不拼装安装句（#261/#273）。节点目录经 adapter 缝
+    （``_DEFAULT_CATALOG``）替换：条目元数据照常（requires 由它出），只让节点读不进。"""
     import mflowy.driver.discover as discover_mod
 
-    def _missing_dep(key):
+    real = discover_mod._DEFAULT_CATALOG
+
+    def _unreadable(key):
         raise ModuleNotFoundError("No module named 'sklearn'", name="sklearn")
 
-    monkeypatch.setattr(discover_mod, "_load_node", _missing_dep)
+    monkeypatch.setattr(
+        discover_mod,
+        "_DEFAULT_CATALOG",
+        SimpleNamespace(
+            node=_unreadable, edge=real.edge, find_edge=real.find_edge, list_all=real.list_all, entry=real.entry
+        ),
+    )
 
     result = cli_main("get_node_info", "--namespace", "model", "--node-name", "MLP")
 

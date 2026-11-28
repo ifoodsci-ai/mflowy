@@ -5,7 +5,6 @@ logs / download）的真跑住 remote 模块。app 工具入参即例内临时�
 入参落位待裁定——#263 未裁项）；被查状态构造与 ``e2e_mock`` 同形（包级 conftest 公共件）。
 """
 
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,7 +31,11 @@ def test_file_hash_fingerprints_real_file(mflowy_cli, tmp_path):
 
     out = mflowy_cli.json("file_hash", path=str(target))
 
-    assert out == {"path": str(target), "sha256": hashlib.sha256(b"abc").hexdigest(), "size_bytes": 3}
+    assert out == {
+        "path": str(target),
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "size_bytes": 3,
+    }  # sha256("abc") 已知字面量
 
 
 # ── list_nodes / get_node_info ─────────────────────────────────────────────

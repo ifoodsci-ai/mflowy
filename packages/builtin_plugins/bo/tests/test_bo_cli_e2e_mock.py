@@ -1,19 +1,17 @@
 """``e2e_mock``：bo 包定义的 CLI 工具经 CLI 入口的行为（系统 e2e 设计 #232）。
 
-进程内 ``cli_main(argv)``；领域层接口按缝替换——study（``tools._open_with_dims`` /
-``_study.open_study`` / ``init_from_history``）。学习信号是对标签的纯计算，故 ``bo_tell``
-四场景以 mock study 状态驱动真实计算。参数与 mock 状态读 ``examples/soft_sensor/e2e/bo.json``
+进程内 ``cli_main(argv)``；领域层接口按缝替换——study（``study.open_study`` /
+``init_from_history``；工具侧「开 study + 挂 sampler + 解析空间」的真实组合照常跑）。
+学习信号是对标签的纯计算，故 ``bo_tell`` 四场景以 mock study 状态驱动真实计算。参数与 mock 状态读 ``examples/soft_sensor/e2e/bo.json``
 单源件，与 ``e2e`` 真跑用例同一文件。每工具至少一条正常路径 + 一条关键失败路径。
 """
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import optuna
 import pandas
 import pytest
-from mflowy.bo import tools
 from mflowy.bo.study import (
     ATTR_DIRECTION,
     ATTR_ENGINE,
@@ -30,11 +28,11 @@ pytestmark = pytest.mark.e2e_mock
 _SCHEMA = ["feed_flow", "feed_temp", "pressure", "catalyst_age", "product_grade"]  # 特征列 = 历史列减目标列
 
 
-def _trial(number, params, *, label=None, state=optuna.trial.TrialState.COMPLETE, value=None):
+def _trial(number, point, *, label=None, state=optuna.trial.TrialState.COMPLETE, value=None):
     attrs = {"source": "recommended"}
     if label is not None:
         attrs["label"] = label
-    return SimpleNamespace(number=number, params=params, user_attrs=attrs, state=state, value=value)
+    return SimpleNamespace(number=number, params=point, user_attrs=attrs, state=state, value=value)
 
 
 class _FakeStudy:
@@ -63,24 +61,31 @@ class _FakeStudy:
 
 
 @pytest.fixture
-def params(e2e_params):
-    return e2e_params("soft_sensor", "bo")
-
-
-@pytest.fixture
-def seam(monkeypatch, tmp_path, params):
-    """study 缝：``_open_with_dims`` 回放替身 study；trial attrs 写入落替身 trial。"""
+def seam(monkeypatch, tmp_path, bo_params):
+    """study 缝：领域层接口 ``study.open_study`` 回放替身 study——工具侧「开 study + 挂 sampler +
+    解析空间」的真实组合照常跑，故替身带齐 engine / space 身份 attrs（``install``）。trial attrs
+    写入落替身 trial。"""
     import mflowy.bo.study as study_mod
 
-    seam = SimpleNamespace(db=tmp_path / "bo_studies" / "e2e_soft_sensor" / "study.db", study=None)
+    seam = SimpleNamespace(db=tmp_path / "bo_studies" / bo_params["study_name"] / "study.db", study=None)
     seam.db.parent.mkdir(parents=True)
-    seam.dims = study_mod.parse_search_space(params["search_space"])
 
-    def _open(study_db):
-        assert study_db == str(seam.db)
-        return seam.study, seam.dims, seam.db
+    def _open(path, *, dims=None):
+        assert path == seam.db  # CLI 传入的 study_db 原样到达领域层接口
+        return seam.study
 
-    monkeypatch.setattr(tools, "_open_with_dims", _open)
+    def _install(trials=(), *, asked=()):
+        st = seam.study = _FakeStudy(trials, asked=asked)
+        st.user_attrs.update(
+            {
+                ATTR_ENGINE: {"sampler": "tpe", "multivariate": True, "constant_liar": True, "seed": bo_params["seed"]},
+                ATTR_SPACE: bo_params["search_space"],
+            }
+        )
+        return st
+
+    seam.install = _install
+    monkeypatch.setattr(study_mod, "open_study", _open)
     monkeypatch.setattr(
         study_mod,
         "set_trial_attrs_before_tell",
@@ -92,45 +97,46 @@ def seam(monkeypatch, tmp_path, params):
 # ── bo_load_or_start ───────────────────────────────────────────────────────
 
 
-def test_bo_load_or_start_inits_study_from_history(cli_main, monkeypatch, params):
+def test_bo_load_or_start_inits_study_from_history(cli_main, monkeypatch, bo_params, example_data, tmp_path):
+    """从湿实验历史开局：历史 parquet 真读盘成帧交 ``init_from_history``（读盘面不替换），落位随 study 名。"""
     import mflowy.bo.study as study_mod
 
+    history = example_data("soft_sensor", rows=bo_params["rows"], root=tmp_path)
     seen = {}
     monkeypatch.setattr(
         study_mod, "init_from_history", lambda **kw: seen.update(kw) or {"action": "init"}
     )  # 回显面由工具补
-    monkeypatch.setattr(tools, "_read_history", lambda data: seen.update(history=data))
 
     result = cli_main(
         "bo_load_or_start",
         "--study-name",
-        params["study_name"],
+        bo_params["study_name"],
         "--model-run-id",
-        params["model_run_id"],
+        bo_params["model_run_id"],
         "--data",
-        "/data/history.parquet",
+        str(history),
         "--target-column",
-        params["target_column"],
+        bo_params["target_column"],
         "--direction",
-        params["direction"],
+        bo_params["direction"],
         "--search-space",
-        json.dumps(params["search_space"]),
+        json.dumps(bo_params["search_space"]),
         "--seed",
-        str(params["seed"]),
+        str(bo_params["seed"]),
     )
 
     assert result.rc == 0
-    assert seen["db_path"] == Path("/data/bo_studies/e2e_soft_sensor/study.db")  # 落位随 study 名
-    assert seen["history"] == "/data/history.parquet"
+    assert seen["db_path"] == tmp_path / "bo_studies" / "e2e_soft_sensor" / "study.db"  # 落位随 study 名
+    pandas.testing.assert_frame_equal(seen["df"], pandas.read_parquet(history))  # 交出去的是帧（df），不是路径
     assert seen["target_column"] == "purity"
     assert seen["direction"] == "maximize"
     assert seen["seed"] == 42
     assert seen["model_run_id"] == "e2e-model-run"
     assert seen["band"] is None
-    assert set(seen["dims"]) == set(params["search_space"])
+    assert set(seen["dims"]) == set(bo_params["search_space"])
 
 
-def test_bo_load_or_start_continues_existing_study(cli_main, monkeypatch, params):
+def test_bo_load_or_start_continues_existing_study(cli_main, monkeypatch, bo_params):
     import mflowy.bo.study as study_mod
 
     identity = {
@@ -138,15 +144,15 @@ def test_bo_load_or_start_continues_existing_study(cli_main, monkeypatch, params
     }
     done = [SimpleNamespace(number=i, state=optuna.trial.TrialState.COMPLETE) for i in range(40)]
     st = _FakeStudy(done)
-    st.user_attrs = {**identity, ATTR_MODEL: {"run_id": params["model_run_id"]}, ATTR_SIGNAL: {"negative": 1}}
+    st.user_attrs = {**identity, ATTR_MODEL: {"run_id": bo_params["model_run_id"]}, ATTR_SIGNAL: {"negative": 1}}
     monkeypatch.setattr(study_mod, "open_study", lambda path: st)
 
     result = cli_main(
         "bo_load_or_start",
         "--study-name",
-        params["study_name"],
+        bo_params["study_name"],
         "--model-run-id",
-        params["model_run_id"],
+        bo_params["model_run_id"],
         "--db",
         "/data/bo_studies/e2e_soft_sensor/study.db",
     )
@@ -169,11 +175,12 @@ def test_bo_load_or_start_without_anchor_exits_one(cli_main):
 # ── bo_ask ─────────────────────────────────────────────────────────────────
 
 
-def test_bo_ask_returns_candidates_and_full_schema_csv(cli_main, seam, params):
+def test_bo_ask_returns_candidates_and_full_schema_csv(cli_main, seam, bo_params):
     asked = [
-        _trial(40 + i, p, state=optuna.trial.TrialState.RUNNING) for i, p in enumerate(params["mock_study"]["params"])
+        _trial(40 + i, p, state=optuna.trial.TrialState.RUNNING)
+        for i, p in enumerate(bo_params["mock_study"]["params"])
     ]
-    st = seam.study = _FakeStudy([], asked=asked)
+    st = seam.install([], asked=asked)
     st.user_attrs[ATTR_SCHEMA] = _SCHEMA
 
     result = cli_main("bo_ask", "--study-db", str(seam.db), "--n-candidates", "3")
@@ -186,7 +193,7 @@ def test_bo_ask_returns_candidates_and_full_schema_csv(cli_main, seam, params):
     frame = pandas.read_csv(out["candidates_csv"])
     assert list(frame.columns) == ["trial", *_SCHEMA]  # 完整 schema：搜索维 = 采样值、非搜索维空列
     assert bool(frame["feed_temp"].isna().all())  # 非搜索维 = 空列
-    assert frame.loc[0, "feed_flow"] == params["mock_study"]["params"][0]["feed_flow"]
+    assert frame.loc[0, "feed_flow"] == bo_params["mock_study"]["params"][0]["feed_flow"]
 
 
 def test_bo_ask_non_positive_batch_is_usage_error(cli_main, seam):
@@ -199,12 +206,12 @@ def test_bo_ask_non_positive_batch_is_usage_error(cli_main, seam):
 # ── bo_prune ───────────────────────────────────────────────────────────────
 
 
-def test_bo_prune_terminalizes_candidates_with_reason(cli_main, seam, params):
+def test_bo_prune_terminalizes_candidates_with_reason(cli_main, seam, bo_params):
     running = [
         _trial(40 + i, p, state=optuna.trial.TrialState.RUNNING)
-        for i, p in enumerate(params["mock_study"]["params"][:2])
+        for i, p in enumerate(bo_params["mock_study"]["params"][:2])
     ]
-    st = seam.study = _FakeStudy(running)
+    st = seam.install(running)
 
     result = cli_main("bo_prune", "--study-db", str(seam.db), "--trials", "[40, 41]", "--reason", "user_rejected")
 
@@ -221,8 +228,8 @@ def test_bo_prune_reason_outside_vocabulary_exits_one(cli_main, seam):
     assert "reason 须为" in result.err
 
 
-def test_bo_prune_terminal_trial_exits_one(cli_main, seam, params):
-    seam.study = _FakeStudy([_trial(40, params["mock_study"]["params"][0])])  # 已终态：先到为准，无覆盖入口
+def test_bo_prune_terminal_trial_exits_one(cli_main, seam, bo_params):
+    seam.install([_trial(40, bo_params["mock_study"]["params"][0])])  # 已终态：先到为准，无覆盖入口
 
     result = cli_main("bo_prune", "--study-db", str(seam.db), "--trials", "[40]", "--reason", "user_rejected")
 
@@ -233,11 +240,12 @@ def test_bo_prune_terminal_trial_exits_one(cli_main, seam, params):
 # ── bo_diversity_check ─────────────────────────────────────────────────────
 
 
-def test_bo_diversity_check_selects_batch_and_fails_rejected(cli_main, seam, params):
+def test_bo_diversity_check_selects_batch_and_fails_rejected(cli_main, seam, bo_params):
     running = [
-        _trial(40 + i, p, state=optuna.trial.TrialState.RUNNING) for i, p in enumerate(params["mock_study"]["params"])
+        _trial(40 + i, p, state=optuna.trial.TrialState.RUNNING)
+        for i, p in enumerate(bo_params["mock_study"]["params"])
     ]
-    seam.study = _FakeStudy(running)
+    seam.install(running)
 
     result = cli_main(
         "bo_diversity_check", "--study-db", str(seam.db), "--candidates", "[40, 41, 42]", "--batch-size", "2"
@@ -286,18 +294,18 @@ def test_bo_diversity_check_non_positive_batch_is_usage_error(cli_main, seam):
         ),
     ],
 )
-def test_bo_tell_reports_learning_signal_per_scenario(cli_main, seam, params, scenario, expected):
+def test_bo_tell_reports_learning_signal_per_scenario(cli_main, seam, bo_params, scenario, expected):
     """标签已判定的推荐历史 + 本次回填的一条推荐：批末一次信号检查（未触发静默）。"""
-    spec = params["mock_study"]["scenarios"][scenario]
+    spec = bo_params["mock_study"]["scenarios"][scenario]
     *told_before, telling_now = spec["labels"]
     history = [
         _trial(i, p, label=label)
-        for i, (p, label) in enumerate(zip(params["mock_study"]["params"], told_before, strict=False))
+        for i, (p, label) in enumerate(zip(bo_params["mock_study"]["params"], told_before, strict=False))
     ]
-    running = _trial(len(history), params["mock_study"]["params"][-1], state=optuna.trial.TrialState.RUNNING)
-    st = seam.study = _FakeStudy([*history, running])
-    st.user_attrs[ATTR_DIRECTION] = params["direction"]
-    gates = {**params["gates"], **spec["gates"]}
+    running = _trial(len(history), bo_params["mock_study"]["params"][-1], state=optuna.trial.TrialState.RUNNING)
+    st = seam.install([*history, running])
+    st.user_attrs[ATTR_DIRECTION] = bo_params["direction"]
+    gates = {**bo_params["gates"], **spec["gates"]}
 
     result = cli_main(
         "bo_tell",
@@ -328,9 +336,8 @@ def test_bo_tell_reports_learning_signal_per_scenario(cli_main, seam, params, sc
         assert st.user_attrs["learning_signal"] == state  # 信号态快照落 study attrs（审计面）
 
 
-def test_bo_tell_unpaired_window_gate_exits_one(cli_main, seam, params):
-    seam.study = _FakeStudy([])
-    seam.study.user_attrs[ATTR_DIRECTION] = params["direction"]
+def test_bo_tell_unpaired_window_gate_exits_one(cli_main, seam, bo_params):
+    seam.install([]).user_attrs[ATTR_DIRECTION] = bo_params["direction"]
 
     result = cli_main("bo_tell", "--study-db", str(seam.db), "--rows", "[]", "--window-k", "3")
 
@@ -339,8 +346,7 @@ def test_bo_tell_unpaired_window_gate_exits_one(cli_main, seam, params):
 
 
 def test_bo_tell_match_study_without_band_exits_one(cli_main, seam):
-    seam.study = _FakeStudy([])
-    seam.study.user_attrs[ATTR_DIRECTION] = "match"
+    seam.install([]).user_attrs[ATTR_DIRECTION] = "match"
 
     result = cli_main("bo_tell", "--study-db", str(seam.db), "--rows", "[]")
 
@@ -351,11 +357,14 @@ def test_bo_tell_match_study_without_band_exits_one(cli_main, seam):
 # ── bo_export_dataset ──────────────────────────────────────────────────────
 
 
-def test_bo_export_dataset_writes_complete_trials_only(cli_main, seam, params, tmp_path):
-    kept = [_trial(0, params["mock_study"]["params"][0]), _trial(1, params["mock_study"]["params"][1], value=90.25)]
+def test_bo_export_dataset_writes_complete_trials_only(cli_main, seam, bo_params, tmp_path):
+    kept = [
+        _trial(0, bo_params["mock_study"]["params"][0]),
+        _trial(1, bo_params["mock_study"]["params"][1], value=90.25),
+    ]
     kept[0].user_attrs.update(measured_value=88.5, round=1)
-    dropped = _trial(2, params["mock_study"]["params"][2], state=optuna.trial.TrialState.FAIL)
-    st = seam.study = _FakeStudy([*kept, dropped])
+    dropped = _trial(2, bo_params["mock_study"]["params"][2], state=optuna.trial.TrialState.FAIL)
+    st = seam.install([*kept, dropped])
     st.user_attrs[ATTR_SCHEMA] = _SCHEMA
     out_path = tmp_path / "export.parquet"
 
