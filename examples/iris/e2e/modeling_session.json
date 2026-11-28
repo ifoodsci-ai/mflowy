@@ -36,6 +36,8 @@
       "params": {}
     }
   ],
+  "abandon_reason": "改协议重开",
+  "unknown_node_steps": "- no_such_node:\n    name: 词表外\n",
   "findings": [
     {
       "kind": "drift",

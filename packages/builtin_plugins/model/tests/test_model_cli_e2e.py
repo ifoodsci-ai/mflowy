@@ -72,7 +72,7 @@ def test_validate_modeling_steps_accepts_real_fragment(stage):
 
 
 def test_validate_modeling_steps_rejects_unknown_node(stage):
-    out = stage.cli.json("validate_modeling_steps", modeling_steps="- no_such_node:\n    name: 词表外\n")
+    out = stage.cli.json("validate_modeling_steps", modeling_steps=stage.params["unknown_node_steps"])
 
     assert out["valid"] is False
     assert "no_such_node" in out["error"]
@@ -97,7 +97,7 @@ def test_modeling_runs_real_training_dag(stage):
     assert "target: target" in proc.stdout
 
 
-def test_explanation_runs_against_trained_model(stage, trained):
+def test_explanation_runs_against_trained_model(stage, trained, compute_run, run_artifact):
     proc = stage.cli(
         "explanation",
         "--modeling-steps",
@@ -111,6 +111,8 @@ def test_explanation_runs_against_trained_model(stage, trained):
     )
 
     assert proc.returncode == 0, proc.stderr[-2000:]  # DAG 失败即非零退出
+    run = compute_run(stage.cli, proc, "shap__explanation")  # run 句柄取 CLI 回显的 RunInfo 行
+    assert run_artifact(run, "shap_values.parquet").is_file()  # SHAP 值表落追踪库工件（经 get_run 寻址）
 
 
 def test_predict_runs_against_trained_model(stage, trained, tmp_path):
@@ -221,7 +223,7 @@ def test_modeling_report_findings_lands_in_ledger(stage, trained):
 def test_modeling_abandon_closes_session(stage):
     anchor = _open(stage)
 
-    ack = stage.cli.json("modeling_abandon", observation_json=anchor, reason="改协议重开")
+    ack = stage.cli.json("modeling_abandon", observation_json=anchor, reason=stage.params["abandon_reason"])
 
     assert ack["abandoned"] is True
     assert stage.cli.json("modeling_observe", observation_json=anchor)["validation"]["abandoned"] is True

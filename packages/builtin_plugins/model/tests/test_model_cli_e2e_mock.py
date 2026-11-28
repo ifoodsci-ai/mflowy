@@ -159,11 +159,11 @@ def test_validate_modeling_steps_reports_graph_for_valid_fragment(cli_main, step
     assert "model__RF" in out["graph"]  # DAG mermaid 预览
 
 
-def test_validate_modeling_steps_returns_error_document_for_unknown_node(cli_main):
+def test_validate_modeling_steps_returns_error_document_for_unknown_node(cli_main, params):
     result = cli_main(
         "validate_modeling_steps",
         "--kwargs-json",
-        json.dumps({"modeling_steps": "- no_such_node:\n    name: 词表外\n"}),
+        json.dumps({"modeling_steps": params["unknown_node_steps"]}),
     )
 
     assert result.rc == 0  # 校验失败是该工具的领域结果（走返回值），不是进程失败
@@ -223,12 +223,12 @@ def test_hyperparameters_search_without_name_is_usage_error(cli_main, fake_provi
     assert fake_provider.calls == []  # 参数校验先于受理
 
 
-def test_hyperparameters_search_rejects_unknown_node_before_running(cli_main):
+def test_hyperparameters_search_rejects_unknown_node_before_running(cli_main, params):
     """步骤片段引用词表外节点：真编译即拒（不替换），不进任何执行。"""
     result = cli_main(
         "hyperparameters_search",
         "--modeling-steps",
-        "- no_such_node:\n    name: 词表外\n",
+        params["unknown_node_steps"],
         "--name",
         "e2e-iris",
         "--desc",
@@ -545,12 +545,14 @@ def test_modeling_report_findings_missing_session_exits_one(cli_main):
     )
 
 
-def test_modeling_abandon_returns_ack_with_reason(cli_main, fake_session):
-    result = cli_main("modeling_abandon", "--observation-json", _ANCHOR, "--reason", "改协议重开")
+def test_modeling_abandon_returns_ack_with_reason(cli_main, fake_session, params):
+    reason = params["abandon_reason"]
+
+    result = cli_main("modeling_abandon", "--observation-json", _ANCHOR, "--reason", reason)
 
     assert result.rc == 0
-    assert result.json() == {"abandoned": True, "reason": "改协议重开"}
-    assert fake_session._calls == [("abandon", _ANCHOR, "改协议重开")]
+    assert result.json() == {"abandoned": True, "reason": reason}
+    assert fake_session._calls == [("abandon", _ANCHOR, reason)]
 
 
 def test_modeling_abandon_missing_anchor_is_usage_error(cli_main, fake_session):
@@ -560,8 +562,10 @@ def test_modeling_abandon_missing_anchor_is_usage_error(cli_main, fake_session):
     assert "observation_json" in result.err
 
 
-def test_modeling_abandon_missing_session_exits_one(cli_main):
-    _missing_session(cli_main, "modeling_abandon", "--observation-json", _NO_SESSION, "--reason", "改协议重开")
+def test_modeling_abandon_missing_session_exits_one(cli_main, params):
+    _missing_session(
+        cli_main, "modeling_abandon", "--observation-json", _NO_SESSION, "--reason", params["abandon_reason"]
+    )
 
 
 def test_draw_taylor_diagram_fans_in_final_runs(cli_main, fake_session):

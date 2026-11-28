@@ -8,6 +8,7 @@
   "domain": "化工反应器软测量",
   "goal": "清洗传感器缺失表供建模",
   "max_steps": 15,
+  "prior_updates": {"expected_values": {"product_grade": ["A", "B"]}},
   "apply": {
     "action": "fill_median",
     "finding_ids": ["high_null::T3"],
@@ -16,5 +17,11 @@
   },
   "hallucinated_finding_id": "high_null::no_such_column",
   "rollback_to_version": 0,
-  "finish": {"keeps": [], "min_quality": null}
+  "finish": {"keeps": [], "min_quality": null},
+  "finish_probe": {
+    "keeps": [{"finding_id": "collinear::T1", "reason": "床温五点物理共线"}],
+    "min_quality": 0.5,
+    "preview": true
+  },
+  "abandon_reason": "一次性旁支会话：验证弃局入口"
 }

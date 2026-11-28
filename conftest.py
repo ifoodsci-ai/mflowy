@@ -468,12 +468,17 @@ def e2e_steps() -> Callable[..., str]:
 
 @pytest.fixture(scope="session")
 def example_data(tmp_path_factory) -> Callable[..., Path]:
-    """``examples/<task>/<task>.py`` 生成器 → 落 parquet（``rows`` = 截断头部）——数据集绑定
-    的测试输入与参数单源件同根。生成器确定性，缺省落会话级目录跨例只读共享；
-    ``root`` 可改落点（模块级真跑台自持工件时用）。"""
+    """``examples/<task>/<task>.py`` 生成器 → 落 parquet——数据集绑定的测试输入与参数单源件同根。
+    生成器确定性，缺省（整表）落会话级目录跨例只读共享；``rows`` = 截断头部，**截断帧必须
+    显式给 ``root``**——共享落点按任务名键（``<task>.parquet``），行数不同的截断会互相覆盖。"""
     landing = tmp_path_factory.mktemp("example_data")
 
     def _land(task: str, *, rows: int | None = None, root: Path | None = None) -> Path:
+        if rows is not None and root is None:
+            raise ValueError(
+                f"example_data({task!r}, rows={rows}) 截断帧须显式指定 root——共享落点按任务名键，"
+                "行数不同的截断会互相覆盖"
+            )
         frame = load_example_generator(task).load()
         if rows is not None:
             frame = frame.head(rows)
@@ -513,10 +518,17 @@ def final_run() -> Callable[..., SimpleNamespace]:
 
 
 # ── 会话开局 / 动作序列 / compute 句柄（跨包真跑共用：定义包的全工具矩阵 + 全流程链）────────
-# 入参取单源件里与工具同名的键（缺键不传）——键清单在此一处，各用例不再各写一份调用形态。
+# 开局入参 = 单源件里与工具参数同名的顶层键（签名 = 约束 = 文档 = 校验——不手抄键清单）；
+# 用例数据键（rows / apply / actions / …）与工具参数不同名，天然不传。
 
-_DATA_OPEN_KEYS = ("prior", "domain", "goal", "max_steps")
-_MODELING_OPEN_KEYS = ("cv_card", "target", "task", "metric", "candidates", "max_steps", "id_columns", "goal")
+
+def _open_kwargs(tool: Callable[..., object], params: dict) -> dict:
+    """单源件 → 开局入参：取与工具自身参数（Annotated 面）同名的顶层键；``file_path`` /
+    ``observation_json`` 由调用骨架给。参数名经 driver/reflect 读取（fn 反射的唯一居所）。"""
+    from mflowy.driver.reflect import annotated_param_names
+
+    named = set(annotated_param_names(tool)) - {"file_path", "observation_json"}
+    return {key: value for key, value in params.items() if key in named}
 
 
 @pytest.fixture(scope="session")
@@ -525,11 +537,29 @@ def data_open() -> Callable[..., dict]:
     ``params`` = ``examples/<task>/e2e/clean_session.json``。"""
 
     def _open(cli: MflowyCli, data: Path, params: dict) -> dict:
-        return cli.json(
-            "data_load_or_start", file_path=str(data), **{k: params[k] for k in _DATA_OPEN_KEYS if k in params}
-        )
+        from mflowy.data.tools import data_load_or_start
+
+        return cli.json("data_load_or_start", file_path=str(data), **_open_kwargs(data_load_or_start, params))
 
     return _open
+
+
+@pytest.fixture(scope="session")
+def data_apply() -> Callable[..., dict]:
+    """``data_apply(cli, anchor, step)``：清洗会话走一步——``step`` = 清洗会话单源件
+    （``clean_session.json``）的 ``apply``；动作 / finding_ids / reason / params 的调用形态只此一处。"""
+
+    def _apply(cli: MflowyCli, anchor: str, step: dict) -> dict:
+        return cli.json(
+            "data_apply",
+            observation_json=anchor,
+            action=step["action"],
+            finding_ids=step["finding_ids"],
+            reason=step["reason"],
+            params=step["params"],
+        )
+
+    return _apply
 
 
 @pytest.fixture(scope="session")
@@ -538,8 +568,9 @@ def modeling_open() -> Callable[..., dict]:
     ``params`` = ``examples/<task>/e2e/modeling_session.json``。"""
 
     def _open(cli: MflowyCli, data: Path, params: dict) -> dict:
-        kwargs = {k: params[k] for k in _MODELING_OPEN_KEYS if k in params}
-        return cli.json("modeling_load_or_start", file_path=str(data), **kwargs)
+        from mflowy.model.tools import modeling_load_or_start
+
+        return cli.json("modeling_load_or_start", file_path=str(data), **_open_kwargs(modeling_load_or_start, params))
 
     return _open
 

@@ -2,8 +2,9 @@
 
 真 ``mflowy`` 子进程，clean → modeling → BO 经 CLI 通道串成一条链，上游产物即下游入参
 （清洗终态帧 → 建模会话；终训 run_id → predict / explanation 与 BO 开局）。断言只走观测面
-与工具返回，不读盘上账本；compute 工具的 run 句柄取其回显的 ``<RunInfo …>`` 行（CLI 对
-调用方的句柄面），工件再经 get_run 取回。参数读 ``examples/soft_sensor/e2e/`` 单源件。湿实验
+与工具返回——不读盘上账本，也不直读 study db（对账只用工具回执）；compute 工具的 run 句柄
+取其回显的 ``<RunInfo …>`` 行（CLI 对调用方的句柄面），工件再经 get_run 取回。参数读
+``examples/soft_sensor/e2e/`` 单源件。湿实验
 由替身代替：soft_sensor 纯度真值在推荐条件下求值 + 种子化测量噪声；台账走 CSV 往返
 （bench 扮 agent，只走正常序列）。质量下限随单源件冻结（首跑标定值随件记录）；越限自证经
 ``BENCH_FLOOR_BUMP`` 把建模下限抬过标定值（选择性触发）。
@@ -32,14 +33,14 @@ def chain(
     final_run,
     bo_params,
     data_open,
+    data_apply,
     modeling_open,
     modeling_train,
     compute_run,
     run_artifact,
-    bo_trials,
     tmp_path_factory,
 ):
-    """模块级真跑台：子进程调用器 + 自带追踪库 + 三段单源件 + 真值公式 + 跨包调用骨架。"""
+    """模块级真跑台：子进程调用器 + 三段单源件 + 真值公式 + 跨包调用骨架。"""
     flow = e2e_params("soft_sensor", "full_flow")
     clean = e2e_params("soft_sensor", flow["clean_session"])
     generator = example_generator("soft_sensor")
@@ -48,11 +49,11 @@ def chain(
         cli=mflowy_cli_factory(root),
         final_run=final_run,
         open_clean=data_open,
+        apply=data_apply,
         open_modeling=modeling_open,
         train=modeling_train,
         compute_run=compute_run,
         artifact=run_artifact,
-        trials=bo_trials,
         truth=generator.purity_truth,
         noise_sigma=generator.MEASUREMENT_NOISE_SIGMA,
         root=root,
@@ -89,18 +90,6 @@ def _modeling_floor(model: dict) -> float:
 # ── clean 段：主会话 + 弃局旁支 ─────────────────────────────────────────────
 
 
-def _apply_fill(chain, anchor: str) -> dict:
-    step = chain.clean["apply"]
-    return chain.cli.json(
-        "data_apply",
-        observation_json=anchor,
-        action=step["action"],
-        finding_ids=step["finding_ids"],
-        reason=step["reason"],
-        params=step["params"],
-    )
-
-
 def _high_null(observation: dict) -> list[str]:
     return [p["finding_id"] for p in observation["biz"]["problems"] if p["finding_id"].startswith("high_null")]
 
@@ -112,12 +101,12 @@ def cleaned(chain) -> SimpleNamespace:
     cli = chain.cli
     anchor = chain.open_clean(cli, chain.data, chain.clean)["observation_json"]
     seen = cli.json("data_observe", observation_json=anchor)  # 观测后再决策
-    first = _apply_fill(chain, anchor)
+    first = chain.apply(cli, anchor, chain.clean["apply"])
     restored = cli.json("data_rollback", observation_json=anchor, to_version=chain.clean["rollback_to_version"])
-    second = _apply_fill(chain, anchor)
+    second = chain.apply(cli, anchor, chain.clean["apply"])
     finished = cli.json("data_finish", observation_json=anchor, **chain.clean["finish"])
     side = chain.open_clean(cli, chain.data, chain.clean)["observation_json"]  # 一次性旁支：只验证弃局入口
-    ack = cli.json("data_abandon", observation_json=side, reason="一次性旁支会话：验证弃局入口")
+    ack = cli.json("data_abandon", observation_json=side, reason=chain.clean["abandon_reason"])
     return SimpleNamespace(
         anchor=anchor,
         seen=seen,
@@ -395,13 +384,15 @@ def test_bo_recommendations_reach_the_quality_floor(rounds):
 
 
 def test_exported_dataset_carries_only_complete_trials(chain, rounds, tmp_path):
+    """导出只含 COMPLETE：行数 = 历史 + 回填（以工具回执对账，不直读 study db）——候选多于回填，
+    被剪 / 多样性落选的那部分不在导出里。"""
     output = tmp_path / "dataset.parquet"
 
     out = chain.cli.json("bo_export_dataset", study_db=str(rounds.db), output_path=str(output))
 
-    states = [t.state for t in chain.trials(rounds.db).values()]
     told = sum(len(done.ledger) for done in rounds.rounds)
-    assert out["n_rows"] == states.count("COMPLETE")  # 只含 COMPLETE：与盘上 study 的 COMPLETE 数对账
-    assert out["n_rows"] == rounds.opened["n_history"] + told  # = 历史行 + 回填行
-    assert "PRUNED" in states and out["n_rows"] < len(states)  # 被剪的候选在 study 里、不在数据集里
-    assert int(pandas.read_parquet(output)["round"].notna().sum()) == told  # 回填行带轮次
+    asked = sum(done.asked["n_asked"] for done in rounds.rounds)
+    frame = pandas.read_parquet(output)
+    assert out["n_rows"] == len(frame) == rounds.opened["n_history"] + told  # = 历史行 + 回填行
+    assert asked > told  # 候选多于回填：差集（被剪 / 多样性落选）不进导出
+    assert int(frame["round"].notna().sum()) == told  # 回填行带轮次

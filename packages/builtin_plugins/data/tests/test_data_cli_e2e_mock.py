@@ -169,8 +169,8 @@ def test_data_load_or_start_missing_data_file_exits_one(cli_main):
 # ── data_observe ───────────────────────────────────────────────────────────
 
 
-def test_data_observe_returns_observation_and_passes_prior_updates(cli_main, fake_session):
-    updates = {"expected_values": {"product_grade": ["A", "B"]}}
+def test_data_observe_returns_observation_and_passes_prior_updates(cli_main, fake_session, params):
+    updates = params["prior_updates"]
 
     result = cli_main("data_observe", "--observation-json", _ANCHOR, "--prior-updates", json.dumps(updates))
 
@@ -299,23 +299,24 @@ def test_data_rollback_missing_session_exits_one(cli_main):
 # ── data_finish ────────────────────────────────────────────────────────────
 
 
-def test_data_finish_passes_keeps_gate_and_preview(cli_main, fake_session):
-    keeps = [{"finding_id": "collinear::T1", "reason": "床温五点物理共线"}]
+def test_data_finish_passes_keeps_gate_and_preview(cli_main, fake_session, params):
+    """keeps 非空 + 质量门 + preview 的透传形态（单源件 finish_probe）；真跑走单源件 finish（keeps 空）。"""
+    probe = params["finish_probe"]
 
     result = cli_main(
         "data_finish",
         "--observation-json",
         _ANCHOR,
         "--keeps",
-        json.dumps(keeps),
+        json.dumps(probe["keeps"]),
         "--min-quality",
-        "0.5",
-        "--preview",
+        str(probe["min_quality"]),
+        *(["--preview"] if probe["preview"] else []),
     )
 
     assert result.rc == 0
     assert result.json() == {"accepted": True, "deliverables": {}}
-    assert fake_session._calls == [("finish", _ANCHOR, keeps, 0.5, True)]
+    assert fake_session._calls == [("finish", _ANCHOR, probe["keeps"], probe["min_quality"], probe["preview"])]
 
 
 def test_data_finish_non_numeric_gate_is_usage_error(cli_main, fake_session):
@@ -332,12 +333,14 @@ def test_data_finish_missing_session_exits_one(cli_main):
 # ── data_abandon ───────────────────────────────────────────────────────────
 
 
-def test_data_abandon_returns_ack_with_reason(cli_main, fake_session):
-    result = cli_main("data_abandon", "--observation-json", _ANCHOR, "--reason", "改卡重开")
+def test_data_abandon_returns_ack_with_reason(cli_main, fake_session, params):
+    reason = params["abandon_reason"]
+
+    result = cli_main("data_abandon", "--observation-json", _ANCHOR, "--reason", reason)
 
     assert result.rc == 0
-    assert result.json() == {"abandoned": True, "reason": "改卡重开"}
-    assert fake_session._calls == [("abandon", _ANCHOR, "改卡重开")]
+    assert result.json() == {"abandoned": True, "reason": reason}
+    assert fake_session._calls == [("abandon", _ANCHOR, reason)]
 
 
 def test_data_abandon_missing_anchor_is_usage_error(cli_main, fake_session):
@@ -347,8 +350,8 @@ def test_data_abandon_missing_anchor_is_usage_error(cli_main, fake_session):
     assert "observation_json" in result.err
 
 
-def test_data_abandon_missing_session_exits_one(cli_main):
-    _missing_session(cli_main, "data_abandon", "--observation-json", _NO_SESSION, "--reason", "改卡重开")
+def test_data_abandon_missing_session_exits_one(cli_main, params):
+    _missing_session(cli_main, "data_abandon", "--observation-json", _NO_SESSION, "--reason", params["abandon_reason"])
 
 
 # ── data_profile / eda（分析 DAG）──────────────────────────────────────────

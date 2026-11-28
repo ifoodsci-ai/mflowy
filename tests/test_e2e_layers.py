@@ -154,6 +154,31 @@ class TestExampleSourceFixtures:
         with pytest.raises(FileNotFoundError, match=r"examples/soft_sensor/e2e/no_such\.json"):
             e2e_params("soft_sensor", "no_such")
 
+    def test_open_kwargs_take_single_source_keys_named_like_tool_params(self, e2e_params):
+        """开局入参 = 单源件里与工具参数同名的顶层键（签名即约束，红线 2；不手抄键清单）——
+        用例数据键（rows / apply / actions / …）与工具参数不同名，天然不传。"""
+        from mflowy.data.tools import data_load_or_start
+        from mflowy.model.tools import modeling_load_or_start
+
+        open_kwargs = root_conftest()._open_kwargs
+
+        assert set(open_kwargs(data_load_or_start, e2e_params("soft_sensor", "clean_session"))) == {
+            "prior",
+            "domain",
+            "goal",
+            "max_steps",
+        }
+        assert set(open_kwargs(modeling_load_or_start, e2e_params("soft_sensor", "modeling_session"))) == {
+            "cv_card",
+            "target",
+            "task",
+            "metric",
+            "candidates",
+            "max_steps",
+            "id_columns",
+            "goal",
+        }
+
     def test_example_data_lands_truncated_generator_frame(self, example_data, tmp_path):
         import pandas
 
@@ -168,6 +193,11 @@ class TestExampleSourceFixtures:
     def test_example_data_defaults_to_shared_session_landing(self, example_data):
         assert example_data("iris").is_file()
         assert example_data("iris") == example_data("iris")  # 会话级同一落点：确定性数据跨例只读共享
+
+    def test_example_data_truncated_frame_requires_explicit_root(self, example_data):
+        """截断帧必须显式给落点：共享落点按任务名键，行数不同的截断会互相覆盖（顺序依赖的温床）。"""
+        with pytest.raises(ValueError, match="截断帧须显式指定 root"):
+            example_data("soft_sensor", rows=300)
 
     def test_e2e_steps_substitutes_examples_dir(self, e2e_steps):
         examples_iris = Path(__file__).resolve().parents[1] / "examples" / "iris"
