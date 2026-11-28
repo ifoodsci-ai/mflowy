@@ -370,15 +370,15 @@ def test_ensure_platform_experiment_query_mode_reports_existing(cli_main, fake_p
 
 
 def test_ensure_platform_experiment_create_mode_names_experiment(cli_main, fake_platform):
-    result = cli_main("ensure_platform_experiment", "--name", "新实验", "--desc", "首轮")
+    result = cli_main("ensure_platform_experiment", "--name", "新平台实验", "--desc", "首轮")
 
     assert result.rc == 0
     assert result.json()["platform_experiment_id"] == "exp-new-1"
-    assert fake_platform.calls == [("create_experiment", "新实验", "首轮")]
+    assert fake_platform.calls == [("create_experiment", "新平台实验", "首轮")]
 
 
 def test_ensure_platform_experiment_id_with_name_conflicts(cli_main, fake_platform):
-    result = cli_main("ensure_platform_experiment", "--platform-experiment-id", "exp-7", "--name", "新实验")
+    result = cli_main("ensure_platform_experiment", "--platform-experiment-id", "exp-7", "--name", "新平台实验")
 
     assert result.rc == 1
     assert "参数来源冲突" in result.err

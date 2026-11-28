@@ -29,6 +29,8 @@ dependencies = [
     # （聚合形态两包本就随行，[local] 同时收敛去重）
     "scikit-learn>=1.9.0",
     "optuna>=4.8.0",
+    # parquet 读写引擎（会话读盘 / 工件 / CLI 测试面直用）——import 即声明，不靠 data 传递
+    "pyarrow>=12.0.0",
     # 远程 JobProvider 基座（#153/#157 决议：[remote] extra 取消——wire 模型与
     # JobOutcome 直用 pydantic（不再靠 driver 传递侥幸），HTTP 栈 = httpx2（2.x
     # 延续线，锁内既有）；后续四新平台工具无条件注册、零降级面）

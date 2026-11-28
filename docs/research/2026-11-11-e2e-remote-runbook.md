@@ -1,7 +1,7 @@
 # E2E 验收 runbook——RemoteJobProvider 接入上游实验服务
 
 > [E2E 验收 runbook 票](https://github.com/ifoodsci-ai/mflowy/issues/165) 产物（task 票，2026-11-11；随切片①实现 PR 入仓）。
-> **地位**：remote 实现系列 PR 的合并门禁——每 PR 标注必过阶段（见文末汇总表），所涉阶段全绿才可合；系列收尾跑全链。决策地图 [Wayfinder: RemoteJobProvider 接入上游实验服务](https://github.com/ifoodsci-ai/mflowy/issues/153) 不出实现代码——本文是**验收判据文本**，S0/S1 平台面可执行驱动已随切片①落仓（`make e2e-remote` → `scripts/_e2e_remote_platform.sh`，对齐既有 `make e2e` / `scripts/_e2e_*.py` 模式；S2+ 工具面驱动随对应实现 PR 落）。
+> **地位**：remote 实现系列 PR 的合并门禁——每 PR 标注必过阶段（见文末汇总表），所涉阶段全绿才可合；系列收尾跑全链。决策地图 [Wayfinder: RemoteJobProvider 接入上游实验服务](https://github.com/ifoodsci-ai/mflowy/issues/153) 不出实现代码——本文是**验收判据文本**，S0/S1 平台面可执行驱动已随切片①落仓（`make e2e-remote` → `scripts/_e2e_remote_platform.sh`；S2+ 工具面驱动现住 app 包 remote 模块的 `e2e` 用例，入口 `make e2e-remote-tools`——见 S0「驱动方式」，系统 e2e 设计 [#232](https://github.com/ifoodsci-ai/mflowy/issues/232)）。
 >
 > **阶段徽标**（上游依赖维度；素材维度见下）：
 > - 🟢 = 实现落地后即可执行，上游无阻塞
@@ -30,7 +30,7 @@
 3. preset 断言（OTP web token 查 `GET /api/v1/job-presets`——该路对 web token 的可达性 #161 **未留档**，#161 驱动是以种子 id 直提 CreateJob；不通则以 S1 CreateJob 受理成功为替代证据并记录）：**hard** = cpu-standard 在列；**warn 级**（记录不阻断——种子钉版前过渡窗口）= workspace 1024Mi、image = `training-job:<V>`（版本钉，#187；种子未钉版时以 admin RPC 建版本钉 preset 对齐）。
 4. OTP 登录演练：`POST /api/v1/auth/send-verification-code/login` → dev Redis（容器 `mflowy-infra-redis-1`，密码取 `mflowy-platform/.env.redis`）`vcode:login:<email>` 取码 → `POST /api/v1/auth/login`。**连续登录间隔 ≥65s**（per-IP 1/min + per-(purpose,email) 冷却，#161 踩坑两次）。
 
-**驱动方式**：平台面 = `make e2e-remote`（`scripts/_e2e_remote_platform.sh`，改编自 #161 基座验收留档）；工具面 = CLI 真实通道小驱动脚本（`mflowy <tool> --kwargs-json`，subprocess、cwd 置于临时目录——通道纪律断言依赖真实 CLI 通道，#243 迁移后形态）。载荷构造：CLI runner 单 JSON argv、name/desc 等客户端拼进 JSON（无 key=value 追加合并）。
+**驱动方式**：平台面 = `make e2e-remote`（`scripts/_e2e_remote_platform.sh`，改编自 #161 基座验收留档）；工具面 = `make e2e-remote-tools`（app 包 remote 模块的 `e2e` 用例，模块路径见 Makefile 该目标注释——真 `mflowy` 子进程经 `--kwargs-json` 传参、cwd 置于临时目录、真实登录态；通道纪律断言依赖真实 CLI 通道。原小驱动脚本随系统 e2e 设计 [#232](https://github.com/ifoodsci-ai/mflowy/issues/232) 退役，用例缺省 deselect、前提不满足即失败）。载荷构造：CLI runner 单 JSON argv、name/desc 等客户端拼进 JSON（无 key=value 追加合并）。
 
 每 PR 常规门（不在本 runbook 范围）：`make test` / `make typecheck` / `make lint`。
 

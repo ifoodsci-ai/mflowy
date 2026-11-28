@@ -111,6 +111,11 @@ dev = [
     "mflowy-app",
     # 测试直读 PNG dpi 元数据（figure 落盘纪律断言）——import 即声明，不靠 matplotlib 传递
     "pillow>=10.0",
+    # 根 conftest 的 example_data 落 parquet、根 tests 读帧 / numpy 直用（生成器契约钉、e2e 契约钉，
+    # 系统 e2e 设计 #232）——同上，import 即声明
+    "pandas>=2.2,<3",
+    "pyarrow>=12.0.0",
+    "numpy>=2.0.0",
 ]
 jupyter = [
     "nbformat>=5.10.4",

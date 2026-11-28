@@ -37,7 +37,7 @@ def mk_session() -> Callable[..., None]:
 
 
 def _seed_tracking(client: Any, artifact_dir: Path, *, name: str) -> SimpleNamespace:
-    """给追踪库造一个实验两条 run（tag / param / metric / 工件）——mlflow 观察面工具的被查状态。"""
+    """给追踪库造一个追踪实验、两条 run（tag / param / metric / 工件）——mlflow 观察面工具的被查状态。"""
     exp_id = client.create_experiment(name, artifact_location=artifact_dir.as_uri())
 
     def _run(run_name: str, node: str) -> str:
@@ -55,5 +55,5 @@ def _seed_tracking(client: Any, artifact_dir: Path, *, name: str) -> SimpleNames
 
 @pytest.fixture
 def seed_tracking() -> Callable[..., SimpleNamespace]:
-    """``seed_tracking(client, artifact_dir, name=…)`` → exp_id / rf / xgb——矩阵两类用例同形的库内状态。"""
+    """``seed_tracking(client, artifact_dir, name=…)`` → exp_id / rf / xgb——矩阵两类用例同形的追踪库内状态。"""
     return _seed_tracking

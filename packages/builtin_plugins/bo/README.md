@@ -553,5 +553,8 @@ make bo-bench SEEDS=8         # 开发环
 - **门 G1–G5**（`scripts/_bo_bench.py`）：vs 随机 / multivariate 验收 / 带命中 /
   漂移时延 / 批语义——初值临别（#193），首跑标定冻结（`PROVISIONAL_GATES`），
   越限自证 `BENCH_FLOOR_BUMP='{"G3_band_ratio": 1.2}'`
+- **门 G6（全流程）不在 bench**：= bo 包三子系统全流程真跑链 `e2e` 绿（clean 六工具 →
+  建模至收局 → predict / explanation → BO 六工具台账 CSV 往返；`make e2e` 选入，
+  #264）——#193 的 G6「全流程断言全绿」由此重述（系统 e2e 设计 #232）
 - **产出**：`runs/*.json` 每臂度量（m1–m7）+ `traj_*.png` 收敛轨迹（种子中位数 +
   IQR 带，#82 防护③ 收敛证据形态）+ `report.md`/`gates.json`

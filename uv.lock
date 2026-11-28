@@ -1600,8 +1600,11 @@ local = [
 [package.dev-dependencies]
 dev = [
     { name = "mflowy-app" },
+    { name = "numpy" },
+    { name = "pandas" },
     { name = "pillow" },
     { name = "pre-commit" },
+    { name = "pyarrow" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1623,8 +1626,11 @@ provides-extras = ["local"]
 [package.metadata.requires-dev]
 dev = [
     { name = "mflowy-app", editable = "packages/app" },
+    { name = "numpy", specifier = ">=2.0.0" },
+    { name = "pandas", specifier = ">=2.2,<3" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "pre-commit", specifier = ">=3.0" },
+    { name = "pyarrow", specifier = ">=12.0.0" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=7.0" },
     { name = "pytest-cov", specifier = ">=5.0" },
@@ -1760,6 +1766,7 @@ dependencies = [
     { name = "numpy" },
     { name = "optuna" },
     { name = "pandas" },
+    { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
@@ -1789,6 +1796,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "optuna", specifier = ">=4.8.0" },
     { name = "pandas", specifier = ">=2.2,<3" },
+    { name = "pyarrow", specifier = ">=12.0.0" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "pytorch-lightning", marker = "extra == 'local'", specifier = ">=2.6.5" },
     { name = "pyyaml", specifier = ">=6.0" },
