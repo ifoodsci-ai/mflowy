@@ -3,10 +3,12 @@
 进程内 ``cli_main(argv)``；领域层接口按缝替换——清洗会话实体
 （``mflowy.data.session.CleaningSession``）、分析 DAG（``_run_analysis``）、问卷生成器
 （``questionnaire.propose_questions``）。参数读 ``examples/soft_sensor/e2e/`` 单源件，
-与 ``e2e`` 真跑用例同一批文件。每工具至少一条正常路径 + 一条关键失败路径。
+与 ``e2e`` 真跑用例同一批文件。每工具至少一条正常路径 + 一条关键失败路径；失败路径走
+真实领域代码（不存在的会话 / 数据文件、幻觉 finding_id、词表外动作）——不靠替身抛异常伪造。
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,13 @@ from mflowy.driver.dag import DAGResult
 pytestmark = pytest.mark.e2e_mock
 
 _ANCHOR = "/task/clean_sessions/cs_1/observation.json"
+_NO_SESSION = "/task/clean_sessions/none/observation.json"  # 不存在的寻址锚——领域层 fail-loud
+
+
+def _missing_session(cli_main, *argv: str) -> None:
+    """寻址锚指向不存在的会话 → 领域层 fail-loud 原音透传。会话实体不替换（真代码读盘）——
+    失败路径不靠替身抛异常来伪造。"""
+    cli_main(*argv).fails_loud(f"会话不存在: {Path(_NO_SESSION).parent}")
 
 
 class _FakeCleaningSession:
@@ -60,6 +69,17 @@ def fake_session(monkeypatch):
     fake = _FakeCleaningSession(calls)
     monkeypatch.setattr(session_mod, "CleaningSession", lambda: fake)  # 工具体内惰性取类再实例化
     return fake
+
+
+@pytest.fixture
+def task_dir(tmp_path):
+    """进程内开真会话的用例钉任务目录（#207 锚定链）：会话根 = ``<task_dir>/clean_sessions``。
+    不钉则落到 cwd——会话目录泄进仓库根（被 .gitignore 挡住，不显眼但每跑一次多一个）。"""
+    from mflowy.utils.path import pin_task_dir, reset_task_dir
+
+    token = pin_task_dir(str(tmp_path))
+    yield tmp_path
+    reset_task_dir(token)
 
 
 @pytest.fixture
@@ -139,6 +159,13 @@ def test_data_load_or_start_non_integer_budget_is_usage_error(cli_main, fake_ses
     assert fake_session._calls == []  # 参数校验先于会话实体
 
 
+def test_data_load_or_start_missing_data_file_exits_one(cli_main):
+    """数据文件不存在：开局即拒（真会话实体读盘），路径随报。"""
+    result = cli_main("data_load_or_start", "--file-path", "/data/no_such.parquet", "--prior", '{"target": "purity"}')
+
+    result.fails_loud("/data/no_such.parquet")
+
+
 # ── data_observe ───────────────────────────────────────────────────────────
 
 
@@ -157,6 +184,10 @@ def test_data_observe_missing_anchor_is_usage_error(cli_main, fake_session):
 
     assert result.rc == 2
     assert "observation_json" in result.err
+
+
+def test_data_observe_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "data_observe", "--observation-json", _NO_SESSION)
 
 
 # ── data_apply ─────────────────────────────────────────────────────────────
@@ -193,6 +224,54 @@ def test_data_apply_without_reason_is_usage_error(cli_main, fake_session):
     assert "reason" in result.err  # 每步决策可审计——理由必填非空
 
 
+def test_data_apply_missing_session_exits_one(cli_main):
+    _missing_session(
+        cli_main,
+        "data_apply",
+        "--observation-json",
+        _NO_SESSION,
+        "--action",
+        "fill_median",
+        "--finding-ids",
+        '["high_null::T3"]',
+        "--reason",
+        "传感器故障缺失",
+        "--params",
+        '{"cols": ["T3"]}',
+    )
+
+
+def test_data_apply_hallucinated_finding_id_is_rejected_by_the_real_session(cli_main, example_data, task_dir, params):
+    """幻觉 finding_id 免费失败（真会话实体）：观测面没有的缺陷不能当处置依据——报错带该 id。"""
+    data = example_data("soft_sensor", rows=params["rows"], root=task_dir)
+    opened = cli_main(
+        "data_load_or_start",
+        "--file-path",
+        str(data),
+        "--prior",
+        json.dumps(params["prior"]),
+        "--max-steps",
+        str(params["max_steps"]),
+    )
+    step = params["apply"]
+
+    result = cli_main(
+        "data_apply",
+        "--observation-json",
+        opened.json()["observation_json"],
+        "--action",
+        step["action"],
+        "--finding-ids",
+        json.dumps([params["hallucinated_finding_id"]]),
+        "--reason",
+        step["reason"],
+        "--params",
+        json.dumps(step["params"]),
+    )
+
+    result.fails_loud(f"finding_ids 引用不存在的 finding：['{params['hallucinated_finding_id']}']")
+
+
 # ── data_rollback ──────────────────────────────────────────────────────────
 
 
@@ -211,6 +290,10 @@ def test_data_rollback_without_version_is_usage_error(cli_main, fake_session):
 
     assert result.rc == 2
     assert "to_version" in result.err
+
+
+def test_data_rollback_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "data_rollback", "--observation-json", _NO_SESSION, "--to-version", "0")
 
 
 # ── data_finish ────────────────────────────────────────────────────────────
@@ -242,6 +325,10 @@ def test_data_finish_non_numeric_gate_is_usage_error(cli_main, fake_session):
     assert "--min-quality" in result.err
 
 
+def test_data_finish_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "data_finish", "--observation-json", _NO_SESSION)
+
+
 # ── data_abandon ───────────────────────────────────────────────────────────
 
 
@@ -258,6 +345,10 @@ def test_data_abandon_missing_anchor_is_usage_error(cli_main, fake_session):
 
     assert result.rc == 2
     assert "observation_json" in result.err
+
+
+def test_data_abandon_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "data_abandon", "--observation-json", _NO_SESSION, "--reason", "改卡重开")
 
 
 # ── data_profile / eda（分析 DAG）──────────────────────────────────────────
@@ -321,6 +412,13 @@ def test_eda_without_target_is_usage_error(cli_main, fake_analysis):
     assert fake_analysis.calls == []
 
 
+def test_eda_missing_data_file_exits_one(cli_main):
+    """数据文件不存在：分析 DAG 真跑（不替换），加载节点 fail-loud，路径随报。"""
+    result = cli_main("eda", "--file-path", "/data/no_such.parquet", "--target", "purity")
+
+    result.fails_loud("/data/no_such.parquet")
+
+
 # ── propose_questions ──────────────────────────────────────────────────────
 
 
@@ -363,3 +461,10 @@ def test_propose_questions_without_file_is_usage_error(cli_main, monkeypatch):
 
     assert result.rc == 2
     assert "file_path" in result.err
+
+
+def test_propose_questions_missing_data_file_exits_one(cli_main):
+    """数据文件不存在：问卷生成器真跑（不替换）读盘即拒，路径随报。"""
+    result = cli_main("propose_questions", "--file-path", "/data/no_such.parquet")
+
+    result.fails_loud("/data/no_such.parquet")

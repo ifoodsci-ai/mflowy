@@ -302,6 +302,13 @@ class CliResult(NamedTuple):
         """stdout 单 JSON 文档（查询类回显契约）→ 解析对象。"""
         return json.loads(self.out)
 
+    def fails_loud(self, needle: str) -> None:
+        """CLI 领域级失败的统一断言面（四包共用）：rc=1（runner 的运行期失败码）、stderr 带领域
+        原音（``needle``）、stdout 不被污染。"""
+        assert self.rc == 1, self.err
+        assert needle in self.err
+        assert self.out == ""
+
 
 @pytest.fixture
 def cli_main(monkeypatch, capsys) -> Callable[..., CliResult]:

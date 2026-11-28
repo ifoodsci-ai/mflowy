@@ -3,7 +3,8 @@
 进程内 ``cli_main(argv)``；领域层接口按缝替换——study（``study.open_study`` /
 ``init_from_history``；工具侧「开 study + 挂 sampler + 解析空间」的真实组合照常跑）。
 学习信号是对标签的纯计算，故 ``bo_tell`` 四场景以 mock study 状态驱动真实计算。参数与 mock 状态读 ``examples/soft_sensor/e2e/bo.json``
-单源件，与 ``e2e`` 真跑用例同一文件。每工具至少一条正常路径 + 一条关键失败路径。
+单源件，与 ``e2e`` 真跑用例同一文件。每工具至少一条正常路径 + 一条关键失败路径；失败路径
+走真实领域代码（不存在的 study db、词表外原因）——不靠替身抛异常伪造。
 """
 
 import json
@@ -26,6 +27,7 @@ from mflowy.bo.study import (
 pytestmark = pytest.mark.e2e_mock
 
 _SCHEMA = ["feed_flow", "feed_temp", "pressure", "catalyst_age", "product_grade"]  # 特征列 = 历史列减目标列
+_NO_STUDY = "/task/bo_studies/none/study.db"  # 不存在的 study db——领域层 fail-loud
 
 
 def _trial(number, point, *, label=None, state=optuna.trial.TrialState.COMPLETE, value=None):
@@ -203,6 +205,15 @@ def test_bo_ask_non_positive_batch_is_usage_error(cli_main, seam):
     assert "n_candidates" in result.err
 
 
+def _missing_study(cli_main, *argv: str) -> None:
+    """study db 不存在 → 领域层 fail-loud 原音透传。``open_study`` 不替换（真代码查盘）。"""
+    cli_main(*argv).fails_loud(f"study db 不存在：{_NO_STUDY}")
+
+
+def test_bo_ask_missing_study_exits_one(cli_main):
+    _missing_study(cli_main, "bo_ask", "--study-db", _NO_STUDY, "--n-candidates", "3")
+
+
 # ── bo_prune ───────────────────────────────────────────────────────────────
 
 
@@ -266,6 +277,10 @@ def test_bo_diversity_check_non_positive_batch_is_usage_error(cli_main, seam):
 
     assert result.rc == 2
     assert "batch_size" in result.err
+
+
+def test_bo_diversity_check_missing_study_exits_one(cli_main):
+    _missing_study(cli_main, "bo_diversity_check", "--study-db", _NO_STUDY, "--candidates", "[40]", "--batch-size", "1")
 
 
 # ── bo_tell：四场景（mock study 状态驱动真实信号计算）────────────────────────
@@ -384,3 +399,9 @@ def test_bo_export_dataset_without_output_path_is_usage_error(cli_main, seam):
 
     assert result.rc == 2
     assert "output_path" in result.err
+
+
+def test_bo_export_dataset_missing_study_exits_one(cli_main, tmp_path):
+    _missing_study(
+        cli_main, "bo_export_dataset", "--study-db", _NO_STUDY, "--output-path", str(tmp_path / "out.parquet")
+    )

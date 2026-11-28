@@ -3,10 +3,12 @@
 进程内 ``cli_main(argv)``；领域层接口按缝替换——建模会话引擎（``tools._session``）、
 JobProvider（``tools._get_job_provider``）、全局设置写入（``utils.settings.write_key``）。
 参数读 ``examples/iris/e2e/`` 单源件，与 ``e2e`` 真跑用例同一批文件。每工具至少一条
-正常路径 + 一条关键失败路径。
+正常路径 + 一条关键失败路径；失败路径走真实领域代码（不存在的会话 / 数据文件 / 模型 run、
+词表外动作与节点）——不靠替身抛异常伪造。
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +18,7 @@ from mflowy.model.job_provider.protocol import JobOutcome
 pytestmark = pytest.mark.e2e_mock
 
 _ANCHOR = "/task/modeling_sessions/ms_1/observation.json"
+_NO_SESSION = "/task/modeling_sessions/none/observation.json"  # 不存在的寻址锚——领域层 fail-loud
 _RUN_ID = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 _K_RF = "RF|passthrough|passthrough"
 
@@ -134,6 +137,12 @@ def steps(e2e_steps):
     return e2e_steps("iris", "modeling_steps")
 
 
+def _missing_session(cli_main, *argv: str) -> None:
+    """寻址锚指向不存在的会话 → 领域层 fail-loud 原音透传。会话引擎不替换（真代码读盘）——
+    失败路径不靠替身抛异常来伪造。"""
+    cli_main(*argv).fails_loud(f"会话不存在: {Path(_NO_SESSION).parent}")
+
+
 def _dag(status: str, error: str = "") -> DAGResult:
     return DAGResult(experiment_id="exp-9", status=status, error=error, runs=[], graph="graph TD; A")
 
@@ -150,7 +159,7 @@ def test_validate_modeling_steps_reports_graph_for_valid_fragment(cli_main, step
     assert "model__RF" in out["graph"]  # DAG mermaid 预览
 
 
-def test_validate_modeling_steps_returns_error_document_for_unknown_step(cli_main):
+def test_validate_modeling_steps_returns_error_document_for_unknown_node(cli_main):
     result = cli_main(
         "validate_modeling_steps",
         "--kwargs-json",
@@ -214,6 +223,21 @@ def test_hyperparameters_search_without_name_is_usage_error(cli_main, fake_provi
     assert fake_provider.calls == []  # 参数校验先于受理
 
 
+def test_hyperparameters_search_rejects_unknown_node_before_running(cli_main):
+    """步骤片段引用词表外节点：真编译即拒（不替换），不进任何执行。"""
+    result = cli_main(
+        "hyperparameters_search",
+        "--modeling-steps",
+        "- no_such_node:\n    name: 词表外\n",
+        "--name",
+        "e2e-iris",
+        "--desc",
+        "词表外",
+    )
+
+    result.fails_loud("no_such_node")
+
+
 def test_modeling_finished_dag_streams_without_json_echo(cli_main, fake_provider, steps):
     fake_provider.outcome = JobOutcome.finished(dag_result=_dag("finished"))
 
@@ -272,6 +296,17 @@ def test_explanation_without_model_is_usage_error(cli_main, fake_provider, steps
     assert "model" in result.err
 
 
+def test_explanation_unknown_model_run_exits_one(cli_main, steps):
+    """模型 run 不在追踪库：寻址即拒（真查库，不替换），run id 随报。"""
+    missing = "0" * 32
+
+    result = cli_main(
+        "explanation", "--modeling-steps", steps, "--model", missing, "--name", "e2e-explain", "--desc", "SHAP"
+    )
+
+    result.fails_loud(missing)  # 被查 id 随报；不钉 mlflow 的报错文案
+
+
 def test_predict_addresses_model_and_data(cli_main, fake_provider, tmp_path):
     rows = tmp_path / "rows.csv"
     rows.write_text("a,b\n1,2\n", encoding="utf-8")
@@ -292,6 +327,13 @@ def test_predict_without_model_is_usage_error(cli_main, fake_provider, tmp_path)
 
     assert result.rc == 2
     assert "model" in result.err
+
+
+def test_predict_missing_data_file_exits_one(cli_main):
+    """待预测数据文件不存在：寻址即拒（真读盘，不替换），路径随报。"""
+    result = cli_main("predict", "--data", "/data/no_such.parquet", "--model", _RUN_ID)
+
+    result.fails_loud("/data/no_such.parquet")
 
 
 # ── 建模会话工具（环境面在会话引擎）────────────────────────────────────────
@@ -350,6 +392,23 @@ def test_modeling_load_or_start_non_integer_budget_is_usage_error(cli_main, fake
     assert fake_session._calls == []
 
 
+def test_modeling_load_or_start_missing_data_file_exits_one(cli_main):
+    """数据文件不存在：开局即拒（真会话引擎读盘），路径随报。"""
+    result = cli_main(
+        "modeling_load_or_start",
+        "--file-path",
+        "/data/no_such.parquet",
+        "--cv-card",
+        "cv: 2",
+        "--target",
+        "t",
+        "--task",
+        "classification",
+    )
+
+    result.fails_loud("/data/no_such.parquet")
+
+
 def test_modeling_observe_returns_decision_face(cli_main, fake_session):
     result = cli_main("modeling_observe", "--observation-json", _ANCHOR)
 
@@ -363,6 +422,10 @@ def test_modeling_observe_missing_anchor_is_usage_error(cli_main, fake_session):
 
     assert result.rc == 2
     assert "observation_json" in result.err
+
+
+def test_modeling_observe_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "modeling_observe", "--observation-json", _NO_SESSION)
 
 
 def test_modeling_apply_passes_node_and_params(cli_main, fake_session, params):
@@ -390,6 +453,27 @@ def test_modeling_apply_without_node_is_usage_error(cli_main, fake_session):
     assert "node" in result.err
 
 
+def test_modeling_apply_missing_session_exits_one(cli_main):
+    _missing_session(
+        cli_main,
+        "modeling_apply",
+        "--observation-json",
+        _NO_SESSION,
+        "--node",
+        "select_model",
+        "--params",
+        '{"method": "RF"}',
+    )
+
+
+def test_modeling_apply_unknown_action_is_rejected_with_the_vocabulary(cli_main):
+    """词表外动作：动作面校验先于会话寻址——报错带九动作面清单（fail-loud 带候选）。"""
+    result = cli_main("modeling_apply", "--observation-json", _NO_SESSION, "--node", "no_such_action", "--params", "{}")
+
+    result.fails_loud("动作 `no_such_action` 不在词表")
+    assert "select_model" in result.err  # 候选清单随报
+
+
 def test_modeling_rollback_returns_restored_observation(cli_main, fake_session):
     result = cli_main("modeling_rollback", "--observation-json", _ANCHOR)
 
@@ -403,6 +487,10 @@ def test_modeling_rollback_missing_anchor_is_usage_error(cli_main, fake_session)
 
     assert result.rc == 2
     assert "observation_json" in result.err
+
+
+def test_modeling_rollback_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "modeling_rollback", "--observation-json", _NO_SESSION)
 
 
 def test_modeling_finish_collects_report_into_deliverables(cli_main, fake_session, tmp_path):
@@ -421,6 +509,10 @@ def test_modeling_finish_without_report_is_usage_error(cli_main, fake_session):
 
     assert result.rc == 2
     assert "pdf" in result.err
+
+
+def test_modeling_finish_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "modeling_finish", "--observation-json", _NO_SESSION, "--pdf", "/task/no_such.pdf")
 
 
 def test_modeling_report_findings_passes_key_and_findings(cli_main, fake_session, params):
@@ -447,6 +539,12 @@ def test_modeling_report_findings_without_key_is_usage_error(cli_main, fake_sess
     assert "key" in result.err
 
 
+def test_modeling_report_findings_missing_session_exits_one(cli_main):
+    _missing_session(
+        cli_main, "modeling_report_findings", "--observation-json", _NO_SESSION, "--key", _K_RF, "--findings", "[]"
+    )
+
+
 def test_modeling_abandon_returns_ack_with_reason(cli_main, fake_session):
     result = cli_main("modeling_abandon", "--observation-json", _ANCHOR, "--reason", "改协议重开")
 
@@ -460,6 +558,10 @@ def test_modeling_abandon_missing_anchor_is_usage_error(cli_main, fake_session):
 
     assert result.rc == 2
     assert "observation_json" in result.err
+
+
+def test_modeling_abandon_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "modeling_abandon", "--observation-json", _NO_SESSION, "--reason", "改协议重开")
 
 
 def test_draw_taylor_diagram_fans_in_final_runs(cli_main, fake_session):
@@ -477,6 +579,10 @@ def test_draw_taylor_diagram_without_runs_is_usage_error(cli_main, fake_session)
     assert "run_ids" in result.err
 
 
+def test_draw_taylor_diagram_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "draw_taylor_diagram", "--observation-json", _NO_SESSION, "--run-ids", '["r1"]')
+
+
 def test_modeling_report_skeleton_returns_report_material(cli_main, fake_session):
     result = cli_main("modeling_report_skeleton", "--observation-json", _ANCHOR)
 
@@ -490,6 +596,10 @@ def test_modeling_report_skeleton_missing_anchor_is_usage_error(cli_main, fake_s
 
     assert result.rc == 2
     assert "observation_json" in result.err
+
+
+def test_modeling_report_skeleton_missing_session_exits_one(cli_main):
+    _missing_session(cli_main, "modeling_report_skeleton", "--observation-json", _NO_SESSION)
 
 
 # ── switch_job_provider（执行模式切换）─────────────────────────────────────
