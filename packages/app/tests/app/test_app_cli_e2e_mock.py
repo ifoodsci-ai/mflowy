@@ -3,8 +3,8 @@
 进程内 ``cli_main(argv)``：真注册表 → 旗标编译 → 分发 → 输出契约 / fail-loud 退出码。
 领域层接口按 adapter 缝替换——节点目录（``fake_plugins``）、平台 client
 （``tools._platform_client``）、平台登录（``utils.auth.login``）；追踪观察面的被查状态
-用 tmp sqlite 真库（输入 / 状态受控）。app 工具的入参都是用例内即造的临时状态或字面量
-（不绑定任务的工具入参落位待裁定——#263 未裁项）。每个工具至少一条正常路径 + 一条关键失败路径。
+用 tmp sqlite 真库（输入 / 状态受控）。不绑定任务的工具入参落包级 conftest（两类用例同读）
+或用例内联，同为单源（#263 裁定）。每个工具至少一条正常路径 + 一条关键失败路径。
 """
 
 import zipfile
@@ -16,8 +16,9 @@ import pytest
 pytestmark = pytest.mark.e2e_mock
 
 
-def _seed_catalog(fake_plugins):
-    fake_plugins.setdefault("load", {})["csv"] = lambda: None
+def _seed_catalog(fake_plugins, namespace):
+    """伪目录：``namespace`` 组一个桩节点 + clean 组一个节点（可选分组清单随报的断言用——节点名无关）。"""
+    fake_plugins.setdefault(namespace, {})["stub"] = lambda: None
     fake_plugins.setdefault("clean", {})["drop_missing_rows"] = lambda: None
 
 
@@ -117,17 +118,14 @@ def test_unknown_tool_exits_one_with_candidates(cli_main):
 # ── file_hash ──────────────────────────────────────────────────────────────
 
 
-def test_file_hash_returns_fingerprint_json(cli_main, tmp_path):
-    target = tmp_path / "data.bin"
-    target.write_bytes(b"abc")
-
-    result = cli_main("file_hash", "--path", str(target))
+def test_file_hash_returns_fingerprint_json(cli_main, hashed_file):
+    result = cli_main("file_hash", "--path", str(hashed_file.path))
 
     assert result.rc == 0
     assert result.json() == {
-        "path": str(target),
-        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",  # sha256("abc") 已知字面量
-        "size_bytes": 3,
+        "path": str(hashed_file.path),
+        "sha256": hashed_file.sha256,
+        "size_bytes": hashed_file.size_bytes,
     }
 
 
@@ -142,17 +140,17 @@ def test_file_hash_missing_path_exits_one(cli_main):
 # ── list_nodes ─────────────────────────────────────────────────────────────
 
 
-def test_list_nodes_filters_by_namespace_flag(cli_main, fake_plugins):
-    _seed_catalog(fake_plugins)
+def test_list_nodes_filters_by_namespace_flag(cli_main, fake_plugins, list_nodes_ns):
+    _seed_catalog(fake_plugins, list_nodes_ns)
 
-    result = cli_main("list_nodes", "--namespace", "load")
+    result = cli_main("list_nodes", "--namespace", list_nodes_ns)
 
     assert result.rc == 0
-    assert [ns["namespace"] for ns in result.json()] == ["load"]
+    assert [ns["namespace"] for ns in result.json()] == [list_nodes_ns]
 
 
-def test_list_nodes_kwargs_json_escape_hatch(cli_main, fake_plugins):
-    _seed_catalog(fake_plugins)
+def test_list_nodes_kwargs_json_escape_hatch(cli_main, fake_plugins, list_nodes_ns):
+    _seed_catalog(fake_plugins, list_nodes_ns)
 
     result = cli_main("list_nodes", "--kwargs-json", '{"namespace": "clean"}')
 
@@ -160,20 +158,20 @@ def test_list_nodes_kwargs_json_escape_hatch(cli_main, fake_plugins):
     assert [ns["namespace"] for ns in result.json()] == ["clean"]
 
 
-def test_list_nodes_unknown_namespace_exits_one_with_options(cli_main, fake_plugins):
-    _seed_catalog(fake_plugins)
+def test_list_nodes_unknown_namespace_exits_one_with_options(cli_main, fake_plugins, list_nodes_ns):
+    _seed_catalog(fake_plugins, list_nodes_ns)
 
     result = cli_main("list_nodes", "--namespace", "nope")
 
     assert result.rc == 1
     assert "not found" in result.err
-    assert "'clean'" in result.err and "'load'" in result.err  # 可选 namespace 随报
+    assert "'clean'" in result.err and f"'{list_nodes_ns}'" in result.err  # 可选 namespace 随报
 
 
-def test_named_flag_and_kwargs_json_same_key_exits_two(cli_main, fake_plugins):
-    _seed_catalog(fake_plugins)
+def test_named_flag_and_kwargs_json_same_key_exits_two(cli_main, fake_plugins, list_nodes_ns):
+    _seed_catalog(fake_plugins, list_nodes_ns)
 
-    result = cli_main("list_nodes", "--namespace", "load", "--kwargs-json", '{"namespace": "clean"}')
+    result = cli_main("list_nodes", "--namespace", list_nodes_ns, "--kwargs-json", '{"namespace": "clean"}')
 
     assert result.rc == 2
     assert "参数来源冲突" in result.err
@@ -182,12 +180,12 @@ def test_named_flag_and_kwargs_json_same_key_exits_two(cli_main, fake_plugins):
 # ── get_node_info ──────────────────────────────────────────────────────────
 
 
-def test_get_node_info_returns_node_schema(cli_main):
-    result = cli_main("get_node_info", "--namespace", "load", "--node-name", "csv")
+def test_get_node_info_returns_node_schema(cli_main, node_info_target):
+    result = cli_main("get_node_info", "--namespace", node_info_target.namespace, "--node-name", node_info_target.node)
 
     assert result.rc == 0
     info = result.json()
-    assert info["key"] == "load__csv"
+    assert info["key"] == node_info_target.key
     assert "source" in info["parameters_schema"]["required"]
 
 
@@ -281,29 +279,27 @@ def test_get_run_unknown_id_exits_one(cli_main, tracking_store):
 # ── sessions_gc ────────────────────────────────────────────────────────────
 
 
-def test_sessions_gc_dry_run_lists_stale_sessions(cli_main, tmp_path, mk_session):
-    mk_session(tmp_path, "old", days_old=40)
-    mk_session(tmp_path, "fresh", days_old=1)
+def test_sessions_gc_dry_run_lists_stale_sessions(cli_main, tmp_path, stale_sessions):
+    stale = stale_sessions(tmp_path)
 
     result = cli_main("sessions_gc", "--root", str(tmp_path), "--ttl-days", "30")
 
     assert result.rc == 0
     out = result.json()
     assert out["scanned_roots"] == [str(tmp_path)]
-    assert [e["session_id"] for e in out["would_delete"]] == ["old"]
-    assert (tmp_path / "old").is_dir()  # 缺省只列不删（安全缺省）
+    assert [e["session_id"] for e in out["would_delete"]] == [stale.stale]
+    assert (tmp_path / stale.stale).is_dir()  # 缺省只列不删（安全缺省）
 
 
-def test_sessions_gc_no_dry_run_deletes_stale_only(cli_main, tmp_path, mk_session):
-    mk_session(tmp_path, "old", days_old=40)
-    mk_session(tmp_path, "fresh", days_old=1)
+def test_sessions_gc_no_dry_run_deletes_stale_only(cli_main, tmp_path, stale_sessions):
+    stale = stale_sessions(tmp_path)
 
     result = cli_main("sessions_gc", "--root", str(tmp_path), "--no-dry-run")
 
     assert result.rc == 0
-    assert [e["session_id"] for e in result.json()["deleted"]] == ["old"]
-    assert not (tmp_path / "old").exists()
-    assert (tmp_path / "fresh").is_dir()
+    assert [e["session_id"] for e in result.json()["deleted"]] == [stale.stale]
+    assert not (tmp_path / stale.stale).exists()
+    assert (tmp_path / stale.fresh).is_dir()
 
 
 def test_sessions_gc_non_integer_ttl_is_usage_error(cli_main, tmp_path):

@@ -98,7 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ccp_alpha`（150 行小数据下缺省搜索空间会把树压成只预测多数类的单叶桩，macro-F1
   0.17，真跑「训练好的会话」名不副实）；步骤片段同过示例 YAML 反漂移门
   （`tests/test_examples_yaml.py`——`e2e_mock` 的替身从不编译片段，不受此门则词表漂移要到
-  `make e2e` 才暴露）；指标下限不在本票范围，见 #264
+  `make e2e` 才暴露）；不绑定任务的工具入参落包级 conftest 或用例内联，同为单源（2026-11-28
+  裁定）；指标下限不在本票范围，见 #264
 - **矩阵钉出的产品缺陷修复**：
   - `get_run` 工件路径粘连（mlflow 3 的 `artifact_uri` 末尾无斜杠，拼出
     `…/artifactsnotes.txt` 这类不存在的路径）

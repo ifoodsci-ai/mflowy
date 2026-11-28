@@ -2,8 +2,8 @@
 
 真 ``mflowy`` 子进程——可调通、输出契约、落盘工件。平台绑定工具（login / ensure /
 logs / download）不对平台测（#263 裁定：平台侧只连开发环境跑镜像冒烟），覆盖面住 ``e2e_mock``
-的平台替身。app 工具入参即例内临时状态（不绑定任务的工具
-入参落位待裁定——#263 未裁项）；被查状态构造与 ``e2e_mock`` 同形（包级 conftest 公共件）。
+的平台替身。不绑定任务的工具入参落包级 conftest（两类用例同读）或用例内联，同为单源
+（#263 裁定）。
 """
 
 from pathlib import Path
@@ -26,33 +26,26 @@ def seeded(mflowy_cli, seed_tracking, tmp_path) -> SimpleNamespace:
 # ── file_hash ──────────────────────────────────────────────────────────────
 
 
-def test_file_hash_fingerprints_real_file(mflowy_cli, tmp_path):
-    target = tmp_path / "data.bin"
-    target.write_bytes(b"abc")
+def test_file_hash_fingerprints_real_file(mflowy_cli, hashed_file):
+    out = mflowy_cli.json("file_hash", path=str(hashed_file.path))
 
-    out = mflowy_cli.json("file_hash", path=str(target))
-
-    assert out == {
-        "path": str(target),
-        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        "size_bytes": 3,
-    }  # sha256("abc") 已知字面量
+    assert out == {"path": str(hashed_file.path), "sha256": hashed_file.sha256, "size_bytes": hashed_file.size_bytes}
 
 
 # ── list_nodes / get_node_info ─────────────────────────────────────────────
 
 
-def test_list_nodes_lists_real_catalog(mflowy_cli):
-    out = mflowy_cli.json("list_nodes", namespace="load")
+def test_list_nodes_lists_real_catalog(mflowy_cli, node_info_target):
+    out = mflowy_cli.json("list_nodes", namespace=node_info_target.namespace)
 
-    assert [ns["namespace"] for ns in out] == ["load"]
-    assert "load__csv" in [node["name"] for node in out[0]["nodes"]]
+    assert [ns["namespace"] for ns in out] == [node_info_target.namespace]
+    assert node_info_target.key in [node["name"] for node in out[0]["nodes"]]
 
 
-def test_get_node_info_returns_real_node_schema(mflowy_cli):
-    info = mflowy_cli.json("get_node_info", namespace="load", node_name="csv")
+def test_get_node_info_returns_real_node_schema(mflowy_cli, node_info_target):
+    info = mflowy_cli.json("get_node_info", namespace=node_info_target.namespace, node_name=node_info_target.node)
 
-    assert info["key"] == "load__csv"
+    assert info["key"] == node_info_target.key
     assert "source" in info["parameters_schema"]["required"]
 
 
@@ -84,18 +77,17 @@ def test_get_run_returns_real_run_with_resolvable_artifact(mflowy_cli, seeded):
 # ── sessions_gc ────────────────────────────────────────────────────────────
 
 
-def test_sessions_gc_lists_then_deletes_real_stale_sessions(mflowy_cli, tmp_path, mk_session):
+def test_sessions_gc_lists_then_deletes_real_stale_sessions(mflowy_cli, tmp_path, stale_sessions):
     root = tmp_path / "clean_sessions"
-    mk_session(root, "old", days_old=40)
-    mk_session(root, "fresh", days_old=1)
+    stale = stale_sessions(root)
 
     listed = mflowy_cli.json("sessions_gc", root=str(root))
 
-    assert [e["session_id"] for e in listed["would_delete"]] == ["old"]
-    assert (root / "old").is_dir()  # 缺省只列不删
+    assert [e["session_id"] for e in listed["would_delete"]] == [stale.stale]
+    assert (root / stale.stale).is_dir()  # 缺省只列不删
 
     swept = mflowy_cli.json("sessions_gc", root=str(root), dry_run=False)
 
-    assert [e["session_id"] for e in swept["deleted"]] == ["old"]
-    assert not (root / "old").exists()
-    assert (root / "fresh").is_dir()
+    assert [e["session_id"] for e in swept["deleted"]] == [stale.stale]
+    assert not (root / stale.stale).exists()
+    assert (root / stale.fresh).is_dir()

@@ -1,6 +1,6 @@
 """app 测试公共件：遥测默认 off——CLI 分发集成测试绝不触网；CLI 工具矩阵（``e2e_mock`` /
-``e2e``）同形的被查状态构造件（系统 e2e 设计 #232）；``e2e_remote`` 平台开发环境链的真跑台
-（登录态落隔离 HOME、只连开发环境）。
+``e2e``）同形的被查状态构造件与不绑定任务工具的测试入参（系统 e2e 设计 #232——e2e_mock 与 e2e
+两类用例同读一份，单源）；``e2e_remote`` 平台开发环境链的真跑台（登录态落隔离 HOME、只连开发环境）。
 
 遥测自有测试（test_telemetry*）按用例显式管理 env/HOME，覆盖本缺省。
 """
@@ -35,10 +35,57 @@ def _mk_session(root: Path, sid: str, days_old: float) -> None:
     os.utime(d / "manifest.json", (stamp, stamp))
 
 
+# ── 不绑定任务的工具：测试入参（#263 裁定 2026-11-28）──────────────────────────
+# 入参落 conftest 或用例内联，同为单源——e2e_mock 与 e2e 两类用例同读一份，不在两个测试文件里各写一遍。
+# 这里只放「两类用例都用到」的；只用一次的入参内联在用例里。
+
+FILE_HASH_SAMPLE = b"abc"
+FILE_HASH_SAMPLE_SHA256 = (
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"  # sha256(FILE_HASH_SAMPLE)，已知字面量
+)
+FILE_HASH_SAMPLE_SIZE = 3
+LIST_NODES_NAMESPACE = "load"  # 词表过滤的目标分组（内置 load 目录恒在）
+LIST_NODES_NODE = "csv"  # get_node_info 的查询目标（load__csv）
+
+
 @pytest.fixture
-def mk_session() -> Callable[..., None]:
-    """``mk_session(root, sid, days_old)``——矩阵两类用例同读的会话目录构造。"""
-    return _mk_session
+def list_nodes_ns() -> str:
+    """list_nodes 的目标分组——两类用例同一份（测试模块不裸 import conftest：多树收集下会被
+    同名 conftest 影子，故常量一律经夹具下发）。"""
+    return LIST_NODES_NAMESPACE
+
+
+@pytest.fixture
+def node_info_target() -> SimpleNamespace:
+    """get_node_info 的查询目标（``namespace`` / ``node`` / 期望键 ``key``）——两类用例同一份。"""
+    return SimpleNamespace(
+        namespace=LIST_NODES_NAMESPACE,
+        node=LIST_NODES_NODE,
+        key=f"{LIST_NODES_NAMESPACE}__{LIST_NODES_NODE}",
+    )
+
+
+@pytest.fixture
+def hashed_file(tmp_path) -> SimpleNamespace:
+    """``data.bin``（内容 = ``FILE_HASH_SAMPLE``）落 tmp——file_hash 两类用例的同一份输入；
+    期望指纹 = ``FILE_HASH_SAMPLE_SHA256`` / ``FILE_HASH_SAMPLE_SIZE``。"""
+    target = tmp_path / "data.bin"
+    target.write_bytes(FILE_HASH_SAMPLE)
+    return SimpleNamespace(path=target, sha256=FILE_HASH_SAMPLE_SHA256, size_bytes=FILE_HASH_SAMPLE_SIZE)
+
+
+@pytest.fixture
+def stale_sessions() -> Callable[..., SimpleNamespace]:
+    """``stale_sessions(root)``：造一旧（40 天前）一新（1 天前）两个会话目录——sessions_gc 两类
+    用例的同一份被扫状态；回 ``stale`` / ``fresh`` 两个会话 id。"""
+
+    def _seed(root: Path) -> SimpleNamespace:
+        root.mkdir(parents=True, exist_ok=True)
+        _mk_session(root, "old", days_old=40)
+        _mk_session(root, "fresh", days_old=1)
+        return SimpleNamespace(stale="old", fresh="fresh")
+
+    return _seed
 
 
 def _seed_tracking(client: Any, artifact_dir: Path, *, name: str) -> SimpleNamespace:
