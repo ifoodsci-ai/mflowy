@@ -1,4 +1,4 @@
-.PHONY: install build build-whl test test-cov typecheck lint fmt precommit clean help e2e e2e-smoke e2e-mock bo-bench e2e-remote e2e-remote-tools ui
+.PHONY: install build build-whl test test-cov typecheck lint fmt precommit clean help e2e e2e-smoke e2e-mock bo-bench e2e-remote ui
 
 # 默认目标
 help:
@@ -10,7 +10,7 @@ help:
 	@echo "  make install          安装全部依赖"
 	@echo "  make build            构建 Docker 镜像（全部依赖，自动先建 wheel）"
 	@echo "  make build-whl        构建 wheel 至 dist/（uvx 分发与镜像构建产物）"
-	@echo "  make test             运行测试（含 e2e_mock，不含 e2e 真跑）"
+	@echo "  make test             运行测试（含 e2e_mock，不含 e2e 真跑与 e2e_remote 平台链）"
 	@echo "  make test-cov         运行测试并产出覆盖率（term 日志 + coverage.xml，CI 消费）"
 	@echo "  make typecheck        运行 pyright 类型检查（basic 档，门范围 packages+tests）"
 	@echo "  make lint             运行 ruff 检查"
@@ -21,8 +21,7 @@ help:
 	@echo "  make e2e-smoke        纯 CLI 冒烟：对全部工具直调 -h/--help，只看退出码"
 	@echo "  make e2e-mock         pytest -m e2e_mock（进程内 CLI 工具 mock 验证；make test 已含）"
 	@echo "  make bo-bench         BO 推荐质量合成基准门（6 族×场景×臂×25 种子，G1–G5——#193/#231，人肉门）"
-	@echo "  make e2e-remote       S0/S1 平台契约回归（remote 系列 PR 门禁，需本地 k3s dev 集群）"
-	@echo "  make e2e-remote-tools  平台绑定工具的 e2e 真跑（app 包 remote 模块；需已登录 + k3s 集群 + MFLOWY_PLATFORM_JOB_PRESET）"
+	@echo "  make e2e-remote       平台开发环境链 e2e_remote：login / ensure_platform_experiment 命令 + platform_client 镜像冒烟任务（需本地 k3s dev 集群，只连开发环境）"
 	@echo "  make ui [P=]          启动 MLflow UI 查看实验记录"
 	@echo ""
 	@echo "镜像覆盖（可选，tag 缺省 = 版本钉 training-job:\$$(WHL_VERSION)，latest 已退役）:"
@@ -35,7 +34,7 @@ install:
 	uv sync --reinstall-package mflowy-data --all-extras --all-groups
 	uv lock
 
-# 运行全量测试（tests/ 根 + packages/*/tests，见 pyproject testpaths）——e2e 真跑缺省不选入，
+# 运行全量测试（tests/ 根 + packages/*/tests，见 pyproject testpaths）——e2e 真跑与 e2e_remote 平台链缺省不选入，
 # 排除规则单源住 pyproject [tool.pytest.ini_options] addopts（e2e_mock 在内）
 test:
 	uv run pytest
@@ -86,21 +85,16 @@ fmt:
 precommit:
 	uv run pre-commit install
 
-# S0/S1 平台契约回归（remote 实现系列 PR 合并门禁——docs/research/2026-11-11-e2e-remote-runbook.md）：
-# 平台面 curl 驱动（OTP 登录 → 建实验 → 上传 → CreateJob cmd=sh → 轮询 → 断言），
-# 钉住上游契约、与 mflowy 实现解耦。需本地 k3s dev 集群 + OTP 账号 + redis 容器，
-# 人肉门（对齐 make e2e 形态，不进常规 PR 门）；OTP 连续登录间隔 ≥65s。
-# 镜像前置（S0.1）：make build（版本钉 training-job:$(WHL_VERSION)）→ docker save → k3s 导入
+# 平台开发环境链（e2e_remote marker，#263 裁定 2026-11-28）：login / ensure_platform_experiment 两个命令
+# 打真实平台的开发环境，再由 platform_client（RemoteExperimentClient）提交「-h/--help >> ./result.txt」
+# 镜像冒烟任务、轮询日志、取回 outputs zip——断言全走 client 的方法面。链住 app 包
+# （packages/app/tests/app/test_app_cli_e2e_remote.py），缺省不选入（pyproject addopts）。
+# 隔离：登录态由测试侧 OTP 引导写入本链自己的临时 HOME（验收测试账号），真实 ~/.mflowy 不被触达；
+# 遥测 off；只连开发环境——网关缺省本地 k3s（回环地址），非回环须显式 MFLOWY_E2E_PLATFORM_ENV=dev。
+# 前提不满足即失败、不跳过：本地 k3s dev 集群可达 + redis 容器可读（取验证码）+ 镜像已按被测版本
+# 导入（runbook S0.1）+ preset 在列（MFLOWY_E2E_PRESET，缺省 cpu-standard）。人肉门。
 e2e-remote:
-	bash scripts/_e2e_remote_platform.sh
-
-# S2+ 工具面 E2E（remote 系列门禁的工具段）：平台绑定 4 工具的 e2e 真跑用例住 app 包
-# （packages/app/tests/app/test_app_cli_remote_e2e.py），缺省 deselect、由本目标置
-# MFLOWY_E2E_REMOTE=1 选入（系统 e2e 设计 #232；机制见 pyproject + 根 conftest）。
-# 前提不满足即失败、不跳过：本地 k3s dev 集群可达 + ~/.mflowy/credentials.json 已登录
-# （access 过期自动 refresh）+ 提交段 MFLOWY_PLATFORM_JOB_PRESET=<preset 名>。人肉门。
-e2e-remote-tools:
-	MFLOWY_E2E_REMOTE=1 uv run --extra local pytest -m e2e packages/app/tests/app/test_app_cli_remote_e2e.py
+	uv run --extra local pytest -m e2e_remote packages/app/tests/app/test_app_cli_e2e_remote.py
 
 # ── 系统 e2e 设计（#232）：CLI 工具测试三层入口 ────────────────────────────────
 # marker 语义与「真跑缺省不选入」的规则单源住 pyproject [tool.pytest.ini_options]；

@@ -1,7 +1,7 @@
 # E2E 验收 runbook——RemoteJobProvider 接入上游实验服务
 
 > [E2E 验收 runbook 票](https://github.com/ifoodsci-ai/mflowy/issues/165) 产物（task 票，2026-11-11；随切片①实现 PR 入仓）。
-> **地位**：remote 实现系列 PR 的合并门禁——每 PR 标注必过阶段（见文末汇总表），所涉阶段全绿才可合；系列收尾跑全链。决策地图 [Wayfinder: RemoteJobProvider 接入上游实验服务](https://github.com/ifoodsci-ai/mflowy/issues/153) 不出实现代码——本文是**验收判据文本**，S0/S1 平台面可执行驱动已随切片①落仓（`make e2e-remote` → `scripts/_e2e_remote_platform.sh`；S2+ 工具面驱动现住 app 包 remote 模块的 `e2e` 用例，入口 `make e2e-remote-tools`——见 S0「驱动方式」，系统 e2e 设计 [#232](https://github.com/ifoodsci-ai/mflowy/issues/232)）。
+> **地位**：remote 实现系列 PR 的合并门禁——每 PR 标注必过阶段（见文末汇总表），所涉阶段全绿才可合；系列收尾跑全链。决策地图 [Wayfinder: RemoteJobProvider 接入上游实验服务](https://github.com/ifoodsci-ai/mflowy/issues/153) 不出实现代码——本文是**验收判据文本**，平台侧的可执行驱动 = `make e2e-remote`，走 pytest 的 `e2e_remote` marker（系统 e2e 设计 [#232](https://github.com/ifoodsci-ai/mflowy/issues/232)，#263 裁定 2026-11-28）：`login` / `ensure_platform_experiment` 命令 + `platform_client.py` 提交镜像冒烟任务，见 S0「驱动方式」。原 curl 版 S0/S1 驱动（切片①入仓）已随之退役。
 >
 > **阶段徽标**（上游依赖维度；素材维度见下）：
 > - 🟢 = 实现落地后即可执行，上游无阻塞
@@ -30,7 +30,7 @@
 3. preset 断言（OTP web token 查 `GET /api/v1/job-presets`——该路对 web token 的可达性 #161 **未留档**，#161 驱动是以种子 id 直提 CreateJob；不通则以 S1 CreateJob 受理成功为替代证据并记录）：**hard** = cpu-standard 在列；**warn 级**（记录不阻断——种子钉版前过渡窗口）= workspace 1024Mi、image = `training-job:<V>`（版本钉，#187；种子未钉版时以 admin RPC 建版本钉 preset 对齐）。
 4. OTP 登录演练：`POST /api/v1/auth/send-verification-code/login` → dev Redis（容器 `mflowy-infra-redis-1`，密码取 `mflowy-platform/.env.redis`）`vcode:login:<email>` 取码 → `POST /api/v1/auth/login`。**连续登录间隔 ≥65s**（per-IP 1/min + per-(purpose,email) 冷却，#161 踩坑两次）。
 
-**驱动方式**：平台面 = `make e2e-remote`（`scripts/_e2e_remote_platform.sh`，改编自 #161 基座验收留档）；工具面 = `make e2e-remote-tools`（app 包 remote 模块的 `e2e` 用例，模块路径见 Makefile 该目标注释——真 `mflowy` 子进程经 `--kwargs-json` 传参、cwd 置于临时目录、真实登录态；通道纪律断言依赖真实 CLI 通道。原小驱动脚本随系统 e2e 设计 [#232](https://github.com/ifoodsci-ai/mflowy/issues/232) 退役，用例缺省 deselect、前提不满足即失败）。载荷构造：CLI runner 单 JSON argv、name/desc 等客户端拼进 JSON（无 key=value 追加合并）。
+**驱动方式**：`make e2e-remote` = `pytest -m e2e_remote`（链住 app 包 `packages/app/tests/app/test_app_cli_e2e_remote.py`，模块路径见 Makefile 该目标注释）。一条链：① `login` 命令确认登录态 → ② `ensure_platform_experiment` 命令建实验、同步冒烟脚本 → ③ `RemoteExperimentClient`（`platform_client.py`）提交「`mflowy --help` + 全部工具 `-h` >> `./result.txt`」镜像冒烟任务、轮询日志、取回 outputs zip，断言全走 client 的方法面（清单与被测版本注册表逐项一致）。只连开发环境、不连生产：网关缺省本地 k3s（回环地址），指向非回环网关须显式 `MFLOWY_E2E_PLATFORM_ENV=dev`，否则拒绝（登录 / 建实验 / 提交任务都是写操作）。隔离：登录态由测试侧 OTP 引导（验收测试账号，验证码取自 redis 容器）写入本链自己的临时 HOME，真实 `~/.mflowy` 不被触达。平台绑定工具自身不设工具级 `e2e`（覆盖面 = `e2e_mock` 的平台替身）。
 
 每 PR 常规门（不在本 runbook 范围）：`make test` / `make typecheck` / `make lint`。
 
@@ -138,8 +138,5 @@
 
 ## 附录：#161 基座载荷（已实证）
 
-- `payload.json`（modeling 工具，diabetes 最小链 load→clean→x_y→cv→XGB，`n_trials: 2`）＝仓内
-  `scripts/_e2e_remote_payload.json`（驱动上传源，单源不复述）；diabetes.py 取仓内
-  `examples/diabetes/diabetes.py`。
-- S1 的 task.sh 已入仓（`scripts/_e2e_remote_task.sh`，#161 基座版：ENV 回显 / 词表 / seam pin / `mflowy modeling` / 手工 zip / 只读探针）；实现后 wrapper 取代其 [5][6] 段，S1 保留基座版作平台回归。
+- 基座载荷（`payload.json` / `task.sh`，#161 留档形态）已随 curl 版驱动退役；现行镜像冒烟载荷是 `e2e_remote` 链内的 `image_smoke.sh`（全部工具 `-h` >> `./result.txt`，末尾把工作区打包到 outputs），单源住该测试模块。
 - hyperparameters_search / explanation 载荷按各工具 schema 构造（`mflowy <tool> -h` 即文档），对应实现切片（④+）落地后回填此处（链接其仓内资产，不内嵌第二份）。

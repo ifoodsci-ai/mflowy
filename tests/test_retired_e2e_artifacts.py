@@ -1,4 +1,4 @@
-"""系统 e2e 设计收尾（#265）：旧 e2e 入口已退役，且不得回潮。
+"""系统 e2e 设计收尾（#265 / #263 裁定）：旧 e2e 入口与平台绑定工具的 e2e 真跑入口已退役，且不得回潮。
 
 旧脚本与旧 Makefile 目标随新覆盖（#263 全工具矩阵、#264 全流程链）落地后删除——这里钉住
 「删了就是删了」：脚本本体、引用面（含 Makefile 里回潮的目标名）都不许再现，避免重新出现
@@ -23,6 +23,13 @@ _RETIRED = (
     "_e2e_cli",
     "_e2e_payload",
     "_e2e_remote_tools",
+    # 平台绑定工具的 e2e 真跑入口与选入开关（#263 裁定 2026-11-28：平台侧只保留 e2e_remote 链——只连
+    # 开发环境，不连生产），以及被它取代的 curl 版 S0/S1 平台契约回归三件（#153 / #165 入仓）
+    "e2e-remote-tools",
+    "MFLOWY_E2E_REMOTE",
+    "_e2e_remote_platform",
+    "_e2e_remote_task",
+    "_e2e_remote_payload",
 )
 # 退役名前后不贴字母数字：`e2e-cli` 不得命中 `e2e-client` 这类同前缀词
 _RETIRED_PATTERN = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, _RETIRED)) + r")(?![A-Za-z0-9])")

@@ -8,9 +8,8 @@
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
 - CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli 调用骨架、
-  真跑台工厂、单源件读取件
-  + 平台绑定用例的 deselect 钩子。两套调用骨架都把开发机 shell 的 MFLOWY_* / MLFLOW_* 环境挡在
-  外（测试与生产隔离：平台地址、执行模式、插件注入不进被测入口；遥测恒 off）
+  真跑台工厂、单源件读取件。两套调用骨架都把开发机 shell 的 MFLOWY_* / MLFLOW_* 环境挡在外
+  （测试与生产隔离：平台地址、执行模式、插件注入不进被测入口；遥测恒 off）
 """
 
 from __future__ import annotations
@@ -261,34 +260,7 @@ def fake_artifact_window(tmp_path, monkeypatch):
 # ── 系统 e2e 设计（#232）：CLI 工具测试公共件（四包共用单源）─────────────────
 #
 # marker 语义与落位约定不住此（单源 = pyproject [tool.pytest.ini_options] + AGENTS.md
-# 质量红线 7）；本段只是调用骨架与平台绑定用例的 deselect 机制。契约钉：tests/test_e2e_layers.py。
-
-E2E_REMOTE_ENV = "MFLOWY_E2E_REMOTE"
-_PLATFORM_BOUND_FLAG = "E2E_REQUIRES_PLATFORM"
-
-
-def deselect_platform_bound(config, items) -> list:
-    """平台绑定模块（模块级 ``E2E_REQUIRES_PLATFORM = True``）里带 ``e2e`` 标记的真跑用例：
-    缺省 deselect——报告显示 deselected 而非 skipped（跳过会让门禁「全绿但空跑」）；
-    ``MFLOWY_E2E_REMOTE=1`` 才选入，选入后平台不可达即失败。同模块的 ``e2e_mock`` 用例
-    不受影响。返回被 deselect 的项。"""
-    if os.environ.get(E2E_REMOTE_ENV) == "1":
-        return []
-    bound = [
-        item
-        for item in items
-        if getattr(getattr(item, "module", None), _PLATFORM_BOUND_FLAG, False)
-        and item.get_closest_marker("e2e") is not None
-    ]
-    if bound:
-        config.hook.pytest_deselected(items=bound)
-        dropped = {item.nodeid for item in bound}
-        items[:] = [item for item in items if item.nodeid not in dropped]
-    return bound
-
-
-def pytest_collection_modifyitems(config, items):
-    deselect_platform_bound(config, items)
+# 质量红线 7）；本段只是调用骨架。契约钉：tests/test_e2e_layers.py。
 
 
 class CliResult(NamedTuple):
@@ -456,12 +428,11 @@ def e2e_params() -> Callable[..., dict]:
 @pytest.fixture(scope="session")
 def e2e_steps() -> Callable[..., str]:
     """读 ``examples/<task>/e2e/<name>.yaml`` 文本，``{examples_dir}`` 替换为该任务示例目录的
-    绝对路径——建模步骤片段里的生成器引用须绝对（CLI 每次调用的 cwd 不定）。``root``
-    改寻址根（远程容器片段：同一占位符换容器内路径，片段本体不另存一份）。"""
+    绝对路径——建模步骤片段里的生成器引用须绝对（CLI 每次调用的 cwd 不定）。"""
 
-    def _read(task: str, name: str, *, root: str | None = None) -> str:
+    def _read(task: str, name: str) -> str:
         path = _e2e_source(task, name, ".yaml")
-        return path.read_text(encoding="utf-8").replace("{examples_dir}", root or str(path.parents[1]))
+        return path.read_text(encoding="utf-8").replace("{examples_dir}", str(path.parents[1]))
 
     return _read
 
@@ -487,13 +458,6 @@ def example_data(tmp_path_factory) -> Callable[..., Path]:
         return path
 
     return _land
-
-
-@pytest.fixture(scope="session")
-def example_script() -> Callable[..., Path]:
-    """``examples/<task>/<task>.py`` 生成器脚本路径——片段经 ``{examples_dir}`` 引用的那个文件
-    （文件同步类用例的清单项）。"""
-    return example_source
 
 
 @pytest.fixture(scope="session")

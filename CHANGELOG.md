@@ -83,9 +83,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（124 条，进程内 + mock 输入/状态/
   领域层接口；`bo_tell` 四场景以 mock study 状态驱动；关键失败路径走真实领域代码——不存在
   的会话 / 数据文件 / study db、幻觉 finding_id、词表外动作与节点）；本地可跑的 36 个工具
-  都有 `e2e` 真跑（44 条，真 `mflowy` 子进程：app 6 / data 9 / model 18 / bo 11）；平台绑定 4 工具的
-  `e2e` 住 app 包 remote 模块 `test_app_cli_remote_e2e.py`（8 条，`make e2e-remote-tools`
-  选入——配方从 `scripts/_e2e_remote_tools.py` 切到 pytest，前提不满足即失败不跳过）；
+  都有 `e2e` 真跑（44 条，真 `mflowy` 子进程：app 6 / data 9 / model 18 / bo 11）；平台绑定 4 工具
+  不设工具级 `e2e`（覆盖面 = `e2e_mock` 的平台替身），平台侧另立 **`e2e_remote` 链**（app 包
+  `test_app_cli_e2e_remote.py`，2026-11-28 裁定，`make e2e-remote` 选入）：先测 `login` 与
+  `ensure_platform_experiment` 命令，再由 `RemoteExperimentClient`（`platform_client.py`）提交
+  「`-h/--help >> ./result.txt`」镜像冒烟任务、轮询日志、取回 outputs zip，断言全走 client 的
+  方法面；只连开发环境不连生产（非回环网关须显式 `MFLOWY_E2E_PLATFORM_ENV=dev`），登录态由
+  测试侧 OTP 引导写入本链自己的临时 HOME；原拟的 remote 工具真跑模块与 `make e2e-remote-tools`
+  不曾合入；
   `tests/test_cli_tool_matrix.py` 审计矩阵差集（覆盖 / 落位 / 每工具至少两条用例——成败
   与否由用例自己的断言表达），新工具入注册表而无用例即红
 - **参数与状态单源**（`examples/<task>/e2e/`）：清洗会话 / 建模会话与步骤片段 / BO 参数与
@@ -327,16 +332,16 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 
 ### 系统 e2e 设计（#232）——基座（#262）
 
-- **CLI 工具测试分层**：pytest 只设两个 marker——`e2e_mock`（进程内 `cli.main(argv)`
-  + mock 输入/状态/领域层接口）与 `e2e`（真 `mflowy` 子进程真跑）；真跑缺省不选入，
-  排除规则单源住 pyproject `addopts`（`make test` / pre-commit / 裸跑 pytest 同效，
-  `make e2e` 以显式 `-m` 覆写）；测试住工具定义所在包
+- **CLI 工具测试分层**：pytest 的 marker 三个——`e2e_mock`（进程内 `cli.main(argv)`
+  + mock 输入/状态/领域层接口）、`e2e`（真 `mflowy` 子进程真跑）与 `e2e_remote`（真实平台
+  开发环境链）；后两类缺省不选入，排除规则单源住 pyproject `addopts`（`make test` /
+  pre-commit / 裸跑 pytest 同效，`make e2e` / `make e2e-remote` 以显式 `-m` 覆写）；
+  测试住工具（或被测件）定义所在包
 - **Makefile 三目标**：`make e2e-smoke`（对全部工具直调 `-h/--help`，只看退出码，工具
   清单取自注册表唯一消费口）/ `make e2e-mock` / `make e2e`（= smoke + mock + 真跑，
   发布前人肉门）；原 `make e2e`（e2e-info + e2e-statistic + e2e-cli）让位，旧目标
   过渡期保留、随 #265 删除
-- **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架 + 平台绑定
-  工具 `e2e` 用例缺省 deselect（`MFLOWY_E2E_REMOTE=1` 才选入）；真跑台工厂的隔离缺省单源
+- **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架；真跑台工厂的隔离缺省单源
   （HOME / 任务目录 / 追踪库随台自备）；两套调用骨架都把开发机 shell 的 `MFLOWY_*` /
   `MLFLOW_*` 环境挡在外（测试与生产隔离：平台地址、执行模式、插件注入不进被测入口，遥测
   恒 off）；`_e2e_cli.py` 五段断言迁
@@ -350,13 +355,15 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 2026-11-25：不以旧 bench 为参照设计 `e2e_mock` / `e2e`）。
 
 - **脚本删除**：`scripts/_e2e_bench.py`（六条 DAG 链 + 分类会话链 + 应用面）/
-  `scripts/_e2e_cli.py`（断言已迁 `e2e_mock`）/ `scripts/_e2e_remote_tools.py`（断言面已改写
-  为 app 包 remote 模块的 `e2e` 用例）/ `scripts/_e2e_payload.py`（消费方只有 `e2e-info`
-  与 `_e2e_bench`，随之退役）
-- **Makefile 旧目标删除**：`e2e-bench` / `e2e-info` / `e2e-statistic` / `e2e-cli`，以及只
-  服务 `e2e-statistic` 的追踪隔离变量 `E2E_TRACKING`；`make e2e` 的新定义不受影响
+  `scripts/_e2e_cli.py`（断言已迁 `e2e_mock`）/ `scripts/_e2e_remote_tools.py`（断言面原拟改写
+  为 app 包 remote 模块；平台侧最终形态 = #263 的 `e2e_remote` 链）/ `scripts/_e2e_payload.py`
+  （消费方只有 `e2e-info` 与 `_e2e_bench`，随之退役）/ curl 版平台契约回归三件
+  `scripts/_e2e_remote_platform.sh` / `_e2e_remote_task.sh` / `_e2e_remote_payload.json`
+  （#153 / #165 入仓的 S0/S1 驱动——`make e2e-remote` 改走 `e2e_remote` marker 后退役）
+- **Makefile 旧目标删除**：`e2e-bench` / `e2e-info` / `e2e-statistic` / `e2e-cli` / `e2e-remote-tools`，
+  以及只服务 `e2e-statistic` 的追踪隔离变量 `E2E_TRACKING`；`make e2e` 的新定义不受影响
 - **六条 DAG 链的指标下限门随之消失**——未裁定另立基准门；`make bo-bench`（BO 推荐
-  质量门）与 `make e2e-remote`（平台契约回归）不动
+  质量门）与 `make e2e-remote`（平台契约回归）保留
 - **引用面清账**：examples 生成器 docstring 的「供 `make e2e-bench`」句、测试注释、
   bo-bench 的「仿 e2e-bench 纪律」说法
 - **回潮守卫** `tests/test_retired_e2e_artifacts.py`：退役目标、脚本、引用面三处不得

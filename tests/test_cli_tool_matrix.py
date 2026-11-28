@@ -2,8 +2,10 @@
 
 工具清单真源 = 运行期注册表（``mflowy.tools`` 组，经其唯一消费口——撞名 fail-loud 随之
 继承）。每个工具都要有 ``e2e_mock`` 用例（正常路径 + 关键失败路径，至少两条）并住在定义
-它的包的测试里；本地可跑的工具都要有 ``e2e`` 真跑用例；平台绑定工具的 ``e2e`` 住 remote
-模块。新工具入注册表而无用例 → 这里红，矩阵不随工具增长而烂。
+它的包的测试里；本地可跑的工具都要有 ``e2e`` 真跑用例。平台绑定工具不设 ``e2e`` 真跑——平台侧
+只有一条 ``e2e_remote`` 链（``login`` / ``ensure_platform_experiment`` 命令 + ``platform_client``
+提交 ``-h/--help`` 镜像冒烟任务），只连开发环境、不连生产（#263 裁定 2026-11-28）。新工具入
+注册表而无用例 → 这里红，矩阵不随工具增长而烂。
 
 用例归属按函数名识别：``test_<tool>_<行为>``（多个工具名同为前缀时取最长者）。扫描走
 AST 零导入——只读模块级 ``pytestmark`` 与函数装饰器上的 marker，不执行被扫模块。
@@ -15,8 +17,15 @@ from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-_CLI_TEST_FILE = re.compile(r"test_[a-z]+_cli_(remote_)?e2e(_mock)?\.py$")
-_REMOTE_MODULE = "test_app_cli_remote_e2e.py"
+_CLI_TEST_FILE = re.compile(r"test_[a-z]+_cli_e2e(_mock)?\.py$")
+# 平台绑定工具（需真实平台才跑得起来）：不设 e2e 真跑，覆盖面 = e2e_mock 的平台替身。清单单源在此
+# （唯一消费方）；入清单的工具必须同时出现在注册表里（下面的对账钉）。
+_PLATFORM_BOUND = frozenset(
+    {"login", "ensure_platform_experiment", "get_platform_job_logs", "download_platform_job_artifacts"}
+)
+# 平台侧唯一的覆盖 = app 包的 e2e_remote 链：这两个命令先打开发环境，再由 platform_client 提交镜像冒烟任务
+_REMOTE_CHAIN = "test_app_cli_e2e_remote.py"
+_REMOTE_CHAIN_COMMANDS = ("login", "ensure_platform_experiment")
 
 
 def _is_mark(expr: ast.expr, marker: str) -> bool:
@@ -67,12 +76,11 @@ def _tool_of(test_name: str) -> str | None:
 
 
 @cache
-def _scan(marker: str, *, remote_only: bool = False) -> dict[str, list[str]]:
-    """``{tool: [用例…]}``——CLI 测试模块里带指定 marker 的顶层用例（``包相对路径::用例名``；
-    remote_only = 只扫 remote 模块）。"""
+def _scan(marker: str) -> dict[str, list[str]]:
+    """``{tool: [用例…]}``——CLI 测试模块里带指定 marker 的顶层用例（``包相对路径::用例名``）。"""
     found: dict[str, list[str]] = {}
     for path in sorted((ROOT / "packages").rglob("test_*_cli_*.py")):
-        if not _CLI_TEST_FILE.fullmatch(path.name) or remote_only != (path.name == _REMOTE_MODULE):
+        if not _CLI_TEST_FILE.fullmatch(path.name):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         module_marks = _module_marks(tree)
@@ -83,18 +91,6 @@ def _scan(marker: str, *, remote_only: bool = False) -> dict[str, list[str]]:
             if marked and (tool := _tool_of(node.name)) is not None:
                 found.setdefault(tool, []).append(f"{path.relative_to(ROOT).as_posix()}::{node.name}")
     return found
-
-
-def _platform_bound_tools() -> set[str]:
-    """平台绑定工具清单——单源住 remote 模块的 ``PLATFORM_BOUND_TOOLS`` 常量。"""
-    path = next((ROOT / "packages").rglob(_REMOTE_MODULE), None)
-    assert path is not None, f"remote 模块缺席：{_REMOTE_MODULE}（平台绑定工具的 e2e 真跑用例住此）"
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "PLATFORM_BOUND_TOOLS" for t in node.targets
-        ):
-            return set(ast.literal_eval(node.value))
-    raise AssertionError(f"{_REMOTE_MODULE} 缺 PLATFORM_BOUND_TOOLS 常量")
 
 
 def test_every_registered_tool_has_a_mocked_cli_test():
@@ -126,18 +122,35 @@ def test_every_tool_is_tested_in_its_defining_package():
 
 
 def test_platform_bound_tools_are_registered_tools():
-    assert _platform_bound_tools() <= set(_defining_tests_dirs())
+    """清单对账：平台绑定清单里的名字必须是注册表里的工具（防手写清单拼错 / 工具改名后清单烂）。"""
+    unknown = sorted(_PLATFORM_BOUND - set(_defining_tests_dirs()))
+
+    assert unknown == [], f"平台绑定清单里不是注册工具的名字: {unknown}"
+
+
+def test_platform_bound_tools_have_no_real_cli_test():
+    """remote 工具不测（#263 裁定）：平台绑定工具不得出现 ``e2e`` 真跑用例——平台侧只连开发环境
+    跑镜像冒烟，测试面不触平台。"""
+    tested = sorted(_PLATFORM_BOUND & set(_scan("e2e")))
+
+    assert tested == [], f"平台绑定工具不设 e2e 真跑（会触达平台）: {tested}"
 
 
 def test_every_locally_runnable_tool_has_a_real_cli_test():
-    remote = _platform_bound_tools()
     real = _scan("e2e")
 
-    missing = [tool for tool in _defining_tests_dirs() if tool not in remote and tool not in real]
+    missing = [tool for tool in _defining_tests_dirs() if tool not in _PLATFORM_BOUND and tool not in real]
     assert missing == [], f"缺 e2e 真跑用例的本地可跑工具: {missing}"
 
 
-def test_every_platform_bound_tool_has_a_remote_real_cli_test():
-    missing = sorted(_platform_bound_tools() - set(_scan("e2e", remote_only=True)))
+def test_platform_bound_commands_have_a_remote_chain():
+    """e2e_remote 链在场且带 marker：login 与 ensure_platform_experiment 各有以它开头的用例——链被删 /
+    改名 / 漏 marker 即红（平台绑定工具没有别的真平台覆盖）。"""
+    path = next((ROOT / "packages").rglob(_REMOTE_CHAIN), None)
+    assert path is not None, f"e2e_remote 链缺席：{_REMOTE_CHAIN}（平台侧唯一的覆盖，住 app 包）"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tests = [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")]
 
-    assert missing == [], f"remote 模块缺 e2e 真跑用例的平台绑定工具: {missing}"
+    assert "e2e_remote" in _module_marks(tree), "e2e_remote 链的模块级 pytestmark 须带 e2e_remote"
+    missing = [tool for tool in _REMOTE_CHAIN_COMMANDS if not any(t.startswith(f"test_{tool}_") for t in tests)]
+    assert missing == [], f"e2e_remote 链缺用例的平台绑定命令: {missing}"
