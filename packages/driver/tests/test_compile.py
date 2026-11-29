@@ -16,7 +16,7 @@ from typing import Annotated
 
 import pytest
 from mflowy.driver.builder import Builder
-from mflowy.driver.node import node
+from mflowy.driver.node import NodeUnavailable, node
 from pydantic import Field
 
 
@@ -416,6 +416,82 @@ class TestPruneAtCompile:
 
         dag = Builder(_yaml(tmp_path, "选项", _node("a", "load", "a")), rename).build()
         assert [c.conf.name for c in dag.nodes] == ["改名"]
+
+
+class TestUnavailableAtCompile:
+    """#261：引用不可用节点的 DAG 在编译期被拒（禁止执行）——收集全图不可用节点一次
+    fail-loud，原因原样透传；disabled 优先（停用的节点豁免可用性检查）。"""
+
+    def test_unavailable_node_refuses_compile_with_native_reason(self, fake_plugins, tmp_path):
+        missing = ModuleNotFoundError("No module named 'spark'", name="spark")
+
+        @node()
+        def plain() -> int:
+            return 1
+
+        @node(available_callback=lambda: missing)
+        def needs_spark() -> int:
+            return 2
+
+        fake_plugins.setdefault("load", {})["plain"] = plain
+        fake_plugins.setdefault("load", {})["needs_spark"] = needs_spark
+        with pytest.raises(NodeUnavailable) as ei:
+            Builder(_yaml(tmp_path, "缺依赖", _node("p", "load", "plain"), _node("s", "load", "needs_spark"))).build()
+        assert ei.value.unavailable == {"load__needs_spark": missing}
+        assert "load__needs_spark" in str(ei.value) and "No module named 'spark'" in str(ei.value)
+
+    def test_all_unavailable_nodes_collected_in_one_error(self, fake_plugins, tmp_path):
+        """一次列全：两个不可用节点同报（agent 一轮改完，不逐个撞）。"""
+
+        @node(available_callback=lambda: "缺 xgb")
+        def u1() -> int:
+            return 1
+
+        @node(available_callback=lambda: "缺 lgbm")
+        def u2() -> int:
+            return 2
+
+        fake_plugins.setdefault("load", {})["u1"] = u1
+        fake_plugins.setdefault("load", {})["u2"] = u2
+        with pytest.raises(NodeUnavailable) as ei:
+            Builder(_yaml(tmp_path, "两个都缺", _node("a", "load", "u1"), _node("b", "load", "u2"))).build()
+        assert ei.value.unavailable == {"load__u1": "缺 xgb", "load__u2": "缺 lgbm"}
+        assert list(ei.value.unavailable) == ["load__u1", "load__u2"]  # 按声明序列全
+
+    def test_empty_string_reason_still_refuses(self, fake_plugins, tmp_path):
+        """只有 None 表示可用：空串原因同样不可用（不按真值判断）。"""
+
+        @node(available_callback=lambda: "")
+        def blank() -> int:
+            return 1
+
+        fake_plugins.setdefault("load", {})["blank"] = blank
+        with pytest.raises(NodeUnavailable) as ei:
+            Builder(_yaml(tmp_path, "空原因", _node("b", "load", "blank"))).build()
+        assert ei.value.unavailable == {"load__blank": ""}
+
+    def test_disabled_node_is_exempt_from_availability_check(self, fake_plugins, tmp_path):
+        """disabled 优先于 available_callback：停用的不可用节点照常剪枝，不拦编译。"""
+
+        @node()
+        def plain() -> int:
+            return 1
+
+        @node(available_callback=lambda: "缺 spark")
+        def needs_spark() -> int:
+            return 2
+
+        fake_plugins.setdefault("load", {})["plain"] = plain
+        fake_plugins.setdefault("load", {})["needs_spark"] = needs_spark
+        dag = Builder(
+            _yaml(
+                tmp_path,
+                "停用豁免",
+                _node("p", "load", "plain"),
+                _node("s", "load", "needs_spark") + "\n    disabled: true",
+            )
+        ).build()
+        assert [c.conf.name for c in dag.nodes] == ["p"]
 
 
 def test_vocab_miss_carries_rename_hint(tmp_path):

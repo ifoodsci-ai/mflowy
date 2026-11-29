@@ -83,13 +83,16 @@ class _FnCatalog:
                 return entry
         from types import MappingProxyType, SimpleNamespace
 
-        from mflowy.driver.reflect import params_contract, return_hint, upstream_params
-
         # 裸桩透传（未装饰替身）：契约面复用装饰期同一派生器（reflect 单源——schema/fields/
         # 反射核与装饰条目同形，#138），ns 视为非归组；validate_params 无操作——编译期
         # 校验面只对装饰节点生效（生产不变式）
+        from typing import cast
+
+        from mflowy.driver.node import Node
+        from mflowy.driver.reflect import params_contract, return_hint, upstream_params
+
         _, schema, fields = params_contract(fn)
-        return SimpleNamespace(
+        stub = SimpleNamespace(
             fn=fn,
             run=fn,
             middlewares=[],
@@ -99,17 +102,22 @@ class _FnCatalog:
             validate_params=lambda *_: None,
             upstreams_schema=upstream_params(fn),
             return_hint=return_hint(fn),
+            available=lambda: None,  # 裸桩恒可用（#261 契约面：Node.available 恒为可调用）
+            extra=MappingProxyType({}),  # 裸桩无附带说明（#272 契约面：Node.extra 只读映射）
         )
+        return cast("Node", stub)  # 裸桩结构上不满足 Node 协议——cast 标明替身身份
 
     def node(self, key: str):
         from mflowy.driver.config import split_node_key
+        from mflowy.driver.discover import Resolved
         from mflowy.driver.node import NODE_REGISTRY
 
         ns, node_name = split_node_key(key)
         fn = self.table.get(ns, {}).get(node_name)
         if fn is None:
             raise CatalogMiss(ns, node_name, self.table.get(ns, {}))
-        return self._entry_of(fn, NODE_REGISTRY)
+        entry = self._entry_of(fn, NODE_REGISTRY)
+        return Resolved(entry, entry.available())  # 与真 adapter 同契约：(node, 可用性原因)
 
     def edge(self, edge_name: str):
         from mflowy.driver.edge import EDGE_REGISTRY

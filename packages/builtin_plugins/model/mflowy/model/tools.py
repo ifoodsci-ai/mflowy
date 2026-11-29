@@ -24,20 +24,13 @@ from .templates import MODELING_TEMPLATE, count_model_steps, parse_steps_fragmen
 
 
 def _session():
-    """建模会话引擎惰性导入（瘦装降级面，#216 裁定/#217 + #218）：session 顶层
-    重栈 import 已惰性化——瘦装可 import、配置动作可用；本 catch 保留为瘦装 +
-    local provider 的**永久降级路径**（session 模块自身的意外缺依赖——提示单源
-    extras.LOCAL_INSTALL_HINT，与会话计算动作同文）。importlib 相对导入 = 测试缝位
-    （全栈环境注入缺依赖替身）。"""
-    import importlib
+    """建模会话引擎惰性导入（#216 裁定/#217 + #218）：session 顶层
+    重栈 import 已惰性化——瘦装可 import、配置动作可用；本 helper 只把引擎 import
+    推迟到首个会话工具调用（import 本模块不牵会话引擎）。import 失败原生上抛，
+    不包装（#273：CLI 对任何异常打 ``Error: {e}``——原生 ImportError 即提示）。"""
+    from .session import ModelingSession
 
-    try:
-        module = importlib.import_module(".session", __package__)
-        return module.ModelingSession()  # #236 ⑨ 实体面（模块级薄门面退役）
-    except ModuleNotFoundError as e:
-        from .extras import LOCAL_INSTALL_HINT
-
-        raise RuntimeError(f"建模会话引擎导入失败（{e}）——{LOCAL_INSTALL_HINT}") from e
+    return ModelingSession()  # #236 ⑨ 实体面（模块级薄门面退役）
 
 
 def validate_modeling_steps(
@@ -119,7 +112,7 @@ async def hyperparameters_search(
     """提交超参搜索任务（search-only：model 步只碰 inner CV，不终训不碰 holdout）。
 
     何时使用 hyperparameters_search：
-    - 候选扫描期：多族/多空间并排出 θ* 与 u_inner 证据（交付集外不白付终训）
+    - 候选扫描期：多方法/多空间并排出 θ* 与 u_inner 证据（交付集外不白付终训）
     - 扫描后用 modeling 工具传全 pin 参数（θ* 落地）做终训交付
     - 对同一模型迭代多轮 HPO：传 resume_study_from=<前轮模型步 run_id>（单模型步）
       或 model 步参数 inherit_study_run_id=<run_id>（多模型步各自寻址）——零拷贝增量
@@ -307,8 +300,11 @@ def modeling_load_or_start(
     candidates: Annotated[
         list[dict] | None,
         Field(
-            description="结构化候选（model-research-review 剧本产物，经 model-prior-survey 交棒）：[{family, baseline, space_hints, seed}]"
-            "——None = 全部已声明族开放（baseline 恰一、hints ⊆ 签名空间）"
+            description="结构化候选（model-research-review 剧本产物，经 model-prior-survey 交棒）：[{method, baseline, space_hints, seed}]"
+            "——键面封闭（未知键 / 非对象条目即拒绝并列出可用键）；"
+            "baseline 由你自定（bool 透传标记：机器不指派不校验，零个/多个都合法，缺省候选全 false；非 bool 即拒）；"
+            "hints ⊆ 签名空间；None = 全部当前环境可用的已声明方法开放；"
+            "点名当前环境不可用的方法即拒绝并报原因"
         ),
     ] = None,
     max_steps: Annotated[int | None, Field(description="预算（实验数，只有计算动作吃步；缺省 10）")] = None,
@@ -363,7 +359,8 @@ def modeling_observe(
 ) -> dict:
     """观测建模会话（幂等只读零转移）：当前观测 + 读时决策面——本 combo 键 findings
     （规则与 LLM 落诊同粒度）、光标/combo_key、账本摘要（θ*/u_inner/冻结旗）、has_cat、
-    候选族超参面（face：动态维可收窄、静态常量可 pin）。
+    候选方法超参面（face：动态维可收窄、静态常量可 pin——只含当前环境可用的候选，
+    不可用方法不进观测面）。
 
     选项面不设菜单：九动作面 + 观测证据自构 modeling_apply（词表外动作/未知参数会被拒）；
     收局时机由你从观测（预算/账本）自决。
@@ -389,7 +386,7 @@ def modeling_apply(
     params: Annotated[
         dict | None,
         Field(
-            description="动作参数：select_model={family}；set_hp={param: 值}；set_hp_space={param: [lo,hi]|[v1,v2,…]}；"
+            description="动作参数：select_model={method}；set_hp={param: 值}；set_hp_space={param: [lo,hi]|[v1,v2,…]}；"
             "set_seed={seed}；select_FE={node}；run_hpo={n_trials, platform_experiment_id?}；"
             "final_train_test={platform_experiment_id?}。未知参数即报错"
         ),
@@ -399,8 +396,11 @@ def modeling_apply(
     run_hpo = 增量搜索 + OOF 观察面（reward = Δu_inner）；final_train_test = 先搜后店 +
     holdout 终评恰一次 + combo 冻结（reward = 0）。
 
+    机器面只出可用：select_model 点名当前环境不可用的候选即被拒并报原生原因（可点选
+    的候选 = modeling_observe 的 face 键集）。
+
     run_hpo 全程不碰 holdout（no-peeking choke point 在 final_train_test）；账本键 =
-    (family, FE 组合)；study sqlite 落会话目录增量续跑（空间变继续，seed/scoring 变重开）。
+    (method, FE 组合)；study sqlite 落会话目录增量续跑（空间变继续，seed/scoring 变重开）。
 
     计算动作全形态经 JobProvider（#218/#225 + 债清偿裁定）：受理单源
     settings.json job_provider（switch_job_provider 切换）——一律渲染 plan 提交
@@ -411,6 +411,8 @@ def modeling_apply(
     何时使用 modeling_apply：
     - select_model 定光标候选 → run_hpo 出首条账本 → final_train_test 终训交付
     - 加深/收窄/pin/换 FE 都是合法走法（配置编辑不吃预算）
+    - run_hpo 前自配 FE：需编码的方法（design_hint cat_support=encode）遇类别列须先
+      select_FE 设类别槽——类别槽为空即被拒并报该先验与修法，机器不代装配
     """
     session = _session()
 

@@ -23,11 +23,20 @@ validate_params；fields 为 create_model 字段定义的 Python 形态）；返
 执行序（单平面）：``*middlewares → mlflow_log → fn``——数据面已参数边化
 （编译期 builder 解析，见 context.py），中间件全部为遥测面。
 
+可用性声明面（#261）：``available_callback`` 存进条目成为 ``Node.available``（恒为
+可调用，None = 可用）——环境态按读取现算，不属冻结核；注册不因不可用而跳过，
+拒绝由消费方落实（Builder 编译期收集抛 ``NodeUnavailable``、词表如实标注）。
+
+附带说明面（#272）：``extra`` 存进条目成为只读的 ``Node.extra``（JSON 映射，装饰期
+深拷贝后冻结）——域自定的结构化说明（如 model 域的 design_hint）的载体，经
+``get_node_info`` 下发；driver 对内容零感知。
+
 本模块即插件 SDK 的核心入口，破坏性变更受 CHANGELOG 语义化版本约束。
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
@@ -49,6 +58,69 @@ type Middleware[R] = Callable[[Context, Chain[R]], R]
 # 名字键注册表（#132 归居契约模块——注册状态随契约 + 唯一写者同居；装饰期零
 # import discover——直接边已删、传递边经 context.get_node 惰性，导入期图无环）：<node_key, Node>
 NODE_REGISTRY: dict[str, Node] = {}
+
+# 可用性声明面（#261）：回调返回 None = 可用，str/Exception = 不可用原因（原样透传——
+# 词表下发与编译期拒绝共用，不包装）；环境态事实按读取现算，不进装饰期冻结核
+type UnavailableReason = str | Exception
+type AvailableCallback = Callable[[], UnavailableReason | None]
+
+
+def _always_available() -> None:
+    """未声明回调的缺省：恒可用——``Node.available`` 恒为可调用，消费方免判 None。"""
+    return None
+
+
+def _assert_str_keys(obj: object, where: str = "extra") -> None:
+    """附带说明的键须为 str（各层）：JSON 往返会把非 str 键转成字符串——``{1: "a"}`` 与
+    ``{"1": "b"}`` 撞键即静默覆盖（红线 1），先拒并点名。"""
+    if isinstance(obj, Mapping):
+        bad = [repr(k) for k in obj if not isinstance(k, str)]
+        if bad:
+            raise TypeError(f"{where} 的键须为 str，得到 {bad}——{obj!r}")
+        for k, v in obj.items():
+            _assert_str_keys(v, f"{where}[{k!r}]")
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            _assert_str_keys(v, f"{where}[{i}]")
+
+
+def _freeze_extra(extra: Mapping[str, object] | None) -> Mapping[str, object]:
+    """节点附带说明的冻结（#272）：值须 JSON 可编码——工具输出走 JSON，这也是一道闸，挡住往
+    说明里塞可调用对象。闸按严格 JSON 裁决：键须为 str、不含 NaN / Infinity（``json.dumps``
+    缺省两者都放行——前者撞键静默覆盖，后者写出非法 JSON）。JSON 往返 = 深拷贝并归一成纯
+    JSON 类型，顶层包只读映射（嵌套值是纯 JSON 数据，条目内不可写——查询面下发时另做深拷贝，
+    见 ``module.get_node_info``）；作者手里的对象之后怎么改都不影响条目。每次调用都过闸——
+    已冻结形态（只读映射）同样重新校验，不做免检直通（否则 JSON 闸可被绕过）。"""
+    if extra is None:
+        return MappingProxyType({})
+    if isinstance(extra, MappingProxyType):
+        extra = dict(extra)  # 解包后与首次冻结同一条路：校验 + 再冻结
+    if not isinstance(extra, Mapping):
+        raise TypeError(f"extra 须为 mapping，得到 {extra!r}")
+    _assert_str_keys(extra)
+    try:
+        return MappingProxyType(json.loads(json.dumps(extra, ensure_ascii=False, allow_nan=False)))
+    except (TypeError, ValueError) as e:  # ValueError = NaN / Infinity 越出 JSON 值域
+        raise TypeError(f"extra 的值须 JSON 可编码（{e}）：{extra!r}") from e
+
+
+class NodeUnavailable(Exception):
+    """节点在当前环境不可用：引用它的 DAG 禁止编译与执行（#261——缺依赖 = 词表可见 +
+    执行拒绝）。``unavailable`` = {node_key: 原因}；文案单源——Builder 收集、惰性直跑
+    路径与会话预检共用。"""
+
+    def __init__(self, unavailable: Mapping[str, UnavailableReason]) -> None:
+        self.unavailable = dict(unavailable)
+        lines = "；".join(f"[{key}] {reason}" for key, reason in unavailable.items())
+        super().__init__(f"节点当前环境不可用，禁止编译与执行：{lines}")
+
+
+def raise_if_unavailable(key: str, reason: UnavailableReason | None) -> None:
+    """不可用即拒绝（#261）：单点消费的运行期防线——``Context.node`` 惰性直跑路径与会话
+    apply 预检共用（编译期的 Builder 走收集形态，文案同源 ``NodeUnavailable``）。
+    只有 ``None`` 表示可用：空串原因同样不可用。"""
+    if reason is not None:
+        raise NodeUnavailable({key: reason})
 
 
 def raise_if_params_collide(edge_names: frozenset[str], params: dict[str, object], node_id: str) -> None:
@@ -80,6 +152,15 @@ class Node[R](Protocol):
     param_fields: Mapping[str, tuple[object, object]]
     return_hint: object
 
+    # 可用性声明面（#261）：恒为可调用，None = 可用（环境态——按读取现算，不属冻结核；只读）
+    @property
+    def available(self) -> AvailableCallback: ...
+
+    # 附带说明面（#272）：装饰期深拷贝后冻结的 JSON 映射（只读），缺省空——内容随域自定
+    # （如 model 域的 design_hint），driver 零域感知，只负责存取与经 get-node-info 下发
+    @property
+    def extra(self) -> Mapping[str, object]: ...
+
     def run(self, ctx: Context, **kwargs) -> R: ...
 
     def validate_params(self, params: dict, nid: str) -> None:
@@ -92,7 +173,9 @@ class _NodeEntry[R]:
     """``Node`` Protocol 的构造实现（装饰器私有）：调度链与反射核在装饰期织入/冻结一次。"""
 
     __slots__ = (
+        "_available",
         "_chain",
+        "_extra",
         "_params_model",
         "fn",
         "middlewares",
@@ -115,6 +198,8 @@ class _NodeEntry[R]:
         upstreams_schema: tuple[reflect.ParamEdge, ...],
         param_fields: Mapping[str, tuple[object, object]],
         return_hint: object,
+        available: AvailableCallback | None = None,
+        extra: Mapping[str, object] | None = None,
     ):
         self.fn = fn
         self.middlewares = middlewares
@@ -125,6 +210,16 @@ class _NodeEntry[R]:
         self.upstreams_schema = upstreams_schema  # 参数边四元组（DAG 图校验面）
         self.param_fields = param_fields  # 节点自身参数的 Python 形态（create_model 字段定义）
         self.return_hint = return_hint  # 返回注解（编译期类型门上游侧）
+        self._available = available if available is not None else _always_available  # 只有 None = 未声明（不按真值）
+        self._extra = _freeze_extra(extra)
+
+    @property
+    def available(self) -> AvailableCallback:
+        return self._available
+
+    @property
+    def extra(self) -> Mapping[str, object]:
+        return self._extra
 
     def run(self, ctx: Context, **kwargs) -> R:
         return self._chain(ctx, **kwargs)
@@ -145,7 +240,12 @@ class _NodeEntry[R]:
             raise ValueError(f"节点 {nid} params 编译期校验失败：{detail}") from e
 
 
-def node[R](*middlewares: Middleware, namespace: str = ""):
+def node[R](
+    *middlewares: Middleware,
+    namespace: str = "",
+    available_callback: AvailableCallback | None = None,
+    extra: Mapping[str, object] | None = None,
+):
     """零属性挂载（#126）：构造 Node 注册进 ``<node_key, Node>``，原样返回 fn。
 
     ``*middlewares`` 为遥测面中间件（按声明序，活跃 mlflow run 窗口内执行）。
@@ -156,7 +256,19 @@ def node[R](*middlewares: Middleware, namespace: str = ""):
     与 pyproject 静态声明的 entry point 名（``namespace.node_name`` / 裸名）的
     逐字一致（含 namespace 段）在目录加载期按键比对 fail-loud 校验（discover，
     #140——未装饰/错 namespace/别名键统一「声明与注册不一致」）。
+
+    ``available_callback`` 声明当前环境的可用性（#261）：无参 callable，返回 None 表示
+    可用，str / Exception 为不可用原因（原样透传给词表与编译期拒绝，不包装）；回调
+    自身抛出的异常原样上抛（回调缺陷不被翻译成「不可用」）。装饰期不求值、注册不
+    因不可用而跳过——求值在解析点（``discover.get_node``），拒绝在消费方。
+
+    ``extra`` 声明节点的附带说明（#272）：存进条目成为只读的 ``Node.extra``，内容随域自定
+    （driver 零域感知），经 ``get_node_info`` 对可用节点下发。值须 JSON 可编码——不合规在
+    装饰期即拒；装饰期深拷贝后冻结，缺省空映射。
     """
+    if available_callback is not None and not callable(available_callback):
+        raise TypeError(f"available_callback 须为 callable，得到 {available_callback!r}")
+    frozen_extra = _freeze_extra(extra)  # 不合规在 node() 调用时刻即拒，与 available_callback 同位
 
     def decorator(fn: Callable[..., R]) -> Callable[..., R]:
         valid_fn = validate_call(config=ConfigDict(arbitrary_types_allowed=True))(
@@ -197,6 +309,8 @@ def node[R](*middlewares: Middleware, namespace: str = ""):
             upstreams_schema=upstreams,
             param_fields=MappingProxyType(fields),  # 只读冻结：注册表条目全体消费方共享
             return_hint=reflect.return_hint(fn),
+            available=available_callback,
+            extra=frozen_extra,
         )
         NODE_REGISTRY[node_key(namespace, fn.__name__)] = entry  # 注册表单源（#140：身份桥退役，发现流同一查表）
         return fn

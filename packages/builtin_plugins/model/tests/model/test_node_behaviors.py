@@ -1,10 +1,10 @@
-"""#62 族节点两行为派生：extract_search_spaces 空否即判据。
+"""#62 方法节点两行为派生：extract_search_spaces 空否即判据。
 
 - 有搜索空间 → hyperparameters_search 行为：只碰 inner CV（结构上无 holdout
-  触碰），产物 = 搜索证据（family/u_inner/best_params/n_trials/std），无终训无 loader
+  触碰），产物 = 搜索证据（method/u_inner/best_params/n_trials/std），无终训无 loader
 - 全 pin（空间空）→ training 行为：全量拟合 + holdout 终评 + loader 落盘（DAG
   生产路径——plan 重放 / resume / prune 的既有形态）
-- ``evaluate_holdout`` 形参全族退役：no-peeking choke point 移交 final_train_test 动作
+- ``evaluate_holdout`` 形参全部方法退役：no-peeking choke point 移交 final_train_test 动作
 """
 
 from dataclasses import replace
@@ -49,7 +49,7 @@ def test_rf_with_space_runs_search_behavior_only(reg_split):
     poisoned = replace(reg_split, X_test=_Poison(), y_test=_Poison())
     out = RF(poisoned, n_trials=2, scoring=MetricName.MAE)
     assert not isinstance(out, ModelLoader)
-    assert out["family"] == "RF"
+    assert out["method"] == "RF"
     assert isinstance(out["u_inner"], float) and out["u_inner"] <= 0  # MAE 误差类取负归一
     assert out["best_params"] and out["n_trials"] == 2 and "std" in out
 
@@ -70,29 +70,14 @@ def test_rf_pinned_runs_training_behavior(reg_split):
     assert isinstance(loader, ModelLoader) and loader.pipe is not None
 
 
-def test_evaluate_holdout_retired_from_all_families():
-    """evaluate_holdout 形参全族退役——语义由两行为派生规则取代。"""
+def test_evaluate_holdout_retired_from_all_methods():
+    """evaluate_holdout 形参全部方法退役——语义由两行为派生规则取代。"""
     import inspect
 
     from mflowy.model.model import catboost, lightgbm, mlp, random_forest, xgboost
 
     for fn in (random_forest.RF, xgboost.XGB, lightgbm.LGBM, catboost.CAT, mlp.MLP):
         assert "evaluate_holdout" not in inspect.signature(fn).parameters, fn.__name__
-
-
-def test_machinery_is_session_face_of_estimator_machine(reg_split):
-    """mdp_family["machinery"] = 会话可直调的 estimator 机器：seed 归一 + overrides
-    （标量 pin / Space 收窄）→ (make_pipe, base_params, param_space)。"""
-    from mflowy.model.model.random_forest import RF
-    from mflowy.model.model.study import ContinuousSpace
-
-    machinery = RF.mdp_family["machinery"]
-    make_pipe, base, space = machinery(
-        TASKTYPE.REGRESSION, None, seed=7, max_depth=ContinuousSpace(3, 5, 1), n_estimators=25
-    )
-    assert callable(make_pipe)
-    assert base["n_estimators"] == 25 and base["random_state"] == 7
-    assert "n_estimators" not in space and space["max_depth"].end == 5
 
 
 def test_training_is_pure_final_train_behavior(reg_split):

@@ -13,7 +13,7 @@ plot EDA 图族（族内扁平，直住 `plot/`）。数据栈为硬依赖，装
 | ------------- | ------------------------------------------------------------------------------------------ | -------------------------------------- |
 | O 观测        | 检测算子族即观测函数（确定、多对一）——簿记态全可见，真态可见性以算子覆盖面为界；s′ 随 apply 免费自带（错误清单 + Φ + diff）；同（指纹 × 卡先验）memo 防重算 | `_detect_all` / `_refresh_state_digest` |
 | S 状态        | 真态 = 数据本体（当前版本 parquet 内容）+ 冻结卡 + 预算 + 决策日志；`state_digest`（defects/problems 全量透传/quality/列画像/routing_hints/当前版本指针）是其检测面投影，非状态本体 | `_digest` / `decision.log` 单记录版本树        |
-| A 动作        | 运行期 clean 词表（词表 = 已安装能力，见上文动作族）；终态动作面为空                       | `_allowed_actions` / `apply_action`    |
+| A 动作        | 运行期 clean 词表中当前环境可用的算子（词表 = 已安装能力，见上文动作族；不可用节点在 list-nodes 标 `available=false`，#274）；终态动作面为空                       | `_allowed_actions` / `apply_action`    |
 | P·T 转移      | 守卫（never_drop 存活 / 目标列值禁改 / 保留率下限）→ 单步流编译执行（Conf→Builder→DAG，#89 ②片——apply 与导出计划同构）→ 新 parquet 版本 + 日志追加（commit 点）；rollback = 记录 + 指针回拨（append-only，弃分支盘上可回，#89 ④片） | `_guard` / `apply_action` / `rollback` |
 | R 奖励        | 过程奖励 = ΔΦ（前后同尺、卡权重双侧生效——severity 三档按档位罚分）；rollback 奖励 = 恢复的 ΔΦ；终局 U = train-fold 快速学习器 skill（只在 finish 出现，θ 验收门可拒收 + keep 声明/residual/manifest） | `apply_action` / `_terminal_utility` / `finish_session` |
 
@@ -22,7 +22,7 @@ plot EDA 图族（族内扁平，直住 `plot/`）。数据栈为硬依赖，装
   共享判据（zscore/iqr 栅栏、脱敏、suspected_id 打分谓词）、`clean/`（23 命名原子：drop×6 /
   fill×7（ffill/bfill 带 by= 组内防泄漏）/ cap×3 / add_missing_flag / normalize_units（单位归一——
   π 给换算表 {token: 倍率}、列名不变；strip_units 已退役 #152）/ mask_cols·hash_cols（匿名化）/ cast_cols·to_category（类型档）/ python——
-  策略在名、级联删除、类型族不适配即报错；选项面 = 词表全集（π 自构动作，菜单随 #113 退役；
+  策略在名、级联删除、类型族不适配即报错；选项面 = 当前环境可用的 clean 词表（π 自构动作，菜单随 #113 退役；不可用的节点不进 o.actions，#274；
   条件型 python 无对应缺陷类型））
 - 共享件：主题门面上住 `mflowy-utils[plot]`（`mflowy.utils.plot`——Agg 后端 + seaborn
   主题就绪 + 色板/字体常量；本包 `plot/__init__` 薄 re-export，模型域评估图同源复用）、
@@ -32,7 +32,7 @@ plot EDA 图族（族内扁平，直住 `plot/`）。数据栈为硬依赖，装
   承接）：#112 先验分级字段 pk/fk/known_id/composite/known_non_id/hinted/source 并入，
   never_drop 收缩为 target/protected/time）
 - 路由：`routing.py`（ROUTING_HINTS——defect_type → 推荐 clean 算子集，state_digest
-  常驻投影；提示非约束，π 可见面 = clean 词表全集）
+  常驻投影；提示非约束，π 可见面 = 当前环境可执行的 clean 算子——o.actions 按可用性过滤，#274）
 - 观测面：`data_observe` 对真态只读/观测派生面写盘（#226 ③，续局锚点）——候选规则与菜单随 #113 退役，缺陷→算子的
   策略知识外置 clean skill（决策指南）
 - 判据：镜像路径有对应测试（`tests/`），`uv sync` 后 `list-nodes` 可见（新模块须重跑 `uv sync`）

@@ -22,7 +22,8 @@ modeling_load_or_start(observation_json=None, file_path, cv_card=<cv.split 配�
 - 协议 = **model-prior-survey 剧本**（含 model-research-review 结构化候选）交棒的
   开局入参 JSON——**无 JSON 在手 = 开局幕先代调 model-prior-survey 子剧本**跑问卷
   产 JSON 再回来开局（bo-suggest 同构，#233）；candidates 字段面一跳发现自
-  `mflowy modeling_load_or_start -h` 的 `--candidates`（baseline 恰一；hints 是缺省
+  `mflowy modeling_load_or_start -h` 的 `--candidates`（baseline 由你自定——透传标记，
+  机器不指派不校验；hints 是缺省
   pins/narrowing，你回合内可覆盖——卡是先验不是边界）；start 即 D 物化冻结 + 单一
   预算起算（协议持久化面 = 会话 manifest，无盘上卡工件）；换协议 =
   新 episode（弃局重开）。
@@ -31,7 +32,7 @@ modeling_load_or_start(observation_json=None, file_path, cv_card=<cv.split 配�
 
 配置编辑（零步费零奖励，只改光标，生效于下一次 run_hpo；**单表 H**：同一参数
 唯一槽位——pin 覆盖空间或反向都是显式 last-write-wins，决策日志记前后值）：
-`select_model{family}` 定候选（注入该候选 hints/seed 缺省）→
+`select_model{method}` 定候选（注入该候选 hints/seed 缺省）→
 `set_hp{param: 值}` pin 常量 / `set_hp_space{param: [lo,hi]|[v1,v2,…]}` 收窄动态维 /
 `set_seed{seed}`（换 seed = 换目标 = study 重开）→ `select_FE{node}` 换 FE 档
 （对当前候选结构非冗余的槽才合法）。
@@ -42,7 +43,9 @@ remote 模式须带 `platform_experiment_id`（先 `ensure_platform_experiment` 
 数据文件拿到 id）；remote 分支阻塞至终态（提交→拉日志→拉产物→收账一体），
 账本与 local 同形：
 1. `run_hpo{n_trials, platform_experiment_id?}`——**search-only**：sqlite study 增量续跑（空间收窄/pin/加深
-   继续，seed/scoring 变重开）；每 trial inner CV → u_inner/std；结束在 θ* 上出 OOF
+   继续，seed/scoring 变重开）；需编码的候选（design_hint `cat_support=encode`，见 `get_node_info`
+   的 extra）遇类别列须先 `select_FE` 设类别槽——类别槽为空即被拒并报该先验与修法，机器不代装配；
+   每 trial inner CV → u_inner/std；结束在 θ* 上出 OOF
    预测工件（带 indices 列 + 源数据指纹）；响应 `validation.reward` = **Δu_inner**
    （相对该键上次最优；#226 ① 四件观测）+ **机器统计收尾步**：证据摘要随响应
    biz.statistics 浮出、图集落 oof run 工件树（判读素材免二次调用）。链外历史 fail-loud：provider 化之前
@@ -55,7 +58,8 @@ remote 模式须带 `platform_experiment_id`（先 `ensure_platform_experiment` 
 
 **读观测，自构动作**——引擎不出菜单：`modeling_observe(observation_json)` 回决策面——`findings`
 （**只投影本 combo 键**，你落诊的判读——单源，机器规则判读已退役）、`combo_key`、
-`models` 账本摘要（θ*/u_inner/冻结旗）、`has_cat`、`face`（各候选族超参面）。
+`models` 账本摘要（θ*/u_inner/冻结旗）、`has_cat`、`face`（各候选方法超参面——只含当前
+环境可用的候选：不可用的方法不进观测面，`select_model` 点名它即被拒并报原生原因）。
 
 **判读回路**（#226 ⑥——统计证据 → 你的推理 → 落账 → 决策）：
 
@@ -68,7 +72,9 @@ run_hpo 收账（board/observe——纯查询）
 ```
 
 决策指南（起点不是边界）：
-- **推进序**：baseline 候选先跑（定参照系）→ 未跑候选 `select_model` + `run_hpo`
+- **推进序**：参照候选先跑（定参照系——baseline 是你在 candidates 里自标的透传标记，
+  机器不指派不校验：标了就先跑它，没标就自选一个最稳的候选当参照）→ 未跑候选
+  `select_model` + `run_hpo`
   首搜（n_trials=10）→ 已搜 combo `final_train_test` 交付（holdout 恰一次）；
 - **证据 → 动作**（你的判读，机器只出证据）：折间不稳（fold_std 证据大）→
   `run_hpo` 加深（n_trials ≈ max(8, 3×上次)）；train/val gap 大（过拟合证据）→

@@ -30,7 +30,7 @@ data_load_or_start(observation_json=None, file_path, prior=<CleanPrior>, domain=
 ## 回合循环
 
 1. **读观测，自构动作**——引擎不出菜单：可执行算子 = 观测自带 `actions`（运行期
-   clean 目录投影，纯词清单）；缺陷证据在 `biz.problems`，列读数在 `biz.columns`。按下方决策指南
+   clean 目录投影，纯词清单，只含当前环境可用的算子）；缺陷证据在 `biz.problems`，列读数在 `biz.columns`。按下方决策指南
    选算子与参数——指南是起点不是边界，词表内的算子与参数可自由组合（词表外的
    动作会被拒）。
 2. `data_apply(observation_json, action, params, finding_ids, reason)` 提交：守卫 → 转移 →

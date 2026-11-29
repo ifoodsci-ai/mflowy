@@ -4,8 +4,13 @@ MFlowy 建模域包：建模训练 POMDP 的动作域——x_y / cv / x_transfor
 plot(model_evaluation + model_interpretability)。本地建模重栈（sklearn/lightgbm/xgboost/
 catboost/shap/optuna + torch，[deep] 真合并）住 `[local]` extra（uvx 安装需
 `--index https://download.pytorch.org/whl/cpu`）；瘦装（裸装聚合包，#243 单一安装形态）= 纯远程形态——
-`list-nodes` 对 model/cv/x_transformer/plot 四目录降级标注 `requires→local`，compute 走
-remote provider，modeling_* 会话工具 fail-loud 带安装提示。
+用到重栈的节点经 `available_callback` 声明可用性（#261/#270）：XGB/LGBM/CAT、MLP（torch / pytorch_lightning）、
+SHAP 链的 shap.explanation / shap.load / plot.sample_waterfall（plot.shap_summary 与 plot.shap_dependence 运行期
+不调 shap，不声明）。节点模块一律模块级零重栈导入（重栈只在节点体内取），瘦装下条目全部读得到：local 下
+`list-nodes` 条目标 `available=false`、原因原生（如 `No module named 'xgboost'`）并附 `requires→local`，引用它们的
+DAG 在编译期被拒（含会话 `run_hpo` 渲染的 plan——报 `NodeUnavailable`，同样带原生原因）；执行模式切到
+remote provider 即可用。缺依赖的错误一律原生、不包装（#273）：该装哪个 extra 由词表条目的 `requires`
+标注说。
 
 ## 会话 POMDP 元素表（O/S/A/P·T/R）
 
@@ -25,46 +30,72 @@ findings 是真态的多对一投影——同聚合不同病灶不可分；u_inn
 - 动作族：`model/`（XGB/LGBM/CAT/RF/MLP/loader——全部返回 ModelLoader，组寻址契约单一）、
   `x_transformer/`（编码 ×5 + 数值变换 ×8）、`cv/`（types.py 契约叶子 + split 参数构建 + load 引用加载——契约与节点同族居住）、
   `plot/model_interpretability/shap/`（shap 族：explanation 真算留痕 + load 引用重建——构建/引用分家，
-  契约 = 裸 shap.Explanation + 属性注记，消费方走 `shap` 组边）、
+  产物 = 裸 shap.Explanation + 属性注记，消费方走 `shap` 组边；节点注解写结构契约 `ShapExplanation`——
+  `contract.py` 的 `@runtime_checkable` Protocol，生产方 / 消费方 / 契约函数同一对象，整条链零 shap import，#270；
+  第三方 SHAP 链节点的注解同样写该协议——仍注解 `shap.Explanation` 接内置节点会在编译期报类型不兼容，#270 BREAKING）、
   非归组 `x_y.py`（任务目标划分 + 任务类型推理）/ `model/predict.py`（model 上游边消费，零 run_id 耦合；`search_input` 已随 bo 域真迁移，#175）
 - 共享件：`middlewares/`（log_cv / log_prediction / log_shap_explanation / log_task_evidence——
   副产物统一走中间件落 mlflow 工件）、`plot/`（评估/解释图，主题门面复用 `mflowy.utils.plot`）
-- 类型：`model/types.py`（MetricName / ModelPipeline / ModelLoader；TASKTYPE 再导出自 data）
-- 标注：`extras.py`（model/cv/x_transformer/plot 四顶层目录 → `[local]`——目录全标，标注 = import 失败时的安装提示，实可用节点不触发降级、无害）
+- 类型：`model/types.py`（纯枚举面：SubTask / MetricName + MLP 超参词表 ACTIVATION / OPTIMIZER；TASKTYPE 再导出自 data；
+  #270 起词表居此——`mlp` 节点模块顶层 import 它，瘦装零 torch，`_neural_network` 再导出保旧 pickle 路径）、
+  产物契约 `model/artifacts.py`（ModelPipeline / ModelLoader，携 sklearn 基类）
+- 标注：`extras.py`（model/cv/x_transformer/plot 四顶层目录 → `[local]`——目录全标，标注 = 节点不可用时该装的 extra，与条目的 `available`/`reason` 并列下发）；`check_model_runtime_available(*modules)` 产出节点可用性回调（可用 = 依赖就绪，或执行模式不是 local；`find_spec` 探测不加载库，原因原生）
 - 判据：镜像路径有对应测试（`tests/`），`uv sync` 后 `list-nodes` 可见（新模块须重跑 `uv sync`）
 
-## 族节点两行为派生（#62：extract_search_spaces 空否即判据）
+## 方法节点两行为派生（#62：extract_search_spaces 空否即判据）
 
 - 参数含搜索空间 → **hyperparameters_search 行为**：inner CV 选参（θ*/u_inner 证据），
   不终训不碰 holdout——配 `hyperparameters_search` compute 工具做候选扫描
 - 全 pin（空间空）→ **training 行为**：全量拟合 + holdout 终评 + loader
   （`modeling` 工具 / plan 重放 / resume 的生产路径）
-- 共享底座 = `_pipeline.hyperparameters_search` + `_pipeline.training`（estimator 机器
-  由 `model/utils.make_machinery` 工厂从签名派生——缺省超参单一真源 = 签名）
+- 共享底座 = `_pipeline.hyperparameters_search` + `_pipeline.training`；estimator 机器 = 各方法
+  模块的 `make_machinery` 闭包——hyper 只由 `fixed`（非签名的机器参数）与节点体显式传入的
+  签名超参组成（缺省超参单一真源 = 签名；闭包不查注册表兜底，节点体漏传由契约测试静态钉住）
 
-## 族目录声明义务（.mdp_family——会话 SDK 契约面）
+## 方法清单声明义务（design_hint——会话 SDK 契约面）
 
-建模会话的族目录 = 运行期 discover() 的 model 词表过滤带 `.mdp_family` 声明者——
-**强制完整声明：未声明 = 对会话不可见**（DAG 词表不受影响）。第三方模型作者在节点
-函数上声明即入目录（第二种扩展形态的对偶面：加节点 vs 加整个环境）：
+建模会话的方法清单 = 运行期目录的 model 词表里带 design_hint 声明的节点，逐个经
+`get_node` 三步解析（#271：枚举与解析走目录唯一 adapter——「发现表键 = 注册表键」的
+硬门对清单同样生效，未装饰 / 错 namespace / 别名键的声明过不了开局准入）——
+**强制完整声明：未声明 = 对会话不可见**（DAG 词表不受影响）。第三方模型作者在节点的
+装饰器上声明即入目录（第二种扩展形态的对偶面：加节点 vs 加整个环境）：
 
 ```python
-MY_MODEL.mdp_family = {
-    "structure": {"cat_support": "encode", "scaling_need": True, "min_samples": 30},  # 相容性自声明
-    "regularizers": ("my_l2",),  # 正则面（可选——出题规则的正则收窄/pin 目标；无正则旋钮可缺省）
-    "machinery": make_machinery(MY_MODEL, _model_cls),  # 会话直调的 estimator 机器
-    # （task, x_preprocessors, seed=None, **overrides) -> (make_pipe, base_params, param_space)
-}
+@node(
+    namespace="model",
+    extra={"design_hint": {"cat_support": "encode", "scaling_need": True, "min_samples": 30}},
+)
+def MY_MODEL(...):
+    ...
 ```
 
-`.mdp_family` 是节点函数上的**唯一尾巴**（structure 直书内嵌、正则面并入——不再
-散挂 `.structure`/`.regularizers` 裸属性）。
+design_hint 是节点附带说明（`@node(extra=...)`——装饰期深拷贝后冻结为顶层只读的
+`Node.extra`，嵌套为纯 JSON 数据）里 model 域自定的一项：**纯机器面先验，agent 所设计模型的验证门的判据**
+——`cat_support`（原生类别支持 / 需编码）与 `scaling_need`（是否需要数值缩放）由会话
+FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容门），`min_samples` 为预留的
+声明位；经 `get-node-info` 对可用节点下发（`extra` 键）。值须严格 JSON（键为 str、不含
+NaN / Infinity）。
+
+结构相容门只放行或拒绝（#275——自动装配退役）：需编码的方法（`cat_support=encode`）
+遇类别列而光标类别槽为空时 `run_hpo` 被拒，报错带该先验与修法（先 `select_FE` 设
+类别槽）；机器不改写光标——FE 配置归 agent。
 
 签名即搜索空间的单一真源（默认 `ContinuousSpace`/`DiscreteSpace` = 动态维、常量默认 =
-静态固定）——`.mdp_family` 不复制空间（防第二真源漂移）；`machinery` 经工厂从签名
-派生（不手写第二份缺省表）。**声明在 `registry.families()` 聚合期过准入校验**（缺键/
-值域错/未知键 → raise 并附本节指引——错误信息与文档同源）；破坏性变更受 CHANGELOG
-语义化版本约束。
+静态固定）——design_hint 不复制空间（防第二真源漂移）。**声明在
+`registry.modeling_methods()` 聚合期过准入校验**：恰好三键——`cat_support` ∈
+{`native`, `encode`}、`scaling_need`（bool）、`min_samples`（int），缺键 / 未知键 / 坏值
+→ raise 并附本节指引——错误信息与文档同源；破坏性变更受 CHANGELOG 语义化版本约束。
+
+清单**只含当前环境可用的方法**：节点经 `available_callback` 判定不可用（如瘦装 +
+local 下缺重栈的 XGB/LGBM/CAT）时不进清单——开局点名即拒绝并报原生原因、缺省候选
+不开放它；不可用方法的原因另出只读视图 `registry.unavailable_methods()`。会话面只出
+可用（#275）：观测面 `face` 只含当前可用的候选，`select_model` 点名当前不可用的候选
+即被拒并报原生原因。开局可用、会话中途才不可用的方法：已在光标上时其声明仍读得到
+（FE 守卫照常裁决），`run_hpo` 渲染的 plan 在编译期被拒（`NodeUnavailable`）。
+
+**建模方法（method）**是会话面对这些节点的统一称谓（候选条目键 / `select_model` 参数 /
+账本键 / mlflow 标签 `mflowy.method` 同名）；旧称 family 已随 #275 BREAKING 退役——
+改名前落的会话目录（候选 / 账本条目带 `family` 键）续局读盘即被拒，须弃置重开（不做迁移）。
 
 ## 会话观察面（#35/#64 起；机器判读已随 #226 ⑥ 退役）
 
@@ -77,7 +108,7 @@ MY_MODEL.mdp_family = {
   （`modeling_report_skeleton`：表格从账本渲染 + 图片清单 + 叙事槽）；终局报告不在
   引擎——π 撰写后 `finish(pdf)` 收编进 deliverables（tmp/rename 原子落盘，不编译不验内容）
 - 观测面：`modeling_observe` 幂等只读，读时投影 π 的决策面（本 combo 键 findings / 账本摘要 /
-  has_cat / 候选族超参面）——出题规则与菜单随 #120 退役，finding kind 词表单源 `taxonomy.py`
+  has_cat / 候选方法超参面——只含当前环境可用的候选）——出题规则与菜单随 #120 退役，finding kind 词表单源 `taxonomy.py`
 
 ## JobProvider：compute 工具的执行委派
 

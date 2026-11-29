@@ -57,7 +57,7 @@ def test_retired_kind_names_are_gone():
     produced = set()
     for op_name in OPERATORS:
         op_df = df.drop_duplicates().reset_index(drop=True) if op_name == "suspected_id" else df
-        report = get_node(f"detect__{op_name}").fn(load=op_df, **_OP_KWARGS.get(op_name, {}))
+        report = get_node(f"detect__{op_name}").node.fn(load=op_df, **_OP_KWARGS.get(op_name, {}))
         produced |= {e.defect_type.value for e in report.errors}
     assert retired & produced == set(), f"退役 kind 名仍被产出: {retired & produced}"
     with pytest.raises(ValueError, match="可用"):
@@ -72,7 +72,7 @@ def test_operators_emit_only_enum_members(op_name):
     """
     from mflowy.driver.discover import get_node
 
-    op = get_node(f"detect__{op_name}").fn
+    op = get_node(f"detect__{op_name}").node.fn
     df = _dirty_df()
     if op_name == "suspected_id":
         df = df.drop_duplicates().reset_index(drop=True)

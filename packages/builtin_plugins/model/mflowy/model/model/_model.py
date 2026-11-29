@@ -7,7 +7,7 @@
   无法对独立 val 做「先经 preprocess transform 再进 estimator」，inner CV 分支因此
   不带 val（n_estimators/iterations/max_epochs 固定或入搜索空间）。
 - 模式 2（编排）：``fit_with_eval``——preprocess 在 train 上 fit_transform、
-  val 只 transform，estimator.fit 收统一 ``eval_X``/``eval_y`` seam（各族原生 API
+  val 只 transform，estimator.fit 收统一 ``eval_X``/``eval_y`` seam（各方法原生 API
   翻译在 mixin，#61），最终组装已 fit 的 ModelPipeline。供最终训练（与超参搜索
   选出的最优参配合）使用。
 """
@@ -54,7 +54,7 @@ def fit_with_eval(
     **params,
 ) -> ModelPipeline:
     """编排式 fit：独立 val（``eval_X``/``eval_y``，#61 弃用迁移）先经 preprocess
-    transform 再进 estimator——各族 fit 收统一双参 seam，原生 API 翻译住在各族 mixin。"""
+    transform 再进 estimator——各方法 fit 收统一双参 seam，原生 API 翻译住在各方法 mixin。"""
     pipe = build(**params)
     fit_params = fit_params or {}
     if eval_X is None:

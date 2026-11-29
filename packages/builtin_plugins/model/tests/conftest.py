@@ -23,3 +23,23 @@ def _return_heap_to_os():
     gc.collect()
     if _LIBC is not None:
         _LIBC.malloc_trim(0)
+
+
+# XGB/LGBM/CAT 三个方法的可卸载重栈（瘦装缺的就是它们）
+_TREE_LIBS = frozenset({"xgboost", "lightgbm", "catboost"})
+
+
+@pytest.fixture
+def thin_local(monkeypatch):
+    """瘦装 + local 执行模式模拟（#271，不卸库）：执行模式经 env 钉住 local（解析序
+    最高位，不受 settings.json 影响）+ provider 单例归还；三个方法的重栈对 ``find_spec`` 探测
+    视为缺装（可用性回调只查可发现性、不加载库——其余模块的探测原样放行）。"""
+    import mflowy.model.job_provider as jp
+    from mflowy.model import extras
+
+    real_find_spec = extras._find_spec
+    monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")
+    jp.set_job_provider(None)
+    monkeypatch.setattr(extras, "_find_spec", lambda name: None if name in _TREE_LIBS else real_find_spec(name))
+    yield
+    jp.set_job_provider(None)

@@ -13,12 +13,20 @@ kind / default repr / expect 渲染，**查询期派生、零活反射**（投�
 """
 
 import logging
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .config import address_kind, node_key
 from .context import UpstreamMeta
-from .discover import CatalogMiss, DeclarationMismatch, find_edge, get_node, list_all
+from .discover import (
+    CatalogMiss,
+    DeclarationMismatch,
+    find_edge,
+    get_node,
+    list_all,
+    raised_by_available_callback,
+)
 from .node import Node
 from .reflect import ParamEdge, render_hint
 
@@ -27,11 +35,17 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class NodeEntry:
-    """词表节点条目（name=node_key）：upstream=None 表示不可内省（缺 extra 降级），
-    与真无边的 [] 区分。"""
+    """词表节点条目（name=node_key）。
+
+    ``available``：当前环境可用性（#261）——不可用时 ``reason`` 带原样原因（str）。两种不可用：
+    ``upstream=None`` = 读不到条目（import 失败 / 声明与注册不一致），与真无边的 [] 区分；
+    ``upstream`` 照常 = 读得到但当前环境跑不了（bindings 是 YAML 索引，不丢）。
+    """
 
     name: str
     upstream: list[UpstreamMeta] | None = None
+    available: bool = True
+    reason: str | None = None
 
 
 @dataclass
@@ -57,20 +71,35 @@ def _ns_info(table: dict, ns: str) -> NamespaceNodesInfo:
     upstream=None：词表完整列出而非崩掉（命题4——不静默消失）。与 get_node_info
     的 fail-loud 不对称是有意的：枚举求全（坏节点不拖垮词表），内省求真（单点
     查询撞坏声明直接暴露）。
+
+    可用性如实标注（#261）：解析点求值的原因原样进 ``reason``——读得到但当前环境
+    跑不了的节点 bindings 照常、``available=False``。原因只走结构化条目这一条通道，不另记
+    warning（红线 4：条目在场，没有「静默消失」要补；上面降级分支的 warning 是给丢了 bindings
+    的条目的）。回调自身的缺陷（抛出任何异常，导入类也一样）原样上抛、不降级：那是插件
+    bug，不冒充「节点不可用」或「读不到条目」。
     """
     nodes = []
     for node in sorted(table[ns]):
+        key = node_key(ns, node)
+        resolved = None
         try:
-            entry = get_node(node_key(ns, node))
+            resolved = get_node(key)
             # _upstream_metas 同在守卫区：其边探针 find_edge 的 ep.load() 同样可能撞缺 extra / 声明不一致
-            metas = _upstream_metas(entry)
+            metas = _upstream_metas(resolved.node)
         except CatalogMiss:
             raise  # 词表 miss 不是「坏节点降级」——枚举期目录变更 fail-loud
         except (ImportError, DeclarationMismatch) as e:
+            if raised_by_available_callback(e):
+                raise  # 回调自身的报错原样上抛（#261 裁定 2）——不冒充「读不到条目」的降级
             logger.warning("节点 %s.%s 富化降级（%s）", ns, node, e)
-            nodes.append(NodeEntry(node_key(ns, node), None))
+            # 节点自身的不可用原因优先（原样透传）；读不到条目时才用装载错误
+            own = resolved.reason if resolved is not None else None
+            nodes.append(NodeEntry(key, None, available=False, reason=str(own) if own is not None else str(e)))
             continue
-        nodes.append(NodeEntry(node_key(ns, node), metas))
+        if resolved.reason is not None:
+            nodes.append(NodeEntry(key, metas, available=False, reason=str(resolved.reason)))
+            continue
+        nodes.append(NodeEntry(key, metas))
     return NamespaceNodesInfo(ns, nodes)
 
 
@@ -87,6 +116,13 @@ class NodeInfo:
     # 生成——与 @node 内嵌的 validate_call 同一套 schema 机器，文档与校验永不漂移；
     # 只含 Annotated 用户可配参数，upstream 不进 schema
     parameters_schema: dict
+    # 可用性（#261）：不可用节点不出 schema——description/upstream/parameters_schema 置空，
+    # 原因原样进 reason（str）；消费面（工具层）据此只回身份、available=false 与 reason
+    available: bool = True
+    reason: str | None = None
+    # 附带说明（#272）：节点 @node(extra=...) 声明的只读映射的普通字典拷贝（JSON 类型）；
+    # 不可用节点与未声明的节点为空——消费面只在非空时下发
+    extra: dict = field(default_factory=dict)
 
 
 def get_node_info(namespace: str, node_name: str) -> NodeInfo:
@@ -95,17 +131,34 @@ def get_node_info(namespace: str, node_name: str) -> NodeInfo:
     对式 (namespace, node_name) 是工具面的外部契约（用户分开填两组）；
     内部组 node_key 查目录——词表边界翻译。schema 取注册表 ``Node.param_schema``
     （装饰期自签名派生，#126——派生逻辑单源居 reflect 工具包，#138）。
+
+    当前环境不可用的节点（#261）不出 schema：只带身份、``available=False`` 与原生原因。
+    import 失败 / 声明不一致照旧 fail-loud（内省求真，由工具面决定降级形状）。
     """
-    entry = get_node(node_key(namespace, node_name))
+    resolved = get_node(node_key(namespace, node_name))
+    entry = resolved.node
+    key = node_key(entry.ns or "", entry.fn.__name__)  # 身份源自装饰器声明（表注册名仅目录层）
+    if resolved.reason is not None:
+        return NodeInfo(
+            key,
+            namespace,
+            node_name,
+            "",
+            [],
+            {"type": "object", "properties": {}},
+            available=False,
+            reason=str(resolved.reason),
+        )
     fn = entry.fn
     doc = fn.__doc__
     return NodeInfo(
-        node_key(entry.ns or "", fn.__name__),  # 身份源自装饰器声明（表注册名仅目录层）
+        key,
         namespace,
         node_name,
         (doc or "").strip().splitlines()[0] if doc and doc.strip() else "",
         _upstream_metas(entry),
         entry.param_schema,
+        extra=deepcopy(dict(entry.extra)),  # 与注册表条目零共享：Node.extra 只冻结顶层，嵌套对象不能经查询结果被改到
     )
 
 

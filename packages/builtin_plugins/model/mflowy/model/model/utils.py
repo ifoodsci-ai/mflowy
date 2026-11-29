@@ -24,7 +24,7 @@ def as_y_frame(y) -> pd.DataFrame:
     ``y_train.columns`` 命名，合成名不外泄）。
 
     毒源：sklearn ``cross_val_predict`` 对分类 + proba 族方法走 ``encode=True``
-    （asarray + LabelEncoder）→ estimator fit 收 2D ndarray——五族 fit 原假设
+    （asarray + LabelEncoder）→ estimator fit 收 2D ndarray——五个内置方法 fit 原假设
     DataFrame（``.iloc``/``.columns``/``.to_numpy``）必炸；DAG 路径 y 恒
     DataFrame 幸免。
     """
@@ -74,49 +74,50 @@ def extract_search_spaces(
     return params, params_space
 
 
-# machinery 工厂跳过的 plumbing 形参（会话两动作不透传面；random_state 由 seed 专用参数归一）
-# 公开常量：session 的 set_hp 守卫复用同一份词表（单源——第二份拷贝即分叉债）
+# 方法签名用户超参面的 plumbing 排除集：参数边两件（train_split / x_preprocessors）由 plan 装配、搜索编排两件
+# （n_trials / scoring）不是超参、random_state 由 seed 专用动作归一。公开常量：registry.method_face（经
+# method_param_defaults）与 session 的 set_hp 守卫复用同一份词表（单源——第二份拷贝即分叉债）
 MACHINERY_SKIP = frozenset({"train_split", "x_preprocessors", "n_trials", "scoring", "random_state"})
 
 
-def family_param_defaults(entry) -> dict[str, Any]:
-    """族节点用户超参缺省值 = 冻结面过滤派生（#141——#62 时代活反射提取器的等价重述）：
+def method_param_defaults(entry) -> dict[str, Any]:
+    """方法节点用户超参缺省值 = 冻结面过滤派生（#141——#62 时代活反射提取器的等价重述）：
     (``param_fields`` 带默认 ∪ ``upstreams_schema`` 可选边默认) − ``MACHINERY_SKIP``
-    ——五族键集与默认值本尊实测全等（对账钉测以活签名为独立 oracle 锁定）。"""
+    ——五个内置方法键集与默认值本尊实测全等（对账钉测以活签名为独立 oracle 锁定）。"""
     out = {k: d for k, (_, d) in entry.param_fields.items() if d is not ... and k not in MACHINERY_SKIP}
     out.update({e.name: e.default for e in entry.upstreams_schema if e.optional and e.name not in MACHINERY_SKIP})
     return out
 
 
-def make_machinery(fn, model_cls_of, fixed: dict | None = None, seed_key: str = "random_state", skip=()):
-    """族节点 → 会话可直调的 estimator 机器（#62 两行为的共享底座）。
+def make_machinery(model_cls_of, fixed: dict | None = None, seed_key: str = "random_state", skip=()):
+    """方法节点两行为派生共享的 estimator 机器（#62）。
 
-    缺省超参 = 装饰期冻结面默认（``family_param_defaults``——条目经正规门面
-    ``get_node`` 按 node_key 取，键 = node_key("model", fn.__name__)——依赖
-    @node 装饰以 fn.__name__ 注册的既定不变式；#141 化石退役零活反射）∪ ``fixed``
-    （oob_score/verbose 等非签名机器参数）；``skip`` = 不进 params 的签名参数
-    （如 LGBM 的 early_stopping_rounds 走 fit_params）；调用面 ``(task,
-    x_preprocessors, seed=None, **overrides) -> (make_pipe, base_params,
-    param_space)``——overrides 标量 = pin、Space = 收窄。
+    ``hyper`` 只由 ``fixed``（oob_score/verbose 等非签名的机器参数）与调用方的
+    ``overrides`` 组成——不查注册表、不兜底签名缺省：签名超参由节点体显式传全
+    （契约测试静态钉住——漏传 = 该参数静默落到 estimator 自身缺省）；``skip`` =
+    不进 estimator 参数的签名参数（如 LGBM 的 early_stopping_rounds 走 fit_params），
+    出现在 ``fixed`` 或 ``overrides`` 即 raise。调用面 ``(task, x_preprocessors,
+    seed=None, **overrides) -> (make_pipe, base_params, param_space)``——overrides
+    标量 = pin、Space = 收窄，seed 经 ``seed_key`` 归一进参数面。
     """
-    from mflowy.driver.config import node_key
-    from mflowy.driver.discover import get_node
-
     fixed = dict(fixed or {})
-    sig_defaults = {
-        k: v for k, v in family_param_defaults(get_node(node_key("model", fn.__name__))).items() if k not in set(skip)
-    }
+    excluded = frozenset(skip)
+    if clash := fixed.keys() & excluded:
+        raise ValueError(f"fixed 含 skip 声明的参数 {sorted(clash)}——skip 的名字不进 estimator 参数面")
 
     def machinery(task, x_preprocessors=None, seed=None, **overrides):
         from ._model import build_pipeline
 
+        if clash := overrides.keys() & excluded:
+            raise ValueError(
+                f"override 含 skip 声明的参数 {sorted(clash)}——skip 的名字不进 estimator 参数面（走各自的通道，如 fit_params）"
+            )
         model_cls = model_cls_of()
 
         def make_pipe(**params):
             return build_pipeline(task, model_cls, x_preprocessors, params)
 
-        hyper = {**sig_defaults, **fixed}
-        hyper.update(overrides)
+        hyper = {**fixed, **overrides}
         if seed is not None:
             hyper[seed_key] = seed
         initial_params, param_space = extract_search_spaces(hyper)

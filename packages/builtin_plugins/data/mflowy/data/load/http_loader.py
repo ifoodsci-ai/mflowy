@@ -33,7 +33,7 @@ def http(
     http 用"远程 API、JSON 响应"场景，csv/excel/parquet 用"本地文件"场景，python_loader 用"API 复杂、需自定义解析"场景。
     """
 
-    import requests  # lazy：缺依赖的降级环境在词表阶段不崩（extras 降级惯例）
+    import requests  # 函数内导入：词表阶段零加载（requests 是 data 包硬依赖，pyproject 已声明）
 
     # ── 参数初始化和合并 ──
     headers = headers or {}

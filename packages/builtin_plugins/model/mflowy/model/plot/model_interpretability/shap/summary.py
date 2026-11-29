@@ -3,6 +3,9 @@
 单 y 轴特征排列 + 双 x 轴叠加：底部 SHAP value 蜂群散点（CMAP_DIVERGING 按特征值着色），
 顶部 mean|SHAP| 条形图（#56B3E96B），右侧 Feature Value 色条。
 按输出/类迭代出图（shap 组边消费——explanation/load 同契约皆可绑定）。
+
+运行期零 shap 调用：只读 explanation 的契约成员与注记三元组（#270 瘦装面——模块级零
+shap import，注解写结构契约 ``ShapExplanation``）。
 """
 
 from __future__ import annotations
@@ -13,7 +16,6 @@ from typing import Annotated
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import shap as shap_lib  # 模块别名：参数名 shap（组边寻址名）不遮蔽模块
 from matplotlib.colors import Normalize
 from mflowy.data.middlewares import log_plot
 from mflowy.driver.node import node
@@ -21,7 +23,7 @@ from mflowy.utils.constants import RANDOM_STATE
 from mflowy.utils.plot import CMAP_DIVERGING
 
 from ...utils import SHAP_MAX_DISPLAY, shap_values_to_df
-from .contract import annotation_triple, iter_output_blocks
+from .contract import ShapExplanation, annotation_triple, iter_output_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +68,7 @@ def _density_jitter(values: np.ndarray, width: float, rng: np.random.Generator) 
 
 @node(log_plot, namespace="plot")
 def shap_summary(
-    shap: shap_lib.Explanation,
+    shap: ShapExplanation,
     max_display: Annotated[int, "最大显示特征数"] = SHAP_MAX_DISPLAY,
     title: Annotated[str, "图表标题"] = "SHAP Summary Plot",
     bar_alpha: Annotated[float, "条形透明度"] = 0.3,
@@ -79,7 +81,8 @@ def shap_summary(
     解读：特征按 mean|SHAP| 排序，条形越长=对模型输出整体影响越大。蜂群散点宽=该 SHAP 值区间样本密集；颜色红=高特征值，蓝=低特征值。看散点偏离零线的方向和颜色梯度判断特征如何推高/拉低预测。
     """
     categorical_features = annotation_triple(shap)[1]
-    feature_data = np.asarray(shap.data)  # shap 无 py.typed：data 推断联合——asarray 收敛数组面
+    # 契约不收窄成员类型（数组/列表/None 并集）——asarray 收敛数组面（ndarray 零拷贝）
+    feature_data = np.asarray(shap.data)
     feature_names = list(shap.feature_names)
     for label, shap_values in iter_output_blocks(shap):
         mean_abs = np.mean(np.abs(shap_values), axis=0)

@@ -4,10 +4,11 @@
 ``shap/contract`` 单源（#85——写读产三方共享件）；``shap__load`` 按列签名
 分区重建。
 
-shap 契约件**函数内惰性导入**（#218 瘦装面）：x_y/cv/model 族的 import 链都过
-``middlewares/__init__``——顶格 import 会把瘦装环境的全族目录连同 session 一起
-拖死（shap 是 [local] extra 重栈）；惰性化后 shap 降级面收敛到真正需要它的
-shap__load 节点与本中间件的执行期（缺 extra 跳过 + warning，红线 5）。
+本中间件运行期零 shap 调用：契约件是鸭子类型读属性（``ShapExplanation``）+
+numpy/pandas 组表。缺 shap 且执行模式是 local 时 ``shap__explanation`` 由节点可用性回调在
+DAG 编译期被拒（``NodeUnavailable``），本中间件不可达——没有「跳过 + warning」的降级路径
+（缺注记即 fail-loud，不落占位副产物）。契约件函数内导入（#218）：x_y/cv/model
+族的 import 链都过 ``middlewares/__init__``，契约件留给执行期。
 """
 
 from mflowy.driver.context import Context

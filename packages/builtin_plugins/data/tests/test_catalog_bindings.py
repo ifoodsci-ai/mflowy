@@ -1,4 +1,4 @@
-"""data 域节点词表投影契约：list_nodes 条目 {name, bindings} 反映参数边依赖。
+"""data 域节点词表投影契约：list_nodes 条目 {name, upstream, available} 反映参数边依赖。
 
 消费侧 model 包只留 model 视角投影（见 packages/model/tests/test_catalog_display.py）。
 直连 = UpstreamNode；顺序 = 函数签名序——死参数边（永不解析的裸名）是词表污染。

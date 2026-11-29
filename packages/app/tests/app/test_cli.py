@@ -22,7 +22,11 @@ def _patch_eps(monkeypatch, *extra, **tools_map):
     eps = list(extra) + [
         SimpleNamespace(name=n, value=f"mflowy.app.tools:{n}", load=lambda fn=fn: fn) for n, fn in tools_map.items()
     ]
-    monkeypatch.setattr(importlib_metadata, "entry_points", lambda group: eps)
+    real = importlib_metadata.entry_points
+    # 只换 mflowy.tools 组，其它组委托真表——进程内别的库也查 entry points（如 torch 初始化查 torch.backends）
+    monkeypatch.setattr(
+        importlib_metadata, "entry_points", lambda group: eps if group == "mflowy.tools" else real(group=group)
+    )
 
 
 def _probe_tool(
@@ -295,6 +299,43 @@ class TestDispatchIntegration:
             cli.main()
         assert ei.value.code == 1
         assert "工具体内爆" in capsys.readouterr().err
+
+    def test_compile_refusal_exits_one_with_native_reason(self, monkeypatch, capsys):
+        """#261 裁定 5：编译拒绝（NodeUnavailable）退出码 1，原生原因到达 stderr。"""
+        from mflowy.driver.node import NodeUnavailable
+
+        def compile_refused(a: Annotated[int, Field(description="甲")] = 1):
+            raise NodeUnavailable({"model__XGB": "No module named 'xgboost'"})
+
+        _patch_eps(monkeypatch, compile_refused=compile_refused)
+        monkeypatch.setattr("sys.argv", ["mflowy", "compile_refused"])
+        with pytest.raises(SystemExit) as ei:
+            cli.main()
+        assert ei.value.code == 1
+        assert "No module named 'xgboost'" in capsys.readouterr().err
+
+    def test_query_exits_zero_with_unavailable_entries(self, monkeypatch, capsys):
+        """#261 裁定 5：查询面（list-nodes）在节点不可用时照常退出码 0——不可用以条目字段
+        （available=false + 原生 reason）如实下发，不是报错。"""
+        import mflowy.model.job_provider as jp
+        from mflowy.app.tools import list_nodes
+        from mflowy.model import extras
+
+        real_find_spec = extras._find_spec
+        monkeypatch.setattr(extras, "_find_spec", lambda name: None if name == "xgboost" else real_find_spec(name))
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "local")  # 瘦装 + local：XGB 不可用
+        monkeypatch.setenv("MFLOWY_TELEMETRY", "off")
+        jp.set_job_provider(None)
+        try:
+            _patch_eps(monkeypatch, list_nodes=list_nodes)
+            monkeypatch.setattr("sys.argv", ["mflowy", "list-nodes"])
+            with pytest.raises(SystemExit) as ei:
+                cli.main()
+        finally:
+            jp.set_job_provider(None)
+        assert ei.value.code == 0
+        out = capsys.readouterr().out
+        assert '"available": false' in out and "No module named 'xgboost'" in out
 
     def test_query_result_echoed_stdout(self, monkeypatch, capsys):
         _patch_eps(monkeypatch, q=lambda: [{"step": "load"}])

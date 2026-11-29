@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from abc import abstractmethod
-from enum import StrEnum
 from typing import ClassVar
 
 import numpy as np
@@ -14,7 +13,10 @@ import torch.optim as optim
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 from torch.utils.data import DataLoader, Dataset
 
-from .types import TASKTYPE
+# ACTIVATION / OPTIMIZER 词表的真源住 types（#270：mlp 节点模块顶层 import 词表、瘦装零 torch）；
+# 此处 import 即原地再导出——pickle 按 <模块路径, 类名> 引用枚举类，#270 之前落盘的产物按本模块
+# 路径解析，再导出保住旧产物可加载（同一对象，非副本）
+from .types import ACTIVATION, OPTIMIZER, TASKTYPE
 
 logger = logging.getLogger(__name__)
 
@@ -136,23 +138,6 @@ class YPreprocessorsMixin:
             inverted_cols.append(inverted)
 
         return np.stack(inverted_cols, axis=-1)
-
-
-class ACTIVATION(StrEnum):
-    """激活函数词表——单源：枚举成员派生 `_ACTIVATION_MAPPING` 键（类基声明使类型面可见成员）"""
-
-    relu = "relu"
-    elu = "elu"
-    gelu = "gelu"
-    tanh = "tanh"
-
-
-class OPTIMIZER(StrEnum):
-    """优化器词表——单源：枚举成员派生 `_OPTIMIZER_MAPPING` 键"""
-
-    adam = "adam"
-    adamw = "adamw"
-    sgd = "sgd"
 
 
 class LitNeuralNetwork(pl.LightningModule, YPreprocessorsMixin):

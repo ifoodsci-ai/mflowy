@@ -4,6 +4,8 @@
 问卷校验的引擎侧载体是 propose_questions 工具（见 tools.py）。
 """
 
+import logging
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -144,3 +146,106 @@ def test_o_actions_projection_from_runtime_catalog(sessions_root, dirty_csv):
     )
     assert "fill_median" in s.actions and "drop_duplicate" in s.actions
     assert "finish" not in s.actions and "no_such" not in s.actions  # 控制面/词表外不投影
+
+
+def test_o_actions_only_available_nodes(sessions_root, dirty_csv, monkeypatch):
+    """#274：动作面 = 可执行算子——不可用（可用性回调报缺依赖）与读不到条目（import 失败）
+    的 clean 节点不进 o.actions，其余照常投影。"""
+    from mflowy.driver import discover as discover_mod
+    from mflowy.driver.discover import Resolved
+
+    real = discover_mod._DEFAULT_CATALOG
+
+    class _CleanAvailability:
+        """adapter 缝位替身：只改两个 clean 节点的解析结果，其余委托真目录。"""
+
+        def list_all(self):
+            return real.list_all()
+
+        def entry(self, key):
+            return real.entry(key)
+
+        def find_edge(self, name):
+            return real.find_edge(name)
+
+        def node(self, key):
+            if key == "clean__fill_median":
+                return Resolved(real.node(key).node, ModuleNotFoundError("No module named 'fancydep'", name="fancydep"))
+            if key == "clean__fill_bfill":
+                raise ImportError("No module named 'otherdep'")
+            return real.node(key)
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _CleanAvailability())
+    observation_json, s = CleaningSession().load_or_start(
+        file_path=dirty_csv, prior={"target": "target", "id_columns": ["sid"]}
+    )
+    assert "drop_duplicate" in s.actions  # 可用节点照常投影
+    assert "fill_median" not in s.actions and "fill_bfill" not in s.actions
+
+
+def _with_unreadable_clean_nodes(monkeypatch, unreadable: dict[str, ImportError]) -> None:
+    """adapter 缝位替身：``unreadable`` 里的键解析即抛装载错误（不带回调来源标记）；
+    其余解析（含可用性回调的求值）委托真目录。"""
+    from mflowy.driver import discover as discover_mod
+
+    real = discover_mod._DEFAULT_CATALOG
+
+    class _CleanCatalog:
+        def list_all(self):
+            return real.list_all()
+
+        def node(self, key):
+            if key in unreadable:
+                raise unreadable[key]
+            return real.node(key)
+
+        def entry(self, key):
+            return real.entry(key)
+
+        def find_edge(self, name):
+            return real.find_edge(name)
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _CleanCatalog())
+
+
+def test_o_actions_callback_defect_propagates_not_filtered(sessions_root, dirty_csv, monkeypatch):
+    """#261 裁定 2：可用性回调自身抛出的异常（含导入类）原样上抛，不被动作面过滤吞成
+    「不在 o.actions」——那是插件 bug，不冒充「不可用」或「读不到条目」。
+
+    替身 = 用公开装饰器声明的、回调有缺陷的 clean 节点：动作面按 entry point 表取节点名，所以它
+    顶替 ``clean__fill_median`` 这一个注册表条目（monkeypatch 用例后还原真条目），其余节点照常；
+    解析走真目录——暖命中 + 解析点打来源标记，与生产同路（不动 driver 私有类的私有槽）。"""
+    from mflowy.driver.discover import get_node
+    from mflowy.driver.node import NODE_REGISTRY, node
+
+    get_node("clean__fill_median")  # priming：真节点的模块加载与装饰先于替身（注册表条目随后才在）
+
+    boom = ImportError("No module named 'inside_callback'")
+
+    def _raise():
+        raise boom
+
+    monkeypatch.setitem(NODE_REGISTRY, "clean__fill_median", NODE_REGISTRY["clean__fill_median"])
+
+    @node(namespace="clean", available_callback=_raise)
+    def fill_median(df, cols):
+        """回调有缺陷的节点替身（只解析、不执行）。"""
+        raise AssertionError("回调有缺陷的节点不应被执行")
+
+    with pytest.raises(ImportError) as ei:
+        CleaningSession().load_or_start(file_path=dirty_csv, prior={"target": "target", "id_columns": ["sid"]})
+    assert ei.value is boom
+
+
+def test_o_actions_unreadable_entry_skipped_with_warning(sessions_root, dirty_csv, monkeypatch, caplog):
+    """读不到条目（import 失败）的 clean 节点不进 o.actions，并记一条 warning——与 driver 词表枚举、
+    model 方法清单的降级姿势同形（不静默消失）。"""
+    _with_unreadable_clean_nodes(monkeypatch, {"clean__fill_bfill": ImportError("No module named 'otherdep'")})
+    with caplog.at_level(logging.WARNING):
+        observation_json, s = CleaningSession().load_or_start(
+            file_path=dirty_csv, prior={"target": "target", "id_columns": ["sid"]}
+        )
+    assert "fill_bfill" not in s.actions and "drop_duplicate" in s.actions
+    assert any("fill_bfill" in r.getMessage() and "otherdep" in r.getMessage() for r in caplog.records), [
+        r.getMessage() for r in caplog.records
+    ]

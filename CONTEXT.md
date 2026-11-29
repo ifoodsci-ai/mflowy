@@ -34,6 +34,24 @@ CLI 分发面同一真源发现并包装。工具组合节点，工具不是节�
 **目录（词表）**:
 运行期全部节点与边函数的枚举，机器可查、构建期校验。两词同义："目录"强调查询面，"词表"强调语言约束面。
 
+#### 可用性
+
+**可用性（availability）**:
+节点在当前环境能否执行的事实：依赖就绪，或执行模式不是 local。由节点经
+`@node(available_callback=...)` 自声明；解析点求值（`get_node` 返回 `(node, reason)`，
+`None` = 可用，原因原样透传不包装）。不可用的节点仍在词表里（标 `available=false`），
+引用它的 DAG 在编译期被拒（`NodeUnavailable`，禁止执行）。回调自身抛出的异常（含导入类）
+原样上抛——不被「读不到条目」的降级分支吞成不可用。
+_Avoid_: 降级（旧语义——靠 import 失败把节点从词表里抹成裸名）；与 disabled（用户在
+YAML 里停用节点）正交，且 disabled 优先
+
+**附带说明（extra）**:
+节点经 `@node(extra=...)` 自带的结构化说明：严格 JSON 映射（键须为 str、不含 NaN），装饰期
+深拷贝后冻结为顶层只读的 `Node.extra`（嵌套为纯 JSON 数据），经 `get-node-info` 深拷贝后对
+可用节点下发。内容随域自定（driver 零域感知）——
+如 model 域的 design_hint（机器面验证门的判据）。
+_Avoid_: 把可调用对象或运行期机器塞进 extra（值须 JSON 可编码）；函数属性挂载（已退役的写法）
+
 #### 寻址与图
 
 **节点名三形**:
@@ -161,7 +179,7 @@ _Avoid_: manifest.json（0.2.0 随 #89 溶解——协议状态进观测摘要�
 pydantic `extra="forbid"`（参数化后域层封闭延续——盘上 schema = 域模型 schema；
 未参数化 = legacy Mapping 形，#246/#247 搬迁前过渡）；寻址不出观测（session_id/锚均禁入——
 #226 ①/#242：会话寻址锚 = observation_json 状态文件本体路径，bo study_db 同构）。
-_Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整过滤器，隐藏合法选项；π 可见面 = 动作词表全集）；should_stop 与停止建议（π 从观测自决收局，预算硬边界由守卫独立表达）；proposal 键与 Candidate（随 #89 拆分/退役）
+_Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整过滤器，隐藏合法选项；π 可见面 = 动作词表里当前环境可用的部分，不可用节点在 list-nodes 标 `available=false`）；should_stop 与停止建议（π 从观测自决收局，预算硬边界由守卫独立表达）；proposal 键与 Candidate（随 #89 拆分/退役）
 
 ### 数据清洗子系统（Clean）
 
@@ -193,10 +211,18 @@ _Avoid_: 给 clean 侧建封闭枚举 / 注册装饰器（#124 零机器消费�
 **路由提示（ROUTING_HINTS）**:
 DefectType → 推荐 clean 算子集的静态表（data 包）：枚举键控、值 ⊆ clean 词表
 （闭包测试钉）、state_digest.routing_hints 常驻投影——**提示非约束、非过滤器**
-（π 可见面 = clean 词表全集）；策略知识（决策树/参数默认档）外置 data-clean skill。
+（π 可见面 = 当前环境可用的 clean 词表，即 o.actions——#274）；策略知识（决策树/参数默认档）外置 data-clean skill。
 _Avoid_: 菜单/候选生成（#113 退役——菜单是不完整过滤器，隐藏合法选项）
 
 ### 预测模型训练子系统（Model）
+
+**建模方法（method）**:
+model 域对候选模型的统一称谓：内置方法 + 第三方在节点上声明 design_hint 的模型节点。
+运行期方法清单 = `registry.modeling_methods()`（只含当前环境可用的
+已声明方法，#271）。会话面只出可用（#275）：候选条目键、`select_model` 的参数名、账本键
+（method, FE 组合）与 mlflow 标签 `mflowy.method` 同用此名；点名当前环境不可用的方法即
+被拒并报原生原因，观测面 `face` 不列不可用方法。
+_Avoid_: 族 / family（本子系统的退役别名，#275 BREAKING——持久化键已改名，改名前落的会话目录不可续局；「cv 族」等 namespace 分组义的「族」不在此列）
 
 **协议卡（CVCard）**:
 建模 POMDP 的冻结输入：建模域对局规则（task/metric/CV/预算/约束，
@@ -209,6 +235,15 @@ id_columns/external_baseline；其中 target/task/id_columns 显式 > card 背�
 权威度白名单 fail-loud）的单一事实源。
 命名按内容不按过程；换协议 = board 作废 + test 重触，只能 abort 开新 episode。
 _Avoid_: ExperimentCard、ModelBrief、ModelingCard（协议卡禁用别名）；external_baseline 自由文本（#170 BREAKING——结构化 dict 是唯一形态）
+
+**设计提示（design_hint）**:
+model 域对建模方法的结构相容声明：节点经 `@node(namespace="model", extra={"design_hint": {...}})`
+自带的附带说明（extra 的 model 域内容），恰好三键平铺——`cat_support`（原生类别支持 /
+需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`。纯机器面先验，作为 agent 所
+设计模型的验证门的判据（会话 FE 守卫读它裁决——门只放行或拒绝，不代装配）；同时是「是不是
+建模方法」的身份键——带它的 model 词表节点进方法清单，未声明 = 对会话不可见。经
+`get-node-info` 对可用节点下发；声明义务与准入校验见 [model 包 README](packages/builtin_plugins/model/README.md)。
+_Avoid_: structure / mdp_family（旧称——随节点函数上的属性尾巴退役）；把它当给 π 的建议或可选项（名称带 hint，实际是机器面的裁决依据，不是提示语）
 
 **平台实验（platform experiment）**:
 上游实验服务的实验容器，远程文件与平台任务的宿主。

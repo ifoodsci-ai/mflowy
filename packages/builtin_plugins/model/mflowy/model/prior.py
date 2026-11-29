@@ -22,7 +22,7 @@ class ModelPrior(BaseModel):
     target: str  # 监督目标列（单目标任务）
     task: str  # 物化后落定的实际 task（x_y 推断——regressor/classifier）
     protocol: dict[str, Any]  # CVCard 富化产物 ∪ split_yaml/split_params（域自定形状）
-    candidates: list[dict[str, Any]] = Field(default_factory=list)  # 结构化候选（family 级）
+    candidates: list[dict[str, Any]] = Field(default_factory=list)  # 结构化候选（method 级）
     card: dict[str, Any] = Field(
         default_factory=dict
     )  # 先验卡背景（data-prior-survey 产物——域间走 dict 面，CleanPrior 归 data 域）

@@ -25,7 +25,12 @@ def _model_cls():
     return model_cls
 
 
-@node(namespace="model")
+# design_hint：机器面验证门的判据（节点的附带说明，经 get-node-info 下发）——
+# 三键语义与声明义务见 model README「方法清单声明义务」节
+@node(
+    namespace="model",
+    extra={"design_hint": {"cat_support": "encode", "scaling_need": False, "min_samples": 30}},
+)
 def RF(
     train_split: TrainSplit,
     x_preprocessors: ColumnTransformer | None = None,
@@ -90,16 +95,6 @@ def RF(
     return training(split, "RF", make_pipe, initial_params, scoring=scoring)  # training 行为
 
 
-# 族自声明（.mdp_family 唯一尾巴，知识随词汇主人居住）：
-# cat_support = "native" 吃 passthrough 类别列（原生类别支持）/ "encode" 存在类别列时必须编码；
-# scaling_need/min_samples 为建模会话守卫预留的声明位，registry 现消费 cat_support。
-
-# structure 相容 + regularizers 正则面（出题规则的目标参数）+ machinery
-# （会话直调的 estimator 机器——run_hpo/final_train_test 两动作的消费面）。
-# 两行为共享的 estimator 机器：缺省 = 签名（单一真源）∪ 机器参数；seed 归一 random_state
-_machinery = make_machinery(RF, _model_cls, fixed={"oob_score": True, "verbose": int(is_verbose())})
-RF.mdp_family = {
-    "structure": {"cat_support": "encode", "scaling_need": False, "min_samples": 30},
-    "regularizers": ("ccp_alpha",),
-    "machinery": _machinery,
-}
+# 两行为共享的 estimator 机器：签名超参由节点体显式传入（缺省单一真源 = 签名）∪ 机器参数
+# fixed；seed 归一 random_state
+_machinery = make_machinery(_model_cls, fixed={"oob_score": True, "verbose": int(is_verbose())})

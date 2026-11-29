@@ -249,8 +249,11 @@ class Context:
         零目录查询）；无种子走词表惰性兜底（直接构造/嵌入式用法）。"""
         if self._handler is None:
             from .discover import get_node  # 惰性：词表兜底首查才拉目录（装饰路径零 discover，#132）
+            from .node import raise_if_unavailable
 
-            self._handler = get_node(self.conf.node_key)
+            resolved = get_node(self.conf.node_key)
+            raise_if_unavailable(self.conf.node_key, resolved.reason)  # 运行期防线（#261）：直跑路径不留缺口
+            self._handler = resolved.node
         return self._handler
 
     @property
@@ -308,16 +311,19 @@ class Context:
         """执行本节点（完整中间件链 + print 捕获），返回本节点的执行记账。
 
         参数边注入在链启动前完成（本节点 mlflow 窗口外）：取值闭包惰性拉起未执行
-        上游（哨兵去重），多消费者拉起同一上游仍只执行一次。执行请求不记忆：重复
-        run 即重复执行。硬失败异常透传且 result 保持哨兵，再次 run 即重试。执行
-        不记忆落记账——入口清 run_id：重跑的窗前失败不背上一轮的 run_id/status。
+        上游（哨兵去重），多消费者拉起同一上游仍只执行一次。可用性防线先于绑定（#261
+        禁止执行）：未注入调度条目时 ``node`` 属性在此解析并拒绝不可用节点，上游不会被
+        拉起。执行请求不记忆：重复 run 即重复执行。硬失败异常透传且 result 保持哨兵，
+        再次 run 即重试。执行不记忆落记账——入口清 run_id：重跑的窗前失败不背上一轮
+        的 run_id/status。
         """
         self.run_id = None  # 执行不记忆：新执行在 adopt_run 前无 run
         self.partial_output = None  # 执行不记忆：新一轮执行无崩溃前输出
+        node = self.node  # 可用性防线先于绑定：拉起任何上游之前先过
         bound = self._bind()
         with capture_prints() as buf:
             try:
-                self.result = self.node.run(self, **bound)
+                self.result = node.run(self, **bound)
             except BaseException:
                 self.partial_output = buf.getvalue().strip()  # 崩溃前证据不丢（P2c 追加语义）
                 raise

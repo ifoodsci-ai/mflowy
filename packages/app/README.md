@@ -29,7 +29,7 @@ MFlowy 全部能力以工具（pyfunc）暴露，经 entry points 组 `mflowy.to
 
 | 类别 | 工具 | 执行位置 |
 |------|------|---------|
-| info | `list_nodes` / `get_node_info` / `file_hash` | 始终本地（base 依赖够用） |
+| info | `list_nodes` / `get_node_info` / `file_hash` | 始终本地（base 依赖够用）；节点条目带 `available`，不可用带原生 `reason`——`get_node_info` 对不可用节点不出 schema（#269） |
 | 分析与问卷 | `data_profile` / `eda` / `propose_questions` | 始终本地（轻量、无跨环境状态） |
 | POMDP 会话 | `data_*` 六操作 + `modeling_*` 七操作（含 `report_findings`） | 始终本地（会话态在本地盘上工件） |
 | 报告素材 | `draw_taylor_diagram` / `modeling_report_skeleton` | 始终本地 |

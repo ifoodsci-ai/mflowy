@@ -5,14 +5,17 @@
 （测试集 X_test.parquet + shap_values.parquet，路径来自 mlflow 工件下载），
 collect 边收齐后按**列签名分区**（``shap__`` 前缀列 = values 宽表，其余 = 测试集面），
 重建裸 ``shap.Explanation``（属性注记同 explanation 节点），消费方与真算产物同形互换。
+
+模块级零 shap import（#270 瘦装面）：注解写结构契约 ``ShapExplanation``，``shap``
+在节点体内取；节点体要用 shap，可用性经回调声明（local 缺 shap 即词表可见、编译期拒绝）。
 """
 
 from collections.abc import Iterator
 
 import numpy as np
 import pandas as pd
-import shap
 from mflowy.driver.node import node
+from mflowy.model.extras import check_model_runtime_available
 
 from .contract import (
     CAT_PREFIX,
@@ -21,20 +24,23 @@ from .contract import (
     LEDGER_Y_NAME,
     SHAP_PREFIX,
     VALUE_PREFIX,
+    ShapExplanation,
     attach_annotations,
 )
 
 
-@node(namespace="shap")
+@node(namespace="shap", available_callback=check_model_runtime_available("shap"))
 def load(
     load: Iterator[pd.DataFrame],
-) -> shap.Explanation:
+) -> ShapExplanation:
     """从 load 组收集面重建 explanation：values 宽表必选一份、测试集面可选至多一份。
 
     分区规则 = 列签名自描述（含 ``shap__`` 前缀列者为 values 宽表，其余为测试集）；
     测试集给定时按行位对齐（前 n 行、列序 = feature_names）覆盖 data 矩阵——
     用于把 data 对齐到流内声明的测试集。分区缺失/歧义 fail-loud。
     """
+    import shap
+
     dfs = list(load)
     if not dfs:
         raise ValueError("shap.load 收到空 load 面——需要 shap_values.parquet（+可选测试集）的 load__file 声明")

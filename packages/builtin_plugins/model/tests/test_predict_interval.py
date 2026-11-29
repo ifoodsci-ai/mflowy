@@ -64,10 +64,10 @@ def _run_hpo_regression(csv: str) -> str:
         card={"domain": "t", "target": "target"},
         task="regression",
         metric="mae",
-        candidates=[{"family": "RF", "baseline": True}],
+        candidates=[{"method": "RF", "baseline": True}],
         max_steps=6,
     )
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
     return observation_json
 
@@ -146,10 +146,10 @@ class TestClassificationZeroChange:
             card={"domain": "t", "target": "target"},
             task="classification",
             metric="f1",
-            candidates=[{"family": "RF", "baseline": True}],
+            candidates=[{"method": "RF", "baseline": True}],
             max_steps=6,
         )
-        ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+        ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
 
         entry = _entry(observation_json)

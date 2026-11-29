@@ -179,7 +179,8 @@ def data_observe(
     缺陷清单（biz.problems）+ 质量分 + 列画像 + 预算/步数（validation）+ o.actions
     动作词表 + 近期决策 + 终态旗。
 
-    选项面不设菜单：可执行算子 = o.actions（运行期 clean 目录投影；参数面走
+    选项面不设菜单：可执行算子 = o.actions（运行期 clean 目录投影，只含当前环境可用的
+    算子——不可用的节点在 list_nodes 里标 available=false，原因见 reason；参数面走
     list_nodes/get_node_info），按观测证据自构 data_apply。
 
     何时使用 data_observe：
@@ -194,7 +195,12 @@ def data_observe(
 
 def data_apply(
     observation_json: _Anchor,
-    action: Annotated[str, Field(description="clean 词表算子名（o.actions / list_nodes(namespace='clean') 可查）")],
+    action: Annotated[
+        str,
+        Field(
+            description="clean 词表算子名（o.actions 只含当前环境可用的算子；list_nodes(namespace='clean') 看全量与可用性）"
+        ),
+    ],
     finding_ids: Annotated[
         list[str] | None,
         Field(

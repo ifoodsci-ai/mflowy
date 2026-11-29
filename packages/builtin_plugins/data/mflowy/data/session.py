@@ -27,6 +27,7 @@ diff, v, file, artifact_sha256, r}（#113/#117——clean_op 执行名 + intent 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -58,7 +59,17 @@ def _quality_score(report, baseline=None, card: Mapping[str, Any] | None = None)
     return _qs_raw(report, baseline=baseline, weights=prio or None)
 
 
-from mflowy.driver.discover import CatalogMiss, get_node, namespace_nodes  # noqa: E402 —— 惰性导入（会话引擎重载安全）
+from mflowy.driver.config import node_key  # noqa: E402
+from mflowy.driver.discover import (  # noqa: E402 —— 惰性导入（会话引擎重载安全）
+    CatalogMiss,
+    DeclarationMismatch,
+    get_node,
+    namespace_nodes,
+    raised_by_available_callback,
+)
+from mflowy.driver.node import raise_if_unavailable  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 
 def _root() -> Path:
@@ -71,9 +82,29 @@ def _root() -> Path:
 
 
 def _clean_actions() -> list[str]:
-    """o_actions 词表投影（#226 ④ clean 侧，#235 落地）：运行期 clean 目录现查
-    （写死常量 = 冻结动态词表，违「节点名唯一词表 = 运行期插件目录」铁律）。"""
-    return sorted(namespace_nodes("clean"))
+    """o.actions 词表投影（#226 ④ clean 侧，#235 落地）：运行期 clean 目录现查
+    （写死常量 = 冻结动态词表，违「节点名唯一词表 = 运行期插件目录」铁律）。
+
+    只出可执行的（#274）：动作面 = 可执行算子，不是「已声明算子」——每个 clean 节点经
+    正规解析面求值可用性，不可用（节点回调报缺依赖）与读不到条目（import 失败/坏声明）
+    的不进动作面（它们在 ``list-nodes`` 里以 ``available=false`` 可见；读不到条目的另记一条
+    warning——同 driver 词表枚举、model 方法清单的降级姿势，不静默消失）。枚举期目录变更
+    （CatalogMiss）照 driver 词表枚举先例 fail-loud；可用性回调自身抛出的异常（含导入类）
+    原样上抛（#261 裁定 2）——那是插件 bug，不被动作面过滤吞掉。"""
+    actions = []
+    for name in sorted(namespace_nodes("clean")):
+        try:
+            resolved = get_node(node_key("clean", name))
+        except CatalogMiss:
+            raise
+        except (ImportError, DeclarationMismatch) as e:
+            if raised_by_available_callback(e):
+                raise
+            logger.warning("clean 算子 %s 读不到条目，不进动作面（%s）", name, e)
+            continue
+        if resolved.reason is None:
+            actions.append(name)
+    return actions
 
 
 def _open(observation_json: str) -> POMDPSession:
@@ -544,7 +575,7 @@ class CleaningSession:
         转移走单步流编译执行（Conf→Builder→DAG.run——编译校验/观测/捕获/血缘免费，
         apply 与导出计划同构）。失败吃步（#225 裁定 3）：ctx 内失败 = 壳提交 steps +
         失败决策日志条目后 re-raise（不落版本——body 半改内存态丢弃）；ctx 前的入参
-        拒绝（reason 缺失/词表外动作）恒免费；no-op 步否决（不动 df 的提交拒绝——keep
+        拒绝（reason 缺失/词表外动作/节点不可用）恒免费；no-op 步否决（不动 df 的提交拒绝——keep
         走 finish 声明，#113）；dry_run 已退役（#65——试探走「提交 → 吃步 s′ → 负
         reward 即 rollback」）。版本分配 = 日志派生 max+1（append-only——永不复用已
         commit 版本）。
@@ -555,10 +586,12 @@ class CleaningSession:
         if not reason or not reason.strip():
             raise ValueError("reason 必填非空——每步决策可审计（本步为什么执行这个算子）")
         load_ref = params.pop("load", None)  # 可选新鲜度引用（当前版本工件）——寻址元数据，非节点参数
+        key = node_key("clean", action)
         try:
-            get_node(f"clean__{action}")  # 词表预检（导入失败原音透传，不误诊）
+            resolved = get_node(key)  # 词表预检（导入失败原音透传，不误诊）
         except CatalogMiss as e:
             raise ValueError(f"动作 `{action}` 不在 clean 词表中（词表 = 运行期 clean 目录）") from e
+        raise_if_unavailable(key, resolved.reason)  # 可用性预检（#261）：吃步之前拒绝，与编译期同一守卫
 
         ss = _open(observation_json)
         with ss.apply_ctx(action) as (o, log):

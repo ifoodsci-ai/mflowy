@@ -8,34 +8,39 @@ shap 族 = 解释数据家（explanation 真算留痕 / load 引用重建——�
 ``y_name`` / ``categorical_features`` / ``classes`` 以实例属性附着（numpy data
 不携逐列 dtype，元数据随对象走）。``shap_values.parquet`` 副产物由
 log_shap_explanation 中间件随 run 落盘。
+
+模块级零 shap import（#270 瘦装面）：注解写结构契约 ``ShapExplanation``，``shap``
+在节点体内取；节点体要用 shap，可用性经回调声明（local 缺 shap 即词表可见、编译期拒绝）。
 """
 
 from typing import Annotated
 
 import numpy as np
 import pandas as pd
-import shap
 from mflowy.driver.node import node
+from mflowy.model.extras import check_model_runtime_available
 from mflowy.model.middlewares import log_shap_explanation
 from mflowy.model.model.artifacts import ModelLoader
 from mflowy.utils.constants import RANDOM_STATE
 
-from .contract import attach_annotations
+from .contract import ShapExplanation, attach_annotations
 
 SHAP_NSAMPLES = 100
 
 
-@node(log_shap_explanation, namespace="shap")
+@node(log_shap_explanation, namespace="shap", available_callback=check_model_runtime_available("shap"))
 def explanation(
     model: ModelLoader,
     load: pd.DataFrame,
     random_state: Annotated[int, "解释集采样种子"] = RANDOM_STATE,
-) -> shap.Explanation:
+) -> ShapExplanation:
     """最终模型在测试集（load 数据面，与终评 X_test 同源）上的 SHAP explanation。
 
     load 按模型 x_names 取列（多余列剔除、缺列 fail-loud）；超 100 行采样。
     多分类 shap_values 3D 透传——``classes`` 属性给输出标签。
     """
+    import shap
+
     x_names = model.x_names
     missing = [c for c in x_names if c not in load.columns]
     if missing:

@@ -91,7 +91,7 @@ CARD = {"domain": "测试", "target": "target"}
 CV_CARD = "cv: 3"
 
 
-def _start(root, csv, fams=("RF",)):
+def _start(root, csv, methods=("RF",)):
     return ModelingSession().load_or_start(
         file_path=csv,
         cv_card=CV_CARD,
@@ -99,7 +99,7 @@ def _start(root, csv, fams=("RF",)):
         task="regression",
         metric="mae",
         max_steps=8,
-        candidates=[{"family": f, "baseline": i == 0} for i, f in enumerate(fams)],
+        candidates=[{"method": method, "baseline": i == 0} for i, method in enumerate(methods)],
     )
 
 
@@ -133,9 +133,9 @@ def _pdf(tmp_path, name="final_report.pdf") -> Path:
 
 def _build_delivered(root, csv):
     """双模型终态会话：RF + XGB 各搜一次并 final_train_test（4 条管线）。"""
-    observation_json, s = _start(root, csv, fams=("RF", "XGB"))
-    for fam, params in (("RF", {"n_estimators": 15}), ("XGB", {"n_estimators": 15})):
-        ModelingSession().apply(observation_json, "select_model", {"family": fam})
+    observation_json, s = _start(root, csv, methods=("RF", "XGB"))
+    for method, params in (("RF", {"n_estimators": 15}), ("XGB", {"n_estimators": 15})):
+        ModelingSession().apply(observation_json, "select_model", {"method": method})
         ModelingSession().apply(observation_json, "set_hp", params)  # 收敛 trial 成本
         ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
         ModelingSession().apply(observation_json, "final_train_test")
@@ -160,7 +160,7 @@ def delivered_fresh(sessions_root, reg_csv, shared_tracking):
 def delivered_rf(sessions_root, reg_csv, shared_tracking):
     """独立单模型终态会话：工具面接缝用例（双模型非必要——降重建成本）。"""
     observation_json, s = _start(sessions_root, reg_csv)
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "set_hp", {"n_estimators": 15})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
     ModelingSession().apply(observation_json, "final_train_test")
@@ -176,7 +176,7 @@ def test_run_hpo_writes_oof_plot_album(sessions_root, reg_csv, shared_tracking):
     observation_json, s = ModelingSession().load_or_start(
         file_path=reg_csv, cv_card=CV_CARD, card=CARD, task="regression", metric="mae", max_steps=8
     )
-    ModelingSession().apply(observation_json, "select_model", {"family": "RF"})
+    ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
     ModelingSession().apply(observation_json, "set_hp", {"n_estimators": 15})
     ModelingSession().apply(observation_json, "run_hpo", {"n_trials": 2})
     m = _manifest(sessions_root, observation_json)

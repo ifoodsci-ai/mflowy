@@ -221,6 +221,33 @@ def test_apply_import_failure_propagates_not_misdiagnosed(sessions_root, dirty_c
         CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="测试决策")
 
 
+def test_apply_refuses_unavailable_node_before_consuming_step(sessions_root, dirty_csv, monkeypatch):
+    """#261：不可用的 clean 节点在吃步之前被拒——NodeUnavailable 带原生原因，步数不动
+    （预检在 apply_ctx 之前，恒免费）。"""
+    import mflowy.driver.discover as discover_mod
+    from mflowy.driver.discover import Resolved
+    from mflowy.driver.node import NodeUnavailable
+
+    observation_json, s = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    real = discover_mod._DEFAULT_CATALOG
+    missing = ModuleNotFoundError("No module named 'fancydep'", name="fancydep")
+
+    class _FillMedianUnavailable:  # adapter 缝位替身：只改 fill_median 的解析结果，其余委托真目录
+        def node(self, key):
+            if key == "clean__fill_median":
+                return Resolved(real.node(key).node, missing)
+            return real.node(key)
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    monkeypatch.setattr(discover_mod, "_DEFAULT_CATALOG", _FillMedianUnavailable())
+    with pytest.raises(NodeUnavailable) as ei:
+        CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="测试决策")
+    assert ei.value.unavailable == {"clean__fill_median": missing}
+    assert CleaningSession().observe(observation_json).validation.steps == 0
+
+
 def test_rollback_restores_version(sessions_root, dirty_csv):
     """rollback:v1 回 v0,质量与缺陷复原（指针回拨——工件与日志不可篡改）。"""
     observation_json, s = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)

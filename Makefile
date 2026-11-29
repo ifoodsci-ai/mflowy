@@ -122,8 +122,8 @@ e2e-statistic:
 e2e-cli:
 	uv run python scripts/_e2e_cli.py
 
-# 六基准冒烟门（#75 三基准 + 工业三链）：iris 五族 / digits MLP+XGB / titanic 清洗链
-# 三树族 + bearing_rul RUL 回归 / steel_defect 不平衡分类 / soft_sensor 传感器缺失清洗
+# 六基准冒烟门（#75 三基准 + 工业三链）：iris 五个内置方法 / digits MLP+XGB / titanic 清洗链
+# 三个树方法 + bearing_rul RUL 回归 / steel_defect 不平衡分类 / soft_sensor 传感器缺失清洗
 # + 分类会话最小链 + 应用面三工具（#167：终训 run_id 寻址 explanation/predict/inverse
 # ——工件存在性判据，无指标下限）。发布前人肉门 = 先 make lint && make typecheck 再 make e2e
 # （三入口分发）再 make e2e-bench（#107 教训：切版对账漏 typecheck，债务直通 release PR）；

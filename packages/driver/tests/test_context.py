@@ -136,6 +136,41 @@ def test_output_hint_reads_frozen_return_hint():
     assert ctx.output_hint is marker
 
 
+def test_unseeded_context_refuses_unavailable_node():
+    """#261：绕过编译的直跑路径同样拒绝——惰性解析撞不可用即 NodeUnavailable（M1 双入口同构：
+    编译期与运行期防线共用解析点的可用性结果）。"""
+    from mflowy.driver.config import NodeConf
+    from mflowy.driver.node import NodeUnavailable
+
+    @node(namespace="load", available_callback=lambda: "缺 spark")
+    def _ctx_unavailable() -> int:
+        return 1
+
+    ctx = Context(NodeConf(node_key="load___ctx_unavailable"))
+    with pytest.raises(NodeUnavailable) as ei:
+        ctx.node  # noqa: B018  # 惰性属性访问即解析（断言拒绝）
+    assert ei.value.unavailable == {"load___ctx_unavailable": "缺 spark"}
+
+
+def test_run_refuses_unavailable_node_before_pulling_upstreams():
+    """#261「禁止执行」在直跑路径上先于任何上游副作用：``run()`` 先过可用性防线再绑定参数边——
+    上游尚未被拉起即拒绝（此前先 ``_bind()`` 拉起上游、再在 ``node`` 属性里拒绝）。"""
+    from mflowy.driver.config import NodeConf
+    from mflowy.driver.node import NodeUnavailable
+
+    @node(namespace="load", available_callback=lambda: "缺 spark")
+    def _ctx_unavailable_downstream(payload, **kw) -> int:
+        return 1
+
+    upstream = _cell(1)  # 鸭子上游：result 哨兵 + run
+    edge = Upstream.node(UpstreamMeta("payload", True), cast("list[Context]", [upstream]), collect=False)
+    ctx = Context(NodeConf(node_key="load___ctx_unavailable_downstream"), upstreams=[edge])
+    with pytest.raises(NodeUnavailable) as ei:
+        ctx.run()
+    assert ei.value.unavailable == {"load___ctx_unavailable_downstream": "缺 spark"}
+    assert upstream.runs == 0  # 上游未被拉起
+
+
 # ---------- 取值闭包工厂与协议哨兵（#138 拆居：执行面随运行期消费者）----------
 
 

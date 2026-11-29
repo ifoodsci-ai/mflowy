@@ -7,9 +7,10 @@
   导入——生产消费方只读冻结核；与收敛钉测合取 = 消费路径零活反射（静态判定，零替身）
 - **全目录对账**：parametrize 全部内置节点/边——装饰期冻结核（``upstreams_schema`` /
   ``return_hint`` / ``param_fields``）≡ 查询期活反射；第四面 fields 与 model 域
-  第四面（param_fields）消费面 family_param_defaults 的等价断言（#141 已落地）
+  第四面（param_fields）消费面 method_param_defaults 的等价断言（#141 已落地）
 
-测试侧反射是观察者（钉签名契约），不在收敛面内；缺 extra 的目录项降级跳过（M6 语义）。
+测试侧反射是观察者（钉签名契约），不在收敛面。内置节点一律读得到条目（#261/#270：模块级零重栈导入，
+不再有靠 import 失败降级的）——对账用例装载失败即红，不 skip（静默跳过 = 假绿，同收集面守卫先例）。
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pathlib
 from typing import Annotated, get_origin, get_type_hints
 
 import pytest
-from mflowy.driver.discover import GROUPS, discover, get_edge, get_node
+from mflowy.driver.discover import GROUPS, Resolved, discover, get_edge, get_node
 from mflowy.driver.reflect import non_annotated_params
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -186,10 +187,8 @@ def test_builtin_catalog_nonempty():
 
 
 def _load(loader, key: str):
-    try:
-        return loader(key)
-    except ImportError as e:  # 缺 extra 的目录项降级跳过（M6：词表降级语义一致）
-        pytest.skip(f"{key} 装载降级（{e}）")
+    resolved = loader(key)  # 内置节点一律读得到条目（#261/#270）——装载失败或可用性回调抛错即红，不 skip
+    return resolved.node if isinstance(resolved, Resolved) else resolved  # 节点解析面返回二元组（#261）
 
 
 def _assert_core_matches(entry) -> None:
@@ -218,23 +217,23 @@ def test_edge_core_matches_live_reflection(key):
 
 
 @pytest.mark.parametrize("key", _builtin_keys(edges=False))
-def test_family_param_defaults_reconcile_live_signature(key):
-    """第四面对账（#141 化石退役后形态）：``family_param_defaults`` ≡ 活签名公式——
+def test_method_param_defaults_reconcile_live_signature(key):
+    """第四面对账（#141 化石退役后形态）：``method_param_defaults`` ≡ 活签名公式——
 
-    family_param_defaults = (fields 带默认 ∪ 可选参数边默认) − MACHINERY_SKIP
-    （#62 时代活反射提取器的公式逐字等价——迁移时五族键集与默认值本尊实测全等，
-    五族可选边项空集、union 取全目录公式一般性——79 节点 28 例可选边非空）；
+    method_param_defaults = (fields 带默认 ∪ 可选参数边默认) − MACHINERY_SKIP
+    （#62 时代活反射提取器的公式逐字等价——迁移时五个内置方法键集与默认值本尊实测全等，
+    五个内置方法可选边项空集、union 取全目录公式一般性——79 节点 28 例可选边非空）；
     对账以活签名为独立 oracle（typing/inspect 直取，不经 reflect 与冻结面——非自证）。
     过滤面差异显式：MACHINERY_SKIP ∩ fields（plumbing 不透传）、无默认 Annotated 集
     （必填用户参数无缺省值）——两集对照活签名直推核对。
     """
-    from mflowy.model.model.utils import MACHINERY_SKIP, family_param_defaults
+    from mflowy.model.model.utils import MACHINERY_SKIP, method_param_defaults
 
     entry = _load(get_node, key)
     fields = {k: d for k, (_, d) in entry.param_fields.items()}
     skip_in_fields = fields.keys() & MACHINERY_SKIP
     no_default_annotated = {k for k, d in fields.items() if d is ...}
-    frozen = family_param_defaults(entry)
+    frozen = method_param_defaults(entry)
     # 活签名独立推导（oracle）：全参数带默认 − MACHINERY_SKIP（不经 reflect/冻结面）
     sig = inspect.signature(entry.fn).parameters
     live = {
