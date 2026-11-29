@@ -164,8 +164,11 @@ class TestStageFactory:
         self, mflowy_cli_factory, tmp_path, monkeypatch
     ):
         """测试与生产隔离：开发机 shell 里的 MFLOWY_* / MLFLOW_*（平台地址、执行模式、插件注入、
-        追踪库……）一律不进真跑子进程——子进程的这两族变量只有工厂给的隔离缺省与用例显式传入。"""
+        追踪库……）一律不进真跑子进程——子进程的这两族变量只有工厂给的隔离缺省与用例显式传入。
+        执行模式钉在 local（解析序最高档）：compute 真跑恒本地，不靠「隔离 HOME 里恰好没有
+        settings.json」。"""
         monkeypatch.setenv("MFLOWY_BASE_URL", "https://platform.example.internal")
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "remote")
         monkeypatch.setenv("MFLOWY_EXTRA_MODULES", "shell-injected-plugin")
         monkeypatch.setenv("MLFLOW_EXPERIMENT_ID", "7")
 
@@ -173,9 +176,22 @@ class TestStageFactory:
 
         assert {k: v for k, v in env.items() if k.startswith(("MFLOWY_", "MLFLOW_"))} == {
             "MFLOWY_TELEMETRY": "off",  # CLI e2e 关遥测
+            "MFLOWY_JOB_PROVIDER": "local",  # 执行模式钉 local——shell 里的 remote 不进子进程
             "MFLOWY_TASK_DIR": str(tmp_path),
             "MLFLOW_TRACKING_URI": f"sqlite:///{tmp_path / 'mlflow.db'}",
         }
+
+    def test_factory_pin_yields_to_explicit_env(self, mflowy_cli_factory, tmp_path, monkeypatch):
+        """工厂的 local 钉让位给用例显式传入：换别的模式，或传空串解钉（要测 settings 档的用例）。"""
+        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "remote")
+
+        pinned = mflowy_cli_factory(tmp_path)
+        overridden = mflowy_cli_factory(tmp_path, MFLOWY_JOB_PROVIDER="remote")
+        unpinned = mflowy_cli_factory(tmp_path, MFLOWY_JOB_PROVIDER="")
+
+        assert pinned.env["MFLOWY_JOB_PROVIDER"] == "local"  # shell 的 remote 不进子进程
+        assert overridden.env["MFLOWY_JOB_PROVIDER"] == "remote"
+        assert unpinned.env["MFLOWY_JOB_PROVIDER"] == ""
 
 
 @pytest.mark.e2e
@@ -228,16 +244,15 @@ class TestMflowyCliFixture:
         target.write_bytes(b"abc")
         assert cli.json("file_hash", path=str(target))["size_bytes"] == 3
 
-    def test_factory_shields_stage_from_shell_job_provider_pin(self, mflowy_cli_factory, tmp_path, monkeypatch):
-        """开发者 shell 里钉住的执行模式不得泄进真跑子进程（否则 compute 真跑变成平台提交）；
-        显式传入才生效。"""
-        monkeypatch.setenv("MFLOWY_JOB_PROVIDER", "remote")
+    def test_stage_stays_local_even_if_the_isolated_home_pins_remote(self, mflowy_cli_factory, tmp_path):
+        """隔离 HOME 里出现一份写了 remote 的 settings.json（谁往里写都一样）——子进程仍解析 local：
+        钉在 env 档，盘上设置翻不动，compute 真跑不会变成平台提交。"""
+        (tmp_path / "home" / ".mflowy").mkdir(parents=True)
+        (tmp_path / "home" / ".mflowy" / "settings.json").write_text('{"job_provider": "remote"}', encoding="utf-8")
 
-        shielded = mflowy_cli_factory(tmp_path)
-        explicit = mflowy_cli_factory(tmp_path, MFLOWY_JOB_PROVIDER="remote")
+        out = mflowy_cli_factory(tmp_path).json("switch_job_provider")
 
-        assert "MFLOWY_JOB_PROVIDER" not in shielded.env
-        assert explicit.env["MFLOWY_JOB_PROVIDER"] == "remote"
+        assert out["active"] == "local"
 
 
 @pytest.mark.e2e

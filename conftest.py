@@ -9,7 +9,8 @@
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
 - CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli 调用骨架、
   真跑台工厂、单源件读取件。两套调用骨架都把开发机 shell 的 MFLOWY_* / MLFLOW_* 环境挡在外
-  （测试与生产隔离：平台地址、执行模式、插件注入不进被测入口；遥测恒 off）
+  （测试与生产隔离：平台地址、执行模式、插件注入不进被测入口；遥测恒 off）；真跑台并把
+  执行模式钉在 local——compute 真跑恒本地，盘上 settings.json 翻不动
 """
 
 from __future__ import annotations
@@ -353,7 +354,10 @@ def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
     （``<根>/mlflow.db``）——模块级台构造时继承到的 autouse 按例 tmp sqlite 是恰在跑的
     那个用例的私有库，跨例读它是侥幸。测试与生产隔离：开发机 shell 的 ``MFLOWY_*`` /
     ``MLFLOW_*``（平台地址、执行模式、插件注入、追踪库……）一律不继承——否则 shell 里的
-    remote 设置会变成真跑用例的平台提交。``**env`` 叠加上下文变量（同名覆盖缺省）。"""
+    remote 设置会变成真跑用例的平台提交。执行模式钉在 local（``MFLOWY_JOB_PROVIDER=local``，
+    解析序最高档）：compute 真跑恒本地，不靠「隔离 HOME 里恰好没有 settings.json」——盘上设置
+    翻不动它；要测 settings 档的用例显式解钉（``MFLOWY_JOB_PROVIDER=""``）。
+    ``**env`` 叠加上下文变量（同名覆盖缺省）。"""
     mpl = tmp_path_factory.getbasetemp() / "mplconfig"  # 会话级共享：matplotlib 字体缓存只建一次
     mpl.mkdir(exist_ok=True)
 
@@ -367,6 +371,7 @@ def mflowy_cli_factory(tmp_path_factory) -> Callable[..., MflowyCli]:
                 "HOME": str(home),
                 "MPLCONFIGDIR": str(mpl),
                 "MFLOWY_TELEMETRY": "off",
+                "MFLOWY_JOB_PROVIDER": "local",
                 "MFLOWY_TASK_DIR": str(root),
                 "MLFLOW_TRACKING_URI": f"sqlite:///{root / 'mlflow.db'}",
                 **env,

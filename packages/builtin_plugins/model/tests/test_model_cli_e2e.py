@@ -247,18 +247,32 @@ def test_modeling_report_skeleton_reads_trained_run(stage, trained):
 # ── switch_job_provider（执行模式切换：跨进程持久）─────────────────────────
 
 
-def test_switch_job_provider_persists_across_processes(mflowy_cli):
-    home = Path(mflowy_cli.env["HOME"])
+def test_switch_job_provider_refuses_remote_under_the_stage_pin(mflowy_cli):
+    """真跑台的执行模式钉在 local（根 conftest 工厂缺省）：钉住期间切 remote = 参数来源冲突 fail-loud
+    ——compute 真跑不会被一次误切翻成平台提交，且拒绝发生在落盘之前。"""
+    proc = mflowy_cli("switch_job_provider", "--provider", "remote")
 
-    listed = mflowy_cli.json("switch_job_provider")
+    assert proc.returncode == 1
+    assert "参数来源冲突" in proc.stderr and proc.stdout == ""
+    assert not (Path(mflowy_cli.env["HOME"]) / ".mflowy" / "settings.json").exists()
+    assert mflowy_cli.json("switch_job_provider")["active"] == "local"
+
+
+def test_switch_job_provider_persists_across_processes(mflowy_cli_factory, tmp_path):
+    """被测面是 settings.json 档（跨进程持久）——真跑台缺省把执行模式钉在 local，钉住期间切换即
+    参数来源冲突；本用例显式解钉，settings 档才轮得到生效。"""
+    cli = mflowy_cli_factory(tmp_path, MFLOWY_JOB_PROVIDER="")
+    home = Path(cli.env["HOME"])
+
+    listed = cli.json("switch_job_provider")
 
     assert listed["active"] == "local"
     assert "remote" in [p["name"] for p in listed["providers"]]
 
-    switched = mflowy_cli.json("switch_job_provider", provider="remote")
+    switched = cli.json("switch_job_provider", provider="remote")
 
     assert switched["switched"] is True
     assert "remote" in (home / ".mflowy" / "settings.json").read_text(encoding="utf-8")  # 写盘
-    assert mflowy_cli.json("switch_job_provider")["active"] == "remote"  # 下一个进程重解析生效
-    mflowy_cli.json("switch_job_provider", provider="local")
-    assert mflowy_cli.json("switch_job_provider")["active"] == "local"
+    assert cli.json("switch_job_provider")["active"] == "remote"  # 下一个进程重解析生效
+    cli.json("switch_job_provider", provider="local")
+    assert cli.json("switch_job_provider")["active"] == "local"

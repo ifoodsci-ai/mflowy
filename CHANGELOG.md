@@ -83,9 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（124 条，进程内 + mock 输入/状态/
   领域层接口；`bo_tell` 四场景以 mock study 状态驱动；关键失败路径走真实领域代码——不存在
   的会话 / 数据文件 / study db、幻觉 finding_id、词表外动作与节点）；本地可跑的 36 个工具
-  都有 `e2e` 真跑（44 条，真 `mflowy` 子进程：app 6 / data 9 / model 18 / bo 11）；平台绑定 4 工具
+  都有 `e2e` 真跑（45 条，真 `mflowy` 子进程：app 6 / data 9 / model 19 / bo 11）；平台绑定 4 工具
   不设工具级 `e2e`（覆盖面 = `e2e_mock` 的平台替身），平台侧另立 **`e2e_remote` 链**（app 包
-  `test_app_cli_e2e_remote.py`，2026-11-28 裁定，`make e2e-remote` 选入）：先测 `login` 与
+  `test_app_cli_e2e_remote.py`，2026-11-28 裁定，`make e2e-remote` 选入，不挂入 `make e2e`——依赖
+  外部环境，2026-11-29 裁定）：先测 `login` 与
   `ensure_platform_experiment` 命令，再由 `RemoteExperimentClient`（`platform_client.py`）提交
   「`-h/--help >> ./result.txt`」镜像冒烟任务、轮询日志、取回 outputs zip，断言全走 client 的
   方法面；只连开发环境不连生产（非回环网关须显式 `MFLOWY_E2E_PLATFORM_ENV=dev`），登录态由
@@ -345,7 +346,8 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
 - **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架；真跑台工厂的隔离缺省单源
   （HOME / 任务目录 / 追踪库随台自备）；两套调用骨架都把开发机 shell 的 `MFLOWY_*` /
   `MLFLOW_*` 环境挡在外（测试与生产隔离：平台地址、执行模式、插件注入不进被测入口，遥测
-  恒 off）；`_e2e_cli.py` 五段断言迁
+  恒 off）；真跑台并把执行模式钉在 local（`MFLOWY_JOB_PROVIDER=local`——compute 真跑恒本地，盘上
+  settings.json 翻不动；要测 settings 档的用例显式解钉）；`_e2e_cli.py` 五段断言迁
   `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`；
   根 dev 组声明测试面直用的 pandas / pyarrow / numpy，model 包声明自身 parquet 读写所需的
   pyarrow（import 即声明，不靠传递——红线 6）

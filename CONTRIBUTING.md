@@ -52,7 +52,8 @@ make fmt                            # ruff format
    (real platform **dev** environment: the `login` / `ensure_platform_experiment`
    commands plus a help-smoke job submitted and asserted through
    `platform_client.py`; deselected by default, run via `make e2e-remote`, dev
-   gateway only) — and live in the package that defines the tool. Name them `test_<tool>_<behavior>`: the
+   gateway only — not part of `make e2e`, whose real-run stage pins the job
+   provider to `local`) — and live in the package that defines the tool. Name them `test_<tool>_<behavior>`: the
    matrix audit (`tests/test_cli_tool_matrix.py`) attributes cases by that
    prefix and fails while a registered tool lacks coverage. The cross-domain
    full-flow chain (`test_bo_full_flow_e2e.py`) is not attributed by tool

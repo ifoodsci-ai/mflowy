@@ -99,6 +99,8 @@ e2e-remote:
 # ── 系统 e2e 设计（#232）：CLI 工具测试三层入口 ────────────────────────────────
 # marker 语义与「真跑缺省不选入」的规则单源住 pyproject [tool.pytest.ini_options]；
 # 分层与落位约定见 AGENTS.md 质量红线 7。发布前人肉门 = make e2e，不进 CI。
+# make e2e-remote 不挂入 make e2e（裁定 2026-11-29）：平台链依赖外部环境（dev 集群 + 已导入的被测版本
+# 镜像）；e2e 真跑则机器内自持——真跑台把执行模式钉在 local（根 conftest），compute 恒本地。
 # 越限自证：弄坏任一条 e2e 用例 → make test 不受影响、make e2e 报 FAIL 且非零退出。
 # 建模下限越限自证（全流程链，#264）：BENCH_FLOOR_BUMP=0.99 make e2e —— 下限抬过标定值即红。
 e2e-smoke:
