@@ -58,6 +58,18 @@ include = ["README.md", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages"]
+# 系统 e2e 设计（#232）：CLI 工具测试的 marker 住 pyproject 这一处，测试住工具（或被测件）定义所在包。
+# 需要机器状态之外资源的两类缺省不选入——make test / pre-commit / 裸跑 pytest 同此一处生效：
+#   e2e        真 mflowy 子进程真跑（发布前人肉门 make e2e，以显式 -m 覆写）
+#   e2e_remote 平台开发环境链（make e2e-remote 选入；login / ensure_platform_experiment 命令 +
+#              platform_client 冒烟任务，只连开发环境）
+# 单独调试某条用例：uv run pytest -m e2e <nodeid>（真跑）/ -m e2e_remote <nodeid>（平台链）
+addopts = ["-m", "not e2e and not e2e_remote"]
+markers = [
+    "e2e_mock: 进程内 cli.main(argv) + mock 输入/状态/领域层接口——验证应用层 CLI 工具在给定输入/状态下的预期行为",
+    "e2e: 真 mflowy 子进程真跑（发布前人肉门 make e2e；缺省不选入，见 addopts）",
+    "e2e_remote: 真实平台开发环境链——login / ensure_platform_experiment 命令 + RemoteExperimentClient 提交镜像冒烟任务（-h/--help >> ./result.txt）并断言；登录态由测试侧 OTP 引导写入隔离 HOME（make e2e-remote 选入；缺省不选入）",
+]
 
 [tool.ruff]
 line-length = 120
@@ -103,6 +115,11 @@ dev = [
     "mflowy-app",
     # 测试直读 PNG dpi 元数据（figure 落盘纪律断言）——import 即声明，不靠 matplotlib 传递
     "pillow>=10.0",
+    # 根 conftest 的 example_data 落 parquet、根 tests 读帧 / numpy 直用（生成器契约钉、e2e 契约钉，
+    # 系统 e2e 设计 #232）——同上，import 即声明
+    "pandas>=2.2,<3",
+    "pyarrow>=12.0.0",
+    "numpy>=2.0.0",
 ]
 jupyter = [
     "nbformat>=5.10.4",

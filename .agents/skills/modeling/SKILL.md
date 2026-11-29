@@ -91,8 +91,8 @@ run_hpo 收账（board/observe——纯查询）
   永不回退——append-only 审计面）；
 - `modeling_report_findings(observation_json, key, findings)`：你的判读落账（九动作面词表内——
   `modeling_apply(observation_json, "report_findings", …)` 的薄别名；kind ⊆ 词表、severity ∈
-  [0,1]；决策日志审计）——**单源**：机器只出统计证据（动作收尾步），
-  判断归你（#226 ⑥）；
+  [0,1]、evidence 为键值对象（字符串即拒）；决策日志审计）——**单源**：机器只出统计证据
+  （动作收尾步），判断归你（#226 ⑥）；
 - **收局剧本固定序**（素材两工具 → 撰写 → 收编 → 交付）：
   1. `draw_taylor_diagram(observation_json, run_ids)`：多终训 run 副产物画泰勒图（误差结构
      对比——终局排名的证据面；各模型 y_test 不一致会拒绝出图）；

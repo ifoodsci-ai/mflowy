@@ -1,0 +1,26 @@
+# 建模步骤片段（顶层步骤列表，- name 开头——不含 name/description/flow 外壳）。
+# {examples_dir} 由测试读取时替换为生成器所在目录的绝对路径（CLI 每次调用的 cwd 不定，
+# 生成器引用须绝对；远程容器片段换 uploads 根）。最小编排：加载 → X/y 拆分 → 2 折划分 →
+# 随机森林 2 次试验。min_samples_leaf / ccp_alpha 钉值：iris 仅 150 行、每折训练 60 行，
+# 缺省空间（叶最小样本 5–50、剪枝 α 0–0.1，面向工业规模数据）会把树压成只预测多数类的
+# 单叶桩（macro-F1 0.17）——钉住这两个与样本量强相关的维度，max_depth / min_samples_split /
+# max_features 留给搜索。
+- load__python:
+    name: 加载
+    params:
+      source: "{examples_dir}/iris.py:load"
+- x_y:
+    name: X/y 拆分
+    params:
+      target: target
+- cv__split:
+    name: 数据集划分
+    params:
+      cv: 2
+- model__RF:
+    name: 随机森林
+    params:
+      n_estimators: 10
+      n_trials: 2
+      min_samples_leaf: 2
+      ccp_alpha: 0.0

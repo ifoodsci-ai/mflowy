@@ -1,0 +1,55 @@
+{
+  "cv_card": "cv: 2\ntest_size: 0.2",
+  "target": "target",
+  "task": "classification",
+  "metric": "f1",
+  "candidates": [
+    {
+      "method": "RF",
+      "baseline": true
+    }
+  ],
+  "max_steps": 8,
+  "goal": "鸢尾花三分类：可交付的随机森林模型",
+  "actions": [
+    {
+      "node": "select_model",
+      "params": {
+        "method": "RF"
+      }
+    },
+    {
+      "node": "set_hp",
+      "params": {
+        "min_samples_leaf": 2,
+        "ccp_alpha": 0.0
+      }
+    },
+    {
+      "node": "run_hpo",
+      "params": {
+        "n_trials": 2
+      }
+    },
+    {
+      "node": "final_train_test",
+      "params": {}
+    }
+  ],
+  "abandon_reason": "改协议重开",
+  "unknown_node_steps": "- no_such_node:\n    name: 词表外\n",
+  "findings": [
+    {
+      "kind": "drift",
+      "severity": 0.5,
+      "evidence": {
+        "fold_errors": {
+          "fold_1": 0.9,
+          "fold_2": 0.6
+        },
+        "gap": 0.3
+      },
+      "message": "第 2 折误差明显高于第 1 折——折间不稳"
+    }
+  ]
+}

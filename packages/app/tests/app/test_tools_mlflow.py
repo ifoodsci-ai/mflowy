@@ -96,4 +96,29 @@ def test_get_run_returns_artifact_directory(monkeypatch, tmp_path):
     assert out["data"]["params"]["lr"] == "0.1"
     arts = out["artifacts"]
     dirs = [a for a in arts if a["is_dir"]]
-    assert len(dirs) == 1 and Path(dirs[0]["path"]).is_absolute() and dirs[0]["path"].endswith("sub")
+    assert len(dirs) == 1 and Path(dirs[0]["path"]).is_absolute()
+    assert Path(dirs[0]["path"]).name == "sub"  # 挂在工件根下，而非与根目录名粘连
+
+
+def test_get_run_artifact_file_path_resolves_under_artifact_root(monkeypatch, tmp_path):
+    """工件文件路径 = 工件根 / 相对路径，可直接访问——直拼成 ``…/artifactsnotes.txt`` 的回归钉。"""
+    from mflowy.app import tools
+
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    monkeypatch.setattr(tools, "_client", None)
+    mlflow.set_tracking_uri(uri)
+
+    exp_id = mlflow.MlflowClient().create_experiment("t_artifact", artifact_location=(tmp_path / "arts").as_uri())
+    notes = tmp_path / "notes.txt"
+    notes.write_text("evidence", encoding="utf-8")
+    with mlflow.start_run(experiment_id=exp_id) as run:
+        mlflow.log_artifact(str(notes))
+        run_id = run.info.run_id
+
+    out = tools.get_run(run_id)
+
+    [artifact] = [a for a in out["artifacts"] if not a["is_dir"]]
+    landed = Path(artifact["path"])
+    assert landed.name == "notes.txt"
+    assert landed.is_file() and landed.read_text(encoding="utf-8") == "evidence"

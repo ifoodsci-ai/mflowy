@@ -1,0 +1,53 @@
+{
+  "cv_card": "cv: 3\ntest_size: 0.2",
+  "target": "purity",
+  "task": "regression",
+  "metric": "r2",
+  "id_columns": [
+    "sample_id"
+  ],
+  "candidates": [
+    {
+      "method": "RF",
+      "baseline": true
+    }
+  ],
+  "max_steps": 10,
+  "goal": "软测量纯度回归：可交付的随机森林模型",
+  "actions": [
+    {
+      "node": "select_model",
+      "params": {
+        "method": "RF"
+      }
+    },
+    {
+      "node": "select_FE",
+      "params": {
+        "node": "onehot_encoder"
+      }
+    },
+    {
+      "node": "set_hp",
+      "params": {
+        "min_samples_leaf": 2,
+        "ccp_alpha": 0.0
+      }
+    },
+    {
+      "node": "run_hpo",
+      "params": {
+        "n_trials": 3
+      }
+    },
+    {
+      "node": "final_train_test",
+      "params": {}
+    }
+  ],
+  "floor": 0.8,
+  "calibrated": {
+    "u_inner": 0.8219,
+    "u": 0.8501
+  }
+}

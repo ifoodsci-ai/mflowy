@@ -3,7 +3,7 @@
 schema 对齐 Titanic 公开数据集第二节形态：891 行 × 11 特征列（含 Survived
 目标共 12 列）；缺失模式复刻（Age ~20% / Cabin ~77% / Embarked 2 条）；相关结构复刻
 （Survived 随 female/高舱位/低 SibSp 上升——妇女儿童优先）；Fare 随舱位单调。确定性
-种子 1912（可复现）。供脏表清洗→建模全链基准（``make e2e-bench`` titanic 链）与示例复现。
+种子 1912（可复现）。供示例复现（同目录 YAML）。
 """
 
 import numpy as np

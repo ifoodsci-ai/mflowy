@@ -7,7 +7,7 @@
   「3 交互族显著劣 = 0」（gates.json detail 如实记录受测族集）
 - m2 regret：报告期由 final_best/known_optimum 后算（runs 记录面零冗余）
 
-人肉门（发布前跑，仿 e2e-bench 纪律——不进 CI）：
+人肉门（发布前跑——不进 CI）：
 
     uv run python scripts/_bo_bench.py --seeds 25 --out .bench/bo        # 主门全矩阵（≈1.5h 串行）
     uv run python scripts/_bo_bench.py --seeds 8 --families rosenbrock4  # 开发环
@@ -18,7 +18,7 @@
 - ``traj_<family>_<scenario>.png``——累计最优轨迹（25 种子中位数 + IQR 带，
   OptunaHub ``plot_target_over_time`` 同型——#82 防护③ 收敛证据形态）
 - ``report.md`` + ``gates.json``——G1–G5 判定 + 门数值（首跑标定，越限自证走
-  ``BENCH_FLOOR_BUMP=新值`` 环境变量同 e2e-bench 纪律）
+  ``BENCH_FLOOR_BUMP=新值`` 环境变量）
 
 臂矩阵（#193 裁定裁剪——预算 ≈1h 串行 @25 种子）：A1 全 6 族；A2 全 6 族；
 A3 仅 3 交互族；场景 × 族默认全 base + 各场景专测族（S1/S2@Hartmann6，S3@Ackley8）。
@@ -66,7 +66,7 @@ PROVISIONAL_GATES = {
     "G5_max_batch_duplicates": 0,  # 实测 0（constant_liar 自证）
     "G5_min_feasible_rate": 0.80,  # 实测 0.851——门 0.80 留裕量
 }
-try:  # 越限自证（e2e-bench BENCH_FLOOR_BUMP 同纪律）
+try:  # 越限自证（BENCH_FLOOR_BUMP）
     if bump := os.environ.get("BENCH_FLOOR_BUMP"):
         override = json.loads(bump)
         unknown = sorted(set(override) - set(PROVISIONAL_GATES))

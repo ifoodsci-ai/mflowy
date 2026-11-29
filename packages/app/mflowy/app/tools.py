@@ -263,6 +263,12 @@ def _tracking_client(tracking_uri: str | None):
     return MlflowClient(tracking_uri=tracking_uri), None  # http 等远程库：无同根推导，透传
 
 
+def _under_artifact_root(root: str | None, rel: str) -> str:
+    """工件相对路径挂到 run 工件根下。mlflow 3 的 ``artifact_uri`` 末尾无斜杠——直拼会
+    粘连成 ``…/artifactsnotes.txt``（指向不存在的路径，#263 CLI 矩阵用例钉出）。"""
+    return f"{root.rstrip('/')}/{rel}" if root else rel
+
+
 def get_experiment(
     experiment_id: Annotated[str, Field(description="实验 ID（从任务输出 ExperimentInfo 获取）")],
     filter_steps: Annotated[
@@ -365,7 +371,7 @@ def get_run(
     root = run.info.artifact_uri
     d["artifacts"] = [
         {
-            "path": _rewrite_remote_artifact(_local_path(f"{root or ''}{a.path}"), artifact_root),
+            "path": _rewrite_remote_artifact(_local_path(_under_artifact_root(root, a.path)), artifact_root),
             "is_dir": a.is_dir,
             "file_size": a.file_size,
         }

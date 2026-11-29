@@ -1,29 +1,16 @@
 """基准任务生成器契约（#74 决议）：examples/<task>/<task>.py 的 load() 可独立导入，
-schema 与缺失/相关结构复刻钉住——e2e-bench 数据面的单一来源。
+schema 与缺失/相关结构复刻钉住——示例 YAML 与 e2e 测试数据面的单一来源。
 """
 
-import importlib.util
-import pathlib
-import sys
-
 import pytest
+from _load_root_conftest import root_conftest
 
-ROOT = pathlib.Path(__file__).parent.parent
-
-
-def _load_module(rel: str):
-    path = ROOT / rel
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    assert spec is not None and spec.loader is not None  # 文件存在即非 None；fail-loud 转显式断言
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+_GEN = root_conftest().load_example_generator  # 生成器加载器单源住根 conftest（CLI 测试公共件共用）
 
 
 def test_titanic_generator_schema():
     """891 行 × 11 特征列（含 Survived 共 12）；类别列缺失模式复刻 + 确定性。"""
-    mod = _load_module("examples/titanic/titanic.py")
+    mod = _GEN("titanic")
     df = mod.load()
     assert df.shape == (891, 12)
     features = set(df.columns) - {"Survived"}
@@ -40,7 +27,7 @@ def test_titanic_generator_schema():
 
 
 def test_digits_generator_schema():
-    mod = _load_module("examples/digits/digits.py")
+    mod = _GEN("digits")
     df = mod.load()
     assert df.shape == (1797, 65)  # 64 像素特征 + target
     assert df["target"].between(0, 9).all()
@@ -50,7 +37,7 @@ def test_bearing_rul_generator_schema():
     """工业基准·预测性维护：退化结构 + 载荷-寿命幂律 + 确定性；表干净无缺失。"""
     import numpy as np
 
-    mod = _load_module("examples/bearing_rul/bearing_rul.py")
+    mod = _GEN("bearing_rul")
     df = mod.load()
     cols = {
         "unit_id",
@@ -84,7 +71,7 @@ def test_bearing_rul_generator_schema():
 
 def test_steel_defect_generator_schema():
     """工业基准·质检：缺陷率 ~8% 不平衡 + 表面统计主导的可分结构 + 确定性。"""
-    mod = _load_module("examples/steel_defect/steel_defect.py")
+    mod = _GEN("steel_defect")
     df = mod.load()
     assert df.shape == (3200, 13)
     assert df["defective"].isin([0, 1]).all()
@@ -104,7 +91,7 @@ def test_soft_sensor_generator_schema():
     """工业基准·软测量：传感器故障缺失比例钉住 + 温窗/老化结构 + 确定性。"""
     import numpy as np
 
-    mod = _load_module("examples/soft_sensor/soft_sensor.py")
+    mod = _GEN("soft_sensor")
     df = mod.load()
     assert df.shape == (2600, 12)
     assert not df["purity"].isna().any()  # 化验值恒有观测
@@ -122,8 +109,135 @@ def test_soft_sensor_generator_schema():
     assert mod.load().equals(df)
 
 
+def _plain(row) -> list:
+    """行值 → 可比列表：数值取 Python float（repr 往返精确），缺失记 None。"""
+    return [None if isinstance(v, float) and v != v else (v if isinstance(v, str) else float(v)) for v in row.tolist()]
+
+
+def test_soft_sensor_generator_rows_stay_bit_identical():
+    """逐位不变钉（#264）：真值公式抽出 ``purity_truth`` 不得改变 ``load()`` 的 RNG 调用顺序与数值
+    ——首行、末行与两条中段行逐值精确相等（含传感器缺失位），三列缺失的行号前 20 个与总数钉住。"""
+    import numpy as np
+
+    df = _GEN("soft_sensor").load()
+
+    assert _plain(df.iloc[0]) == [
+        "S00001", 92.8218517135909, 116.73398559296369, 287.52155475895756, 381.91974043704033,
+        386.4533042934429, 390.40392115811295, 395.5889398079333, 398.9270794494452, None,
+        23.766089308686894, "A",
+    ]  # fmt: skip
+    assert _plain(df.iloc[1]) == [
+        "S00002", 93.31108140542918, 128.0533656068862, 313.9492918017534, 389.38521227981323,
+        393.22086271623505, 396.03109489752063, 397.5044661011658, 406.26575569300513, 3.146699655552682,
+        138.5693704350482, "A",
+    ]  # fmt: skip
+    assert _plain(df.iloc[1350]) == [
+        "S01351", 92.84961920692021, 116.5024548280558, 332.53783797816305, 395.7918303871064,
+        399.9110495179553, None, 408.17580845226087, 412.7945427697864, 3.3002034059395906,
+        160.02579673122315, "B",
+    ]  # fmt: skip
+    assert _plain(df.iloc[2599]) == [
+        "S02600", 89.78133525808875, 126.27700785145859, 326.8098680591443, 379.4396428470526,
+        385.7885039284437, None, 392.9143314697209, 394.1020025693351, 3.2731468442802187,
+        101.02094539767634, "A",
+    ]  # fmt: skip
+    for column, total in (("T3", 221), ("pressure", 100), ("feed_temp", 56)):
+        missing = np.flatnonzero(df[column].isna().to_numpy())
+        assert len(missing) == total
+        assert (
+            missing[:20].tolist()
+            == {
+                "T3": [22, 30, 36, 41, 44, 46, 52, 54, 58, 82, 90, 94, 98, 110, 117, 147, 148, 166, 197, 218],
+                "pressure": [
+                    0,
+                    23,
+                    60,
+                    65,
+                    123,
+                    125,
+                    219,
+                    224,
+                    246,
+                    248,
+                    254,
+                    272,
+                    291,
+                    294,
+                    318,
+                    328,
+                    341,
+                    342,
+                    344,
+                    368,
+                ],
+                "feed_temp": [
+                    124,
+                    128,
+                    160,
+                    168,
+                    177,
+                    187,
+                    198,
+                    247,
+                    253,
+                    318,
+                    362,
+                    487,
+                    499,
+                    506,
+                    538,
+                    539,
+                    552,
+                    595,
+                    626,
+                    650,
+                ],
+            }[column]
+        )
+
+
+def test_soft_sensor_purity_truth_is_the_generator_formula():
+    """纯度真值闭式（#264 自 ``load()`` 抽出）：最优床温窗口二次项 + 催化剂老化线性项 + 压力 /
+    牌号 / 进料效应 + 测量噪声，夹在 [85, 99.5]；标量进标量出、数组进数组出。"""
+    import numpy as np
+
+    truth = _GEN("soft_sensor").purity_truth
+
+    def at(**kw):
+        kw = {
+            "base": 400.0,
+            "catalyst_age": 100.0,
+            "pressure": 3.2,
+            "product_grade": "A",
+            "feed_flow": 120.0,
+            "noise": 0.0,
+            **kw,
+        }
+        return truth(**kw)
+
+    # 闭式各项的贡献（期望值按十进制手算，浮点结合序不同——近似比较）
+    assert float(at()) == pytest.approx(95.2)  # 92.5 + 4.4×1 − 0.017×100
+    assert float(at(catalyst_age=5.0)) == pytest.approx(95.2 + 0.017 * 95)
+    assert float(at(pressure=3.6, feed_flow=140.0)) == pytest.approx(95.2 + 1.1 * 0.4 + 0.010 * 20)
+    assert float(at(product_grade="B")) == pytest.approx(95.2 - 0.45)
+    assert float(at(base=411.0)) == pytest.approx(95.2 - 4.4)  # 偏离最优窗口 11℃：二次项归零
+    # 夹界精确
+    assert float(at(base=430.0)) == 85.0
+    assert float(at(noise=10.0)) == 99.5
+    assert np.allclose(
+        truth(
+            base=[400.0, 430.0],
+            catalyst_age=[100.0, 100.0],
+            pressure=[3.2, 3.2],
+            product_grade=["A", "B"],
+            feed_flow=[120.0, 120.0],
+        ),
+        [95.2, 85.0],
+    )
+
+
 @pytest.mark.parametrize("task", ["iris", "diabetes"])
 def test_existing_generators_loadable(task):
-    mod = _load_module(f"examples/{task}/{task}.py")
+    mod = _GEN(task)
     df = mod.load()
     assert not df.empty and "target" in df.columns

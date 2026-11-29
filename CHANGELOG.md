@@ -56,8 +56,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 文档同频：model README（「方法清单声明义务」节、会话面只出可用、结构门不代装配）；
   modeling / model-prior-survey / model-research-review 三 skill（`select_model{method}`、
   baseline 自定不校验、run_hpo 前自配 FE）；`modeling_load_or_start` / `modeling_apply` /
-  `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。#263
-  （全命令 e2e 矩阵与 `examples/iris/e2e/*`）不在本分支，其键名适配随两条线汇合时带上
+  `modeling_observe` 帮助面；瘦装门 `scripts/_thin_session_smoke.py` 随键名更新。系统 e2e 线
+  （#232：#263 全工具矩阵用例与 `examples/*/e2e/*.json` 单源件）的键名随本改名同步
+
+### 系统 e2e 设计（#232）——三子系统全流程链（#264）
+
+- **全流程真跑链**（bo 包 `test_bo_full_flow_e2e.py`，`make e2e` 选入）：clean 六工具（含一步
+  回滚与旁支弃局）→ 建模回归至收局（显式 task；`u_inner` 读 `modeling_observe`，终训 run_id
+  经 `modeling_report_skeleton`——根 conftest 的 `final_run` 公共件，#266 落地后只换这一处）
+  → predict / explanation → BO 六工具（台账 CSV 往返，湿实验替身 = 纯度真值在推荐条件下求值 +
+  种子化测量噪声）→ 导出仅含 COMPLETE。compute 工具的 run 句柄取其回显的 `<RunInfo …>` 行，
+  工件经 `get_run` 取回。G6 全流程门随之定义为「bo 包全流程链 `e2e` 绿」
+- **生成器**：soft_sensor 纯度真值公式抽出 `purity_truth`（给定工艺条件可单独调用），`load()`
+  的 RNG 调用顺序不变——逐位不变钉（首末行与缺失位逐值精确）+ 重构前后整表逐位比对
+- **质量下限**（首跑标定后冻结，随 `examples/soft_sensor/e2e/` 单源件；标定值 `u_inner` 0.8219 /
+  `u` 0.8501 随件记录）：建模段一条下限 `floor: 0.80`（R² 尺，`u_inner` 与 `u` 同过），
+  越限自证经 `BENCH_FLOOR_BUMP` 抬限
+  （`BENCH_FLOOR_BUMP=0.99 make e2e` → 链红）；BO 两条宽松下限（末轮累计最优 ≥ warm-up
+  最优、批内零重复）
+- **链钉出的产品缺陷修复**：终训计划不带会话代表指标 `scoring`——会话 `metric` ≠ 任务缺省时
+  holdout `u` 退回任务缺省（回归 = −MAE），与 `u_inner` 不同尺，板面名次与收局
+  `terminal_utility` 失真，且本地路径与按会话指标重算的远程路径分叉
+
+### 系统 e2e 设计（#232）——全工具矩阵（#263）
+
+- **40 个 CLI 工具的测试矩阵**：每个工具都有 `e2e_mock`（124 条，进程内 + mock 输入/状态/
+  领域层接口；`bo_tell` 四场景以 mock study 状态驱动；关键失败路径走真实领域代码——不存在
+  的会话 / 数据文件 / study db、幻觉 finding_id、词表外动作与节点）；本地可跑的 36 个工具
+  都有 `e2e` 真跑（45 条，真 `mflowy` 子进程：app 6 / data 9 / model 19 / bo 11）；平台绑定 4 工具
+  不设工具级 `e2e`（覆盖面 = `e2e_mock` 的平台替身），平台侧另立 **`e2e_remote` 链**（app 包
+  `test_app_cli_e2e_remote.py`，2026-11-28 裁定，`make e2e-remote` 选入，不挂入 `make e2e`——依赖
+  外部环境，2026-11-29 裁定）：先测 `login` 与
+  `ensure_platform_experiment` 命令，再由 `RemoteExperimentClient`（`platform_client.py`）提交
+  「`-h/--help >> ./result.txt`」镜像冒烟任务、轮询日志、取回 outputs zip，断言全走 client 的
+  方法面；只连开发环境不连生产（非回环网关须显式 `MFLOWY_E2E_PLATFORM_ENV=dev`），登录态由
+  测试侧 OTP 引导写入本链自己的临时 HOME；原拟的 remote 工具真跑模块与 `make e2e-remote-tools`
+  不曾合入；
+  `tests/test_cli_tool_matrix.py` 审计矩阵差集（覆盖 / 落位 / 每工具至少两条用例——成败
+  与否由用例自己的断言表达），新工具入注册表而无用例即红
+- **参数与状态单源**（`examples/<task>/e2e/`）：清洗会话 / 建模会话与步骤片段 / BO 参数与
+  mock 状态，两类用例同读；iris 片段与会话动作钉住随机森林的 `min_samples_leaf` /
+  `ccp_alpha`（150 行小数据下缺省搜索空间会把树压成只预测多数类的单叶桩，macro-F1
+  0.17，真跑「训练好的会话」名不副实）；步骤片段同过示例 YAML 反漂移门
+  （`tests/test_examples_yaml.py`——`e2e_mock` 的替身从不编译片段，不受此门则词表漂移要到
+  `make e2e` 才暴露）；不绑定任务的工具入参落包级 conftest 或用例内联，同为单源（2026-11-28
+  裁定）；指标下限不在本票范围，见 #264
+- **矩阵钉出的产品缺陷修复**：
+  - `get_run` 工件路径粘连（mlflow 3 的 `artifact_uri` 末尾无斜杠，拼出
+    `…/artifactsnotes.txt` 这类不存在的路径）
+  - compute 工具远程受理回显是模型 repr 的 JSON 字符串而非 JSON 对象，调用方读不出 `job_id`
+  - 建模会话工具的 stdout 混入节点过程输出（local 形态下 provider 运行桥与泰勒图回源重构
+    两个入口），调用方按 JSON 文档解析即失败——统一收进节点链输出窗口（`capture_prints`
+    ContextVar 路由，窗口收口转 logger；不用换进程级流的 `redirect_stdout`）
+  - `modeling_report_findings` 字段说明未写明 `evidence` 须为键值对象（照帮助面写字符串即被拒）
 
 ### 族目录清偿注册表绕行——清单经 get_node 解析、只含可用方法（#271，chore·BREAKING）
 
@@ -280,6 +331,46 @@ Unreleased，对上个发布版本无净破坏面；下列 BREAKING 相对 dev �
   不在此列），进程级 `os.umask` 删除
 - **测试**：根 conftest 做会话级 HOME 隔离，真实 `~/.mflowy` 不再被用例触达；
   同意门测试不再连真实遥测网关
+
+### 系统 e2e 设计（#232）——基座（#262）
+
+- **CLI 工具测试分层**：pytest 的 marker 三个——`e2e_mock`（进程内 `cli.main(argv)`
+  + mock 输入/状态/领域层接口）、`e2e`（真 `mflowy` 子进程真跑）与 `e2e_remote`（真实平台
+  开发环境链）；后两类缺省不选入，排除规则单源住 pyproject `addopts`（`make test` /
+  pre-commit / 裸跑 pytest 同效，`make e2e` / `make e2e-remote` 以显式 `-m` 覆写）；
+  测试住工具（或被测件）定义所在包
+- **Makefile 三目标**：`make e2e-smoke`（对全部工具直调 `-h/--help`，只看退出码，工具
+  清单取自注册表唯一消费口）/ `make e2e-mock` / `make e2e`（= smoke + mock + 真跑，
+  发布前人肉门）；原 `make e2e`（e2e-info + e2e-statistic + e2e-cli）让位，旧目标
+  过渡期保留、随 #265 删除
+- **测试公共件单源**（根 `conftest.py`）：`cli_main` / `mflowy_cli` 调用骨架；真跑台工厂的隔离缺省单源
+  （HOME / 任务目录 / 追踪库随台自备）；两套调用骨架都把开发机 shell 的 `MFLOWY_*` /
+  `MLFLOW_*` 环境挡在外（测试与生产隔离：平台地址、执行模式、插件注入不进被测入口，遥测
+  恒 off）；真跑台并把执行模式钉在 local（`MFLOWY_JOB_PROVIDER=local`——compute 真跑恒本地，盘上
+  settings.json 翻不动；要测 settings 档的用例显式解钉）；`_e2e_cli.py` 五段断言迁
+  `e2e_mock`（app / data 定义包）；CI 瘦装 job 的 CLI 冒烟步骤改 `make e2e-smoke`；
+  根 dev 组声明测试面直用的 pandas / pyarrow / numpy，model 包声明自身 parquet 读写所需的
+  pyarrow（import 即声明，不靠传递——红线 6）
+
+### 系统 e2e 设计（#232）——旧物清理（#265，chore）
+
+新覆盖（#263 全工具矩阵、#264 全流程链）落地之后，旧 e2e 入口退役、不迁移（用户裁定
+2026-11-25：不以旧 bench 为参照设计 `e2e_mock` / `e2e`）。
+
+- **脚本删除**：`scripts/_e2e_bench.py`（六条 DAG 链 + 分类会话链 + 应用面）/
+  `scripts/_e2e_cli.py`（断言已迁 `e2e_mock`）/ `scripts/_e2e_remote_tools.py`（断言面原拟改写
+  为 app 包 remote 模块；平台侧最终形态 = #263 的 `e2e_remote` 链）/ `scripts/_e2e_payload.py`
+  （消费方只有 `e2e-info` 与 `_e2e_bench`，随之退役）/ curl 版平台契约回归三件
+  `scripts/_e2e_remote_platform.sh` / `_e2e_remote_task.sh` / `_e2e_remote_payload.json`
+  （#153 / #165 入仓的 S0/S1 驱动——`make e2e-remote` 改走 `e2e_remote` marker 后退役）
+- **Makefile 旧目标删除**：`e2e-bench` / `e2e-info` / `e2e-statistic` / `e2e-cli` / `e2e-remote-tools`，
+  以及只服务 `e2e-statistic` 的追踪隔离变量 `E2E_TRACKING`；`make e2e` 的新定义不受影响
+- **六条 DAG 链的指标下限门随之消失**——未裁定另立基准门；`make bo-bench`（BO 推荐
+  质量门）与 `make e2e-remote`（平台契约回归）保留
+- **引用面清账**：examples 生成器 docstring 的「供 `make e2e-bench`」句、测试注释、
+  bo-bench 的「仿 e2e-bench 纪律」说法
+- **回潮守卫** `tests/test_retired_e2e_artifacts.py`：退役目标、脚本、引用面三处不得
+  再现（引用面扫全部受控文本件；CHANGELOG 追加式历史豁免）
 
 ### 债清理批次二（#254/#255/#257/#258）
 

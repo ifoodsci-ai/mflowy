@@ -105,7 +105,9 @@ def run_tool(tool_name: str, kwargs: dict, *, observe: Observe | None = None) ->
                         print(f"Error: {dag.error}", file=sys.stderr)
                         return 1
                 else:
-                    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))  # submitted 防御回显
+                    # submitted 防御回显：受理面是结构化文档（调用方按字段读 job_id 轮询）——
+                    # pydantic 模型经 default=str 只会落成 repr 的 JSON 字符串
+                    print(json.dumps(result.model_dump(), ensure_ascii=False, indent=2))
             else:
                 print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     return 0

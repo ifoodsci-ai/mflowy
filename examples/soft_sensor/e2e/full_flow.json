@@ -1,0 +1,17 @@
+{
+  "clean_session": "clean_session",
+  "modeling_session": "modeling_session",
+  "predict_rows": 20,
+  "bo": {
+    "rounds": 3,
+    "ask_factor": 2,
+    "hard_rules": {
+      "feed_flow": [105.0, 138.0],
+      "pressure": [2.9, 3.5],
+      "catalyst_age": [5.0, 170.0]
+    },
+    "target_band": [96.5, 99.5],
+    "measurement": {"seed": 7},
+    "label_tolerance": 2.0
+  }
+}

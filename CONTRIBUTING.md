@@ -19,7 +19,8 @@ Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 git clone https://github.com/ifoodsci-ai/mflowy.git
 cd mflowy
 uv sync --all-extras --all-groups   # all deps (local + dev)
-make test                           # full test suite
+make test                           # full test suite (includes e2e_mock, excludes e2e and e2e_remote)
+make e2e                            # release gate: CLI smoke + e2e_mock + real-run e2e tests
 make lint                           # ruff check
 make fmt                            # ruff format
 ```
@@ -45,7 +46,18 @@ make fmt                            # ruff format
      `[local]`); the aggregate package has a single extra (`[local]`) — CLI ships the full
      vocabulary by default (single install form, #243).
 3. **Test** — add tests mirroring the code path (`tests/` mirrors `mflowy/`).
-   Run `make test` before pushing.
+   CLI tool tests carry one of three markers — `e2e_mock` (in-process
+   `cli.main(argv)` with mocked domain interfaces), `e2e` (real `mflowy`
+   subprocess; deselected by default, run via `make e2e`) or `e2e_remote`
+   (real platform **dev** environment: the `login` / `ensure_platform_experiment`
+   commands plus a help-smoke job submitted and asserted through
+   `platform_client.py`; deselected by default, run via `make e2e-remote`, dev
+   gateway only — not part of `make e2e`, whose real-run stage pins the job
+   provider to `local`) — and live in the package that defines the tool. Name them `test_<tool>_<behavior>`: the
+   matrix audit (`tests/test_cli_tool_matrix.py`) attributes cases by that
+   prefix and fails while a registered tool lacks coverage. The cross-domain
+   full-flow chain (`test_bo_full_flow_e2e.py`) is not attributed by tool
+   prefix and stays outside the audit. Run `make test` before pushing.
 4. **Lint** — `make lint && make fmt`.
 5. **Docs** — tool behavior changes update the **docstring** (it compiles into
    the CLI help users actually see; see [AGENTS.md](AGENTS.md) —
