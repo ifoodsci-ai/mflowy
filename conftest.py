@@ -5,6 +5,8 @@
   run 生命周期与 tag/param 写入经 fake.tag_log / fake.tags 断言，
   内核 tracking 面不再 patch("mlflow.*")——插件侧 artifact 打点（log_table 等）不在 seam 内、照常可 patch
 - _reset_mlflow_global_state：mlflow 全局态的用例间隔离（autouse）
+- _pin_cwd_artifact_roots：cwd 相对的第三方缺省落点（mlflow 默认实验工件根 / CatBoost train_dir）
+  钉到本例 tmp（autouse，#276——不动 cwd；契约钉 tests/test_repo_root_isolation.py）
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
 - CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli 调用骨架、
@@ -192,6 +194,93 @@ def _reset_mlflow_global_state(tmp_path, monkeypatch):
     yield
     fluent._active_run_stack.set([])
     mlflow_util._experiment_id_var.reset(token)
+
+
+@pytest.fixture(autouse=True)
+def _pin_cwd_artifact_roots(tmp_path, monkeypatch):
+    """cwd 相对的第三方缺省落点钉到本例 tmp（#276）——不动 cwd（有用例依赖 cwd = 仓库根）。两处：
+
+    - mlflow **默认实验**的工件根：裸 fluent（``mlflow.start_run`` 不经 ensure_experiment）落 cwd
+      相对的 ``./mlruns``——从仓库根跑 pytest 即写进仓库根。经 store 构造期的缺省根环境变量改道
+      （mlflow 3.15 的 ``_MLFLOW_SERVER_ARTIFACT_ROOT``：artifact_uri 未显式给定时取它；私有名，
+      契约钉在 tests/test_repo_root_isolation.py——mlflow 升级若改名即红）。经 ensure_experiment
+      建的实验自带显式 artifact_location（任务目录 .mlruns），不经此路。
+    - CatBoost ``train_dir``：缺省 cwd 相对的 ``./catboost_info``，无环境变量可设——给估计器构造
+      补缺省（显式给了的不动；sklearn clone 经 get_params 原样带回）。瘦装无 catboost 即跳过。
+
+    契约钉：tests/test_repo_root_isolation.py（两面都真调第三方库）；会话级守卫兜「仓库根零新增」。
+    """
+    monkeypatch.setenv("_MLFLOW_SERVER_ARTIFACT_ROOT", str(tmp_path / "mlruns"))
+    try:
+        import catboost
+    except ImportError:
+        return
+    original_init = catboost.CatBoost.__init__  # 基类构造只收一个 params dict（子类把具名实参收进它再上交）
+
+    def _init_with_pinned_train_dir(self, params=None):
+        pinned = dict(params or {})
+        pinned.setdefault("train_dir", str(tmp_path / "catboost_info"))
+        original_init(self, pinned)
+
+    monkeypatch.setattr(catboost.CatBoost, "__init__", _init_with_pinned_train_dir)
+
+
+# ── 测试与机器态隔离的会话级守卫（#276）：测试会话期间仓库树里不得新增文件 ──────────────
+# 落点须钉到本例 tmp（task_dir / MLflow 追踪库 / CatBoost train_dir），不得落 cwd——此前 14 条用例往
+# 仓库根写 catboost_info/ 与 mlruns/（都被 .gitignore 挡住不显眼）。豁免面 = 测试 / lint / 覆盖率工具链
+# 自身的落点。
+_TOOLING_ARTIFACTS = frozenset(
+    {"__pycache__", ".pytest_cache", ".ruff_cache", ".coverage", "coverage.xml", ".mypy_cache"}
+)
+# 历史上被测试写进仓库的目录：已存在时（开发机的存量残留）连内容一起盯——git 视角整个目录是一条被忽略
+# 条目，里面长出文件不算「新条目」，须下钻
+_RESIDUE_DIRS = ("mlruns", ".mlruns", "catboost_info", "lightning_logs", "clean_sessions", "modeling_sessions")
+_REPO_ROOT = Path(__file__).resolve().parent
+
+
+def _tree_residue() -> set[str] | None:
+    """仓库树「会话期间不该变」的条目快照：git 视角的未跟踪 + 被忽略条目（去工具链落点），外加残留目录
+    的内容清单。不是 git 检出（git 不可用 / 无 .git）→ None——守卫不生效，也不假装生效。
+
+    ``--untracked-files=all``：未跟踪**文件**逐个列出。缺省形态把未跟踪目录折叠成一条（``?? dir/``）——
+    会话开始前就在的未跟踪目录里长出文件、乃至整棵树都未跟踪的全新仓库，都看不见（CI 彩排里踩到）。
+    被忽略的目录（``.venv/``）仍折叠成一条，不逐文件列。"""
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain", "--ignored", "--untracked-files=all"],
+            cwd=str(_REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    entries: set[str] = set()
+    for line in proc.stdout.splitlines():
+        if not any(part in _TOOLING_ARTIFACTS for part in Path(line[3:]).parts):
+            entries.add(line)
+    for name in _RESIDUE_DIRS:
+        base = _REPO_ROOT / name
+        if base.is_dir():
+            entries |= {f"residue {name}/{p.relative_to(base)}" for p in base.rglob("*")}
+    return entries
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _repo_tree_stays_clean():
+    """会话级守卫：会话开始前快照、结束后比对——新增条目即 teardown ERROR、退出码非零。
+
+    住根 conftest 而不是某个测试模块：模块里的会话夹具要到那个模块的首条用例才开始盯，之前收集的
+    模块与 ``pytest packages/…`` 子集运行都在视野外（#294 CR）。"""
+    before = _tree_residue()
+    yield
+    if before is None:
+        return
+    new = sorted(_tree_residue() - before)
+    assert not new, (
+        "测试会话期间仓库树被写入（测试未与机器态隔离，#276）——落点须钉到本例 tmp（task_dir / MLflow "
+        f"追踪库 / CatBoost train_dir），不得落 cwd。新增条目（至多 15 条）：{new[:15]}"
+    )
 
 
 def _isolate_logging_setup():
@@ -387,9 +476,6 @@ def mflowy_cli(tmp_path, mflowy_cli_factory) -> MflowyCli:
     """真 ``mflowy`` 子进程（``e2e`` 骨架）：``mflowy_cli("tool", "--flags", …)`` → CompletedProcess。
     根 = 本例 tmp；追踪库 = ``<根>/mlflow.db``，与 autouse 给 in-process 面钉的是同一座。隔离缺省见工厂。"""
     return mflowy_cli_factory(tmp_path)
-
-
-_REPO_ROOT = Path(__file__).resolve().parent
 
 
 def example_source(task: str) -> Path:

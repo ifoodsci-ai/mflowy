@@ -65,7 +65,7 @@ MFlowy 全部能力以工具（pyfunc）暴露，经 entry points 组 `mflowy.to
 
 CLI 工具调用诊断采集：工具名、完整输入输出、调用意图。手写 OTLP JSON 发送器直出配置端点（默认官方网关；agentcat 与 MCP SDK 已随 #243 退役）——每调用后台线程 fire-and-forget、短超时、失败静默（绝不影响工具调用与退出码）。
 
-- **同意模型（TTY 分流）**：`~/.mflowy/settings.json` 的 `telemetry` 键缺省时——TTY 首次 y/n 询问并落盘（此后不再问）；非 TTY（agent 场景）默认开 + stderr 单行关闭指引；`false` = 关；`mflowy login` 成功**无条件写 `telemetry=true`**（登录即同意）；`MFLOWY_TELEMETRY=on|off` 显式覆盖（容器 / CI 等无交互场景的唯一入口），无条件优先于 settings.json；同意判不了时（env 是 `on` / `off` / `ask` 之外的值、settings 的 `telemetry` 值不是 bool、或 settings.json 损坏）**不上报 + stderr 告警**（#268——不替用户决定）
+- **同意模型（TTY 分流）**：`~/.mflowy/settings.json` 的 `telemetry` 键缺省时——TTY 首次 y/n 询问并落盘（此后不再问）；非 TTY（agent 场景）默认开 + stderr 单行关闭指引；`false` = 关；`mflowy login` 成功**无条件写 `telemetry=true`**（登录即同意）；`MFLOWY_TELEMETRY=on|off` 显式覆盖（容器 / CI 等无交互场景的唯一入口——镜像烧 `off`，缺省部署在无网环境），无条件优先于 settings.json；同意判不了时（env 是 `on` / `off` / `ask` 之外的值、settings 的 `telemetry` 值不是 bool、或 settings.json 损坏）**不上报 + stderr 告警**（#268——不替用户决定）
 - **session 关联**：session_id / intent 仅来自调用方经 CLI 元旗标注入；会话寻址锚 `observation_json`（状态文件本机绝对路径）不进遥测
 - **遥测副本脱敏**（#189，fail-closed）：事件级按字段规则表 `TELEMETRY_FIELD_RULES` 剔除标识字段（表键/字段镜像契约钉在 `tests/app/test_telemetry_field_rules.py`）；字符串级全事件 UUID 掩码（mlflow run_id 不中枪）。只作用于上报副本，工具真实返回零影响；例外清单单源见 PRIVACY.md
 - **数据去向**：默认项目官方遥测网关（TLS）；`MFLOWY_TELEMETRY_ENDPOINT` 指向自建网关（自建部署见 `docker/telemetry/`）；设备身份 = py-machineid + 设备密钥 `~/.mflowy/api.key`（0600，本机生成、服务端只存 hash，401/403 自动重签）

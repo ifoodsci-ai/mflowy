@@ -17,8 +17,9 @@ mkdir（pack 自理目录）。流程（#158/#187）：
 5. 以工具退出码退出（``task_cmd; rc=$?; pack || true; exit $rc`` 的结构化内建）。
 
 环境契约（镜像烧 ENV，#161）：``MFLOWY_TASK_DIR=/user-data/workspace``、
-``MLFLOW_TRACKING_URI=sqlite:////user-data/workspace/mlflow.db``、
-``MFLOWY_JOB_ID``（平台注入）。
+``MLFLOW_TRACKING_URI=sqlite:////user-data/workspace/mlflow.db``（锚与库同根——镜像内所有产物落
+task_dir、进得了 outputs zip）、``MFLOWY_TELEMETRY=off``（镜像缺省部署在无网环境）、
+``MFLOWY_JOB_ID``（平台注入）。契约钉 ``tests/test_image_env_contract.py``。
 """
 
 from __future__ import annotations
