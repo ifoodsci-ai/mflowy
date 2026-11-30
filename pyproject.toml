@@ -120,6 +120,11 @@ dev = [
     "pandas>=2.2,<3",
     "pyarrow>=12.0.0",
     "numpy>=2.0.0",
+    # 根 conftest 的 autouse 夹具直 import mlflow.tracking.fluent（mlflow 全局态隔离）——同上，
+    # import 即声明（#292：此前靠 mflowy-app 传递依赖侥幸）；版本约束与 app 包一致
+    "mlflow~=3.15.2",
+    # 根 tests 读 CI 工作流（瘦装门接线契约钉 tests/test_thin_gate_wiring.py）——约束与域包一致
+    "pyyaml>=6.0",
 ]
 jupyter = [
     "nbformat>=5.10.4",
