@@ -1,6 +1,6 @@
-"""M7 通道纯净契约：detect 算子零 print——会话引擎直调不得污染 MCP stdio。
+"""M7 通道纯净契约：detect 算子零 print——会话引擎直调不得污染业务数据通道。
 
-stdout 在 MCP stdio transport 下是 JSON-RPC 通道；检测回显曾经是算子内
+stdout 是 CLI 的业务数据通道（查询类回显 JSON）；检测回显曾经是算子内
 ``print(report.summary())``，会话路径（无捕获窗口）直漏真实流。算子层去 print 后
 本文件钉住两件事：① 裸调（与 ``_detect_all`` 同姿势）零 stdout；② ``summary()``
 仍是 token 友好摘要的唯一载体——输出通道由调用方决定（DAG 路径由引擎捕获窗口
@@ -52,7 +52,7 @@ _DEDUP_OPS = {suspected_id}
 
 @pytest.mark.parametrize("op", OPERATORS, ids=lambda f: f.__name__)
 def test_operator_direct_call_prints_nothing(op, dirty_df, capsys):
-    """裸调（与 _detect_all 同姿势）零 stdout——MCP stdio 通道纯净。"""
+    """裸调（与 _detect_all 同姿势）零 stdout——业务数据通道纯净。"""
     df = dirty_df.drop_duplicates().reset_index(drop=True) if op in _DEDUP_OPS else dirty_df
     report = op(load=df, **_OP_KWARGS.get(op, {}))
 

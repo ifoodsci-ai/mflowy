@@ -1,7 +1,7 @@
-"""mflowy bo 域 MCP 工具 —— 六件全无状态（#180 R1/#184 定名）。
+"""mflowy bo 域工具 —— 六件全无状态（#180 R1/#184 定名）。
 
 每次调用从 study sqlite db 加载状态；恒本地执行（#183：ask 恒本地、预测走既有
-``model.predict``——bo 工具零触碰模型，耦合只发生在 agent 的 MCP 编排层）。
+``model.predict``——bo 工具零触碰模型，耦合只发生在 agent 的编排层）。
 study db 路径 = 全工具锚（``<task_dir>/bo_studies/<study_name>/study.db``；伴随
 工件——ask 候选 csv / 台账 round_00N.csv——落 db 同目录）。
 

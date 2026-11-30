@@ -1,6 +1,6 @@
 """清洗 POMDP 会话引擎契约:apply/snapshot/rollback + 观测 + 决策日志 + 预算。
 
-环境面(转移/观测/奖励)在引擎;π 在调用方(agent 经 MCP 工具驱动)——检测与修复
+环境面(转移/观测/奖励)在引擎;π 在调用方(agent 经 CLI 工具驱动)——检测与修复
 分离、内生质量奖励、never_drop 守卫、目标列禁改。#89 上壳后响应 = Observation/
 FinishVerdict 模型；盘上 = observation.json + decision.log（单记录版本树）。
 #113/#117：菜单退役——π 读观测（observe 幂等只读）+ 词表自构动作。
@@ -69,7 +69,7 @@ CARD = {
 
 
 def test_session_lifecycle_stdout_pure(sessions_root, dirty_csv, capsys):
-    """M7：会话全生命周期零 stdout——MCP stdio transport 下 stdout 是 JSON-RPC 通道。
+    """M7：会话全生命周期零 stdout——stdout 是 CLI 的业务数据通道。
 
     start/observe/apply/rollback/finish 全走 _detect_all（观测通道）；detect
     算子去 print（见 tests/detect/test_channel_purity.py）后，引擎路径任何

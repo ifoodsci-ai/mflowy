@@ -38,7 +38,8 @@ make fmt                            # ruff format
 1. **Branch** — `git checkout -b feat/my-change`.
 2. **Code** — follow the project's coding principles
    ([AGENTS.md](AGENTS.md) — 分层与词表):
-   - Python 3.12, line length 120, ruff lint (`E4/E7/E9/F/I/UP035/UP037`).
+   - Python 3.12, line length 120, ruff lint (`E4/E7/E9/F/I/UP035/UP037/B/RUF` — the exact set lives in
+     `pyproject.toml` `[tool.ruff.lint] select`).
    - User-facing configurable params are annotated `Annotated[T, "描述"]`.
    - New compute entities register via the `@node` decorator — no manual wiring.
    - Keep new dependencies out of `base` unless truly needed; data-stack

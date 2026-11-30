@@ -6,8 +6,8 @@ loopback 单通道；token 端点走 **JSON 体**（非 RFC 6749 form）；refre
 ``write_text_atomic``），且刷新/落盘临界区持文件锁（同机多 agent host 并发是
 现实场景）。
 
-消费方：app 层 ``login`` 平台工具（CLI 分发，显式授权触发）与未来远程 JobProvider
-（``ensure_access_token`` / ``LoginRequiredError`` 接线点）。零第三方依赖。
+消费方：app 层 ``login`` 平台工具（CLI 分发，显式授权触发）与远程平台 client
+（``job_provider/platform_client.py`` 经 ``ensure_access_token`` / ``LoginRequiredError`` 附 Bearer）。零第三方依赖。
 
 测试缝（预商定）：``_http_json``（HTTP transport 单点）、``credentials_path``
 （凭据根目录，telemetry ``api_key_path`` 同款）、``_load``（force 钮的等锁轮换
@@ -353,13 +353,14 @@ def login(
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
-        # 终端打印授权链接（#243 CLI login）：浏览器拉起与否都留痕——headless/远程
-        # 场景可复制手动打开（stderr 通道：stdout 是业务数据）
-        logger.info("授权链接（未自动打开浏览器时手动访问）：%s", authorize_url)
+        # 终端打印授权链接（#243 CLI login）：浏览器拉起与否都留痕。拉不起来时下方报错、回调服务
+        # 随 finally 关闭——链接只供排障，事后打开无效（stderr 通道：stdout 是业务数据）
+        logger.info("授权链接（浏览器未自动拉起时仅供排障——回调服务随报错关闭，事后打开无效）：%s", authorize_url)
         if not webbrowser.open(authorize_url):
             raise RuntimeError(
-                f"无法拉起本机浏览器。请在同一台机器手动打开：\n  {authorize_url}\n"
-                "（首版登录需本机浏览器；headless/SSH 场景暂不支持，后续提供 PAT 通道）"
+                "无法拉起本机浏览器——首版登录需本机浏览器自动拉起。授权链接（仅供排障，回调服务已随报错关闭、"
+                f"事后打开无效）：\n  {authorize_url}\n"
+                "（headless/SSH 场景暂不支持，后续提供 PAT 通道）"
             )
         if not done.wait(timeout_seconds):
             raise TimeoutError(f"等待浏览器完成授权超时（{timeout_seconds}s）：请重试 login；已记住的同意会直接通过")

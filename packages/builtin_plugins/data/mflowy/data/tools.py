@@ -1,4 +1,4 @@
-"""mflowy 数据域 MCP 工具 — 分析类（data_profile/eda）+ 清洗 POMDP 会话（本地执行）。
+"""mflowy 数据域工具 — 分析类（data_profile/eda）+ 清洗 POMDP 会话（本地执行）。
 
 注册：pyproject 手工声明 entry points 组 ``mflowy.tools``（host 经该组发现包装，
 镜像测试断言 entry points ≡ 本模块公有函数）；模板随域居住（``templates/``）。

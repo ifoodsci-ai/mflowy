@@ -191,8 +191,8 @@ def test_login_browser_silent_times_out(monkeypatch, tmp_path):
         auth.login(timeout_seconds=1, scopes=["data:read"])
 
 
-def test_login_no_browser_raises_with_manual_url(monkeypatch, tmp_path):
-    """无法拉起浏览器 → RuntimeError 附手动 URL + headless 不支持提示。"""
+def test_login_no_browser_raises_with_authorize_url(monkeypatch, tmp_path):
+    """无法拉起浏览器 → RuntimeError 附授权链接（仅供排障——回调服务随报错关闭）+ headless 不支持提示。"""
     _use_credentials(monkeypatch, tmp_path)
     monkeypatch.setattr(auth, "webbrowser", types.SimpleNamespace(open=lambda _u: False))
     _fake_transport(monkeypatch, scopes_supported=["data:read"])

@@ -3,7 +3,7 @@
 知识归属：rewrite recipe 知道 type=="model" / module=="loader" 的参数契约
 （run_id 注入）与 ("loader","predict") 不消费 transformer 的拓扑——
 这是 model 族 loader 插件的自描述知识，随词汇主人居住。契约（BuilderOption /
-StructuralRule）在 driver；装配（何时 prune/resume）在 mcp。
+StructuralRule）在 driver；装配（何时 prune/resume）在 JobProvider（``job_provider/local.py``）。
 """
 
 import logging
@@ -27,7 +27,7 @@ def _parse_model_arg(model: str | None) -> tuple[str, str]:
       （``model__XGB`` → ``XGB``）；非 model 族 run 抛 ValueError
 
     旧 ``module=run_id`` 与裸 module 名形态已随 flavor 前缀退役——
-    边界契约见 mcp job_provider/local.py: ``_validate_model_arg``。
+    边界契约见 job_provider/local.py 的 ``_validate_model_arg``。
     """
     if not model or not model.strip():
         return "", ""

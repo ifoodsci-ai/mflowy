@@ -17,7 +17,7 @@ def parse_steps_fragment(steps_text: str) -> list:
     """步骤片段门（单一谓词，#83）：yaml 明文 → 顶层步骤列表。
 
     形状不符（空明文 / 顶层 mapping 完整文档 / 非列表）raise ValueError 带
-    修复指引（name/description/flow 外壳由建模模板自动包装）。MCP 预检面
+    修复指引（name/description/flow 外壳由建模模板自动包装）。预检面
     （validate_modeling_steps）与提交侧（LocalJobProvider._require_steps）共享
     本谓词——包装差异（``valid=False`` 结构化返回 vs raise fail-loud）留在各自面。
     """

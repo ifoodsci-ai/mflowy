@@ -71,7 +71,7 @@ class TestGc:
         assert (tmp_path / "README.txt").exists()
 
     def test_missing_root_returns_empty_report(self, tmp_path):
-        """root 不存在 = 无可回收：空报告（不炸 FileNotFoundError；等价 mcp 侧 is_dir 前置过滤）。"""
+        """root 不存在 = 无可回收：空报告（不炸 FileNotFoundError；等价 app 工具侧的 glob 前置过滤）。"""
         store = SessionStore(tmp_path / "never-created")
         assert store.gc(ttl_days=30, dry_run=True) == {"would_delete": [], "ignored": []}
         assert store.gc(ttl_days=30, dry_run=False) == {"deleted": [], "ignored": []}

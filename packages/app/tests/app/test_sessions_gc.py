@@ -1,6 +1,6 @@
 """sessions_gc 平台工具：约定扫描（当前任务锚 anchor/*_sessions，#207）+ 薄委托 driver SessionStore.gc。
 
-分层裁定：driver=机制（按 root 清理），mcp=平台约定（哪些 root）——driver 对用户
+分层裁定：driver=机制（按 root 清理），app 工具=平台约定（哪些 root）——driver 对用户
 home 零知识。审计面：dry_run 只列不删（安全缺省），执行后回 deleted 清单。
 缺省扫描面 = task_dir 锚（无锚落工作目录，#268）；显式 root 参数保留救场
 （跨锚回收旧根）。

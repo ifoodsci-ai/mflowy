@@ -64,7 +64,7 @@ class CombinatorialDim(BaseModel):
 
 type SpaceDim = Annotated[Union[ContinuousDim, DiscreteDim, CombinatorialDim], Field(discriminator="kind")]
 
-# ── 策略组：hard 规则表达式树（JSON 树——Callable 过不了 MCP 通道，D14）────────
+# ── 策略组：hard 规则表达式树（JSON 树——Callable 过不了 CLI 的 JSON 入参面，D14）────
 #
 # 谓词词表：比较 le/lt/ge/gt/eq、between、查表 lookup_le/lookup_lt/lookup_ge/
 # lookup_gt（表键 + 常量名 + 安全裕度）；跨特征算术 add/sub/mul/div/min/max；
@@ -172,7 +172,7 @@ class SignalWindow(BaseModel):
 class BOCard(BaseModel):
     """BO 先验卡（正式名 BOCard，#184；_Avoid_: 「先验卡」单指 bo 卡——那是 DomainCard）。
 
-    pydantic 契约单源（``extra="forbid"``）；卡实例 = YAML 工件（MCP 通道友好）。
+    pydantic 契约单源（``extra="forbid"``）；卡实例 = YAML 工件（CLI 的 JSON 入参面友好）。
     同一性字段 = ``search_space`` + ``direction``（+ 工具侧 seed，#175 Q4）——
     变更即重建 study（bo_load_or_start 迁移式开局承接）；策略组字段可后改。
     """

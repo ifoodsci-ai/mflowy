@@ -1,6 +1,6 @@
-"""训练模块工具函数
+"""模型方法模块共用的工具函数。
 
-提供 infer_task、merge_param_space、training 通用训练循环等。
+estimator 入口与输入校验（``as_y_frame`` / ``validate_input``）、任务→指标推断（``infer_metric``）、签名即搜索空间的反射面（``extract_search_spaces`` / ``method_param_defaults``）、estimator 机器闭包（``make_machinery``）、搜索空间的 JSON 往返与归一（``space_to_json`` / ``space_from_json`` / ``normalize_space``）。训练循环本体不在本模块（``_pipeline``）。
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 name: "{{ name | default('模型SHAP解释性分析') }}"
-description: "{{ description | default('[custom](load → clean → cross_validation → pre_process → model.loader) → SHAP 解释（beeswarm + dependence）') }}"
+description: "{{ description | default('[custom](load → clean → x_y → cv.split → x_transformer → model.loader) → SHAP 解释（beeswarm + dependence）') }}"
 flow:
   {{ modeling_steps | indent(2, blank=True) }}
 

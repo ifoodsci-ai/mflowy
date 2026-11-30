@@ -47,7 +47,7 @@ uv workspace 七 distribution（PEP 420 namespace，版本锁步，`tests/test_w
 
 依赖方向保持单向：utils ← driver ← data ← model ← bo ← app（内核零域感知、两 POMDP 域隔离、bo 工作流域居 model 之后、app 硬依赖三域包——`tests/test_workspace.py` 断言，改动 import 保持全绿）。模块内相对导入、跨模块绝对导入。
 
-工具七组共 40 个（真源 = `mflowy --help`）：平台 10（info 3 + mlflow 观测 2（`get_experiment`/`get_run`，可选单参 `tracking_uri` 查远程下载库）+ 会话回收 1 + 登录 1，本地；实验就绪 1 + 任务日志 1 + 产物拉取 1（`ensure_platform_experiment`/`get_platform_job_logs`/`download_platform_job_artifacts`，平台 API 面——引擎住 model 包 platform_client 懒加载，mflowy-app 硬依赖含 model））；compute 5（四件 + `switch_job_provider` 执行模式切换（写 `~/.mflowy/settings.json` 的 `job_provider` 键，解析序 env 钉住 > settings > 缺省 local，#243），受理面 = JobOutcome——`modeling_statistics` 已收拢为 run_hpo/final_train_test 收尾步（机器统计证据随动作产出，工具退役，2026-11-22 裁定）；`inverse_optimization` 已随 BO 落地退役，#179）；本地分析 5（`data_profile`/`eda`/`propose_questions`/`draw_taylor_diagram`/`modeling_report_skeleton`）；YAML 预检 1（`validate_modeling_steps`）；POMDP 会话 13（域前缀族 `<biz>_<verb>`，#248：data 域 `data_load_or_start`/`data_observe`/`data_apply`/`data_rollback`/`data_finish`/`data_abandon` + model 域 `modeling_load_or_start`/`modeling_observe`/`modeling_apply`/`modeling_rollback`/`modeling_finish`/`modeling_abandon`/`modeling_report_findings`（薄别名，#236）——引擎在两域 session 实体，动作面 = modeling 九动作面）；BO 推荐 6（`bo_load_or_start`/`bo_ask`/`bo_prune`/`bo_diversity_check`/`bo_tell`/`bo_export_dataset`——全无状态、恒本地、零模型触碰，#180/#184）。
+工具六组共 40 个（真源 = `mflowy --help`——它按四域分组呈现：平台 / 数据清洗域 / 建模域 / BO 推荐域；此处按功能分六组叙述）：平台 10（info 3 + mlflow 观测 2（`get_experiment`/`get_run`，可选单参 `tracking_uri` 查远程下载库）+ 会话回收 1 + 登录 1，本地；实验就绪 1 + 任务日志 1 + 产物拉取 1（`ensure_platform_experiment`/`get_platform_job_logs`/`download_platform_job_artifacts`，平台 API 面——引擎住 model 包 platform_client 懒加载，mflowy-app 硬依赖含 model））；compute 5（四件 + `switch_job_provider` 执行模式切换（写 `~/.mflowy/settings.json` 的 `job_provider` 键，解析序 env 钉住 > settings > 缺省 local，#243），受理面 = JobOutcome——`modeling_statistics` 已收拢为 run_hpo/final_train_test 收尾步（机器统计证据随动作产出，工具退役，2026-11-22 裁定）；`inverse_optimization` 已随 BO 落地退役，#179）；本地分析 5（`data_profile`/`eda`/`propose_questions`/`draw_taylor_diagram`/`modeling_report_skeleton`）；YAML 预检 1（`validate_modeling_steps`）；POMDP 会话 13（域前缀族 `<biz>_<verb>`，#248：data 域 `data_load_or_start`/`data_observe`/`data_apply`/`data_rollback`/`data_finish`/`data_abandon` + model 域 `modeling_load_or_start`/`modeling_observe`/`modeling_apply`/`modeling_rollback`/`modeling_finish`/`modeling_abandon`/`modeling_report_findings`（薄别名，#236）——引擎在两域 session 实体，动作面 = modeling 九动作面）；BO 推荐 6（`bo_load_or_start`/`bo_ask`/`bo_prune`/`bo_diversity_check`/`bo_tell`/`bo_export_dataset`——全无状态、恒本地、零模型触碰，#180/#184）。
 
 插件身份静态声明：`@node(namespace=...)` 标记（裸命名参数=参数边，Annotated=用户可配）+ 域包 pyproject `[project.entry-points."mflowy.builtin_plugins"]` 手写条目（0.2.0 起构建期 AST 扫描钩子退役，与第三方包声明方式同构），运行期 `driver/discover.py` 按注册表（装饰器写入 `<node_key, Node>`，#126 零属性挂载）解析——发现表键 = 注册表键，声明与注册不一致（未装饰/错 namespace/别名键）加载期 fail-loud（#140 身份桥退役）；忘声明由 CR 交叉检查兜底（见「添加能力」）。
 
@@ -83,9 +83,9 @@ uv workspace 七 distribution（PEP 420 namespace，版本锁步，`tests/test_w
 
 **新 compute 工具**（JobProvider 委派，7 站点缺一即断；原 ctx SDK 注入形参已随 #243 退役——headers 恒协议缺省 None）：
 
-1. `packages/builtin_plugins/model/mflowy/model/job_provider/protocol.py` — 方法签名（`headers` 形参 = 请求 `_meta` 直传，runner 场景恒 None）
+1. `packages/builtin_plugins/model/mflowy/model/job_provider/protocol.py` — 方法签名（`headers` 形参 = 契约保留面，#243 起恒 None）
 2. `packages/builtin_plugins/model/mflowy/model/job_provider/local.py` — 本地编排实现
-3. 远程 provider 实现（module:Class 自定义包）— build command + `_dispatch`
+3. 远程 provider 实现（module:Class 自定义包）— build command + `_submit`（受理即返）
 4. `packages/builtin_plugins/model/mflowy/model/tools.py` — 工具包装 + docstring（CLI 旗标/help 由此编译）
 5. `packages/builtin_plugins/model/pyproject.toml` `[project.entry-points."mflowy.tools"]` — 静态注册条目
 6. `packages/builtin_plugins/model/mflowy/model/templates.py` + `templates/*.yaml.j2` — 模板

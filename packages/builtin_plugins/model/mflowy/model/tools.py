@@ -1,4 +1,4 @@
-"""mflowy 建模域 MCP 工具 — compute 五件（JobProvider 委派）+ YAML 预检 + 会话/本地分析工具面。
+"""mflowy 建模域工具 — compute 四件（JobProvider 委派）+ YAML 预检 + 会话/本地分析工具面。
 
 注册：pyproject 手工声明 entry points 组 ``mflowy.tools``；JobProvider 协议与
 Local 实现随域居住（``job_provider/``，``MFLOWY_JOB_PROVIDER=module:Class`` 可换远程）。
@@ -48,7 +48,8 @@ def validate_modeling_steps(
     - 向用户展示工作流 DAG 结构
 
     校验失败（片段格式/YAML 语法/DAG 构建）返回 ``{"valid": False, "error": ...}``
-    而非抛异常——MCP 层对非 ToolError 异常只回裸错误串，失败原因走返回值才能到达客户端。
+    而非抛异常——失败原因走结构化返回值到达调用方（抛异常只有 stderr 的 ``Error: …`` 与退出码 1，
+    调用方拿不到可解析的原因）。
     片段门谓词与提交侧（LocalJobProvider）共享 templates.parse_steps_fragment（#83 单源）。
     """
     from mflowy.driver.builder import Builder

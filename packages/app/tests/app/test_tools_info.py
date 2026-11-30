@@ -37,7 +37,7 @@ def test_file_hash_streams_chunks(tmp_path):
 
 
 def test_file_hash_missing_file_raises():
-    """错误契约：路径错误抛异常（runner/MCP 层标准错误通道），不返错误字符串（validate 例外——校验失败是其领域结果，返回 valid=False）"""
+    """错误契约：路径错误抛异常（runner 错误通道：``Error: {e}`` + 退出码 1），不返错误字符串（validate 例外——校验失败是其领域结果，返回 valid=False）"""
     import pytest
 
     with pytest.raises(FileNotFoundError, match="文件不存在"):

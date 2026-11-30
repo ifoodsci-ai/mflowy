@@ -1,4 +1,4 @@
-"""task_dir 并发隔离测试 — MCP task group 并发分发场景下互不污染。"""
+"""task_dir 并发隔离测试 — 入口（CLI runner / 直接 import 宿主）并发分发场景下互不污染。"""
 
 import asyncio
 from pathlib import Path

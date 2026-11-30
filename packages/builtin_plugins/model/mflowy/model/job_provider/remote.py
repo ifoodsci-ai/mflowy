@@ -85,7 +85,7 @@ class RemoteJobProvider:
     remote_transport = True  # 声明面（#218 会话 plan 渲染：uploads 寻址 + cv.split 复现）
 
     def __init__(self, client=None):
-        # client 工厂缝（测试注入假 client；缺省懒建——与 mcp 工具的 _platform_client 同源策略）
+        # client 工厂缝（测试注入假 client；缺省懒建——与 app 平台工具的 _platform_client 同源策略）
         self._client = client
 
     def _ensure_client(self):
@@ -150,7 +150,7 @@ class RemoteJobProvider:
 
         return await asyncio.to_thread(_create)
 
-    # ── 五方法面（kwargs = 工具面参数原样——模式专属参数不转发，容器内恒 local）──
+    # ── 四方法面（kwargs = 工具面参数原样——模式专属参数不转发，容器内恒 local）──
 
     async def hyperparameters_search(
         self,
