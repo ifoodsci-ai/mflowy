@@ -12,7 +12,13 @@ from pathlib import Path
 
 import pytest
 from mflowy.driver.pomdp import TOP_K_DECISIONS, Observation
-from mflowy.driver.session import DECISION_LOG_FILE, MEMO_FILE, OBSERVATION_FILE, POMDPSession
+from mflowy.driver.session import (
+    DECISION_LOG_FILE,
+    MEMO_FILE,
+    OBSERVATION_FILE,
+    CorruptSessionStateError,
+    POMDPSession,
+)
 
 
 def _start(root, **kw) -> POMDPSession:
@@ -511,6 +517,23 @@ class TestSessionMemo:
         del again.memo["report"]
         fresh = POMDPSession.open(ss.observation_json)
         assert dict(fresh.memo) == {"profile": {"x": 1}}  # 写穿（含删除）
+
+    @pytest.mark.parametrize("payload", ["{not json", "[1, 2]", '"text"'])
+    def test_corrupt_memo_fails_loud_with_path(self, tmp_path, payload):
+        """memo.json 在盘但不可用（坏 JSON / 顶层非对象）：``CorruptSessionStateError`` 带路径与指引——
+        不再是裸 JSONDecodeError，或顶层是列表时后续 ``self._data[key]`` 的 TypeError（#278）。"""
+        ss = _start(tmp_path)
+        (ss.dir / MEMO_FILE).write_text(payload, encoding="utf-8")
+        with pytest.raises(CorruptSessionStateError) as ei:
+            POMDPSession.open(ss.observation_json)
+        assert str(ss.dir / MEMO_FILE) in str(ei.value) and "删除" in str(ei.value)
+
+    def test_non_utf8_memo_fails_loud(self, tmp_path):
+        """非 UTF-8 的 memo.json 同判不可用——UnicodeDecodeError 由读侧门收编，不裸穿（CR #294）。"""
+        ss = _start(tmp_path)
+        (ss.dir / MEMO_FILE).write_bytes(b"\xff\xfe\x00garbage")
+        with pytest.raises(CorruptSessionStateError, match=r"memo\.json"):
+            POMDPSession.open(ss.observation_json)
 
 
 # ── rollback / finish / abandon ────────────────────────────────────────────

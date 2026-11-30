@@ -57,7 +57,7 @@ import pandas as pd
 from mflowy.data.types import TASKTYPE
 from mflowy.driver.config import node_key
 from mflowy.driver.pomdp import FinishVerdict, Observation
-from mflowy.driver.session import POMDPSession
+from mflowy.driver.session import POMDPSession, read_state_object
 from mflowy.utils.file import write_atomic, write_bytes_atomic, write_text_atomic
 
 # 重栈链（registry / model._pipeline / model.study / model.types / model.utils）顶层
@@ -109,9 +109,18 @@ def _open(observation_json: str) -> POMDPSession:
 
 # ── 域状态文件（board.json）：光标/快照栈/账本/verdict 缓存 ──────────────────
 
+# 读侧门（#278）：顶层必需键与形状——盘上形状与现行不符（包升级后重开旧会话、被手改）即
+# CorruptSessionStateError 带路径与弃置指引，不让续局撞裸 KeyError。嵌套形状不在此钉：
+# board 并入 o.biz（#247）时由 typed 模型整体接管。
+_BOARD_SHAPE: dict[str, type] = {"cursor": dict, "snapshots": list, "models": dict}
+_BOARD_HINT = (
+    "多半是包升级后重开旧会话目录（盘上形状与现行不符）或被手改——不做迁移：请弃置重开"
+    "（modeling_abandon 后以新协议开局）"
+)
+
 
 def _board_load(ss: POMDPSession) -> dict:
-    return json.loads((ss.dir / BOARD_FILE).read_text(encoding="utf-8"))
+    return read_state_object(ss.dir / BOARD_FILE, what="建模账本 board.json", hint=_BOARD_HINT, shape=_BOARD_SHAPE)
 
 
 def _board_write(ss: POMDPSession, board: dict) -> None:
