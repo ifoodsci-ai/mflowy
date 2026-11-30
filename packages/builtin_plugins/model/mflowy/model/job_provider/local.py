@@ -14,6 +14,7 @@ import asyncio
 from pathlib import Path
 
 from mflowy.driver.builder import Builder
+from mflowy.driver.config import in_namespace
 from mflowy.driver.serializer import flow_to_yaml
 from mflowy.model.model.step_options import prune_model_step, prune_x_transformer_step
 from mflowy.utils.file import fingerprint_tags, sha256_text
@@ -88,7 +89,7 @@ def _gate_resume_face(steps_text: str, resume_study_from: str) -> None:
     model_steps = [
         ((step or {}).get(next(iter(step))) or {}).get("params") or {}
         for step in parsed or []
-        if isinstance(step, dict) and str(next(iter(step))).startswith("model__")
+        if isinstance(step, dict) and in_namespace(str(next(iter(step))), "model")
     ]
     if len(model_steps) > 1:
         raise ValueError(

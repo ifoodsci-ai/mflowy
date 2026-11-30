@@ -24,6 +24,8 @@ import asyncio
 import json
 import os
 
+from mflowy.driver.config import in_namespace
+
 from .protocol import Headers, JobOutcome
 
 # 单 argv 载荷上限（128KiB——execve argv 硬上限之内的工程边界；超限提示拆分清单/缩载荷）
@@ -55,7 +57,7 @@ def _gate_node_level_inherit(steps_text: str, tool: str) -> None:
     if not isinstance(parsed, list):
         return
     for step in parsed:
-        if not (isinstance(step, dict) and str(next(iter(step), "")).startswith("model__")):
+        if not (isinstance(step, dict) and in_namespace(str(next(iter(step), "")), "model")):
             continue
         params = (step[next(iter(step))] or {}).get("params") or {}
         if params.get("inherit_study_run_id") is not None:

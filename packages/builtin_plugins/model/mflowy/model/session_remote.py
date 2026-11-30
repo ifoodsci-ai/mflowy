@@ -24,6 +24,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from mflowy.driver.config import node_key
+
 logger = logging.getLogger(__name__)
 
 # 轮询节奏（#218 债收尾：指数退避 + 安全网超时）：起始间隔 → ×2 递增、封顶
@@ -171,14 +173,15 @@ def find_model_run(unpacked: Path, method: str) -> RemoteRunFace:
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient(tracking_uri=f"sqlite:///{unpacked / 'mlflow.db'}")
+    node = node_key("model", method)
     runs = client.search_runs(
         experiment_ids=[e.experiment_id for e in client.search_experiments()],
-        filter_string=f"tags.`mflowy.node` = 'model__{method}' and attributes.status = 'FINISHED'",
+        filter_string=f"tags.`mflowy.node` = '{node}' and attributes.status = 'FINISHED'",
         max_results=10,
         order_by=["attributes.start_time DESC"],
     )
     if not runs:
-        raise RuntimeError(f"远程工作区无完成的 model__{method} run（解包：{unpacked}）——任务产出与预期不符")
+        raise RuntimeError(f"远程工作区无完成的 {node} run（解包：{unpacked}）——任务产出与预期不符")
     run = runs[0]
     artifact_dir = Path(rewrite_remote_artifact(run.info.artifact_uri or "", unpacked))
     if not artifact_dir.is_dir():

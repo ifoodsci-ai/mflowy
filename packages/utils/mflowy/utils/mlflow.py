@@ -514,7 +514,7 @@ def log_metrics(metrics: dict[str, float], *, graceful: bool = False):
 
 
 def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
-    """批量查询实验中所有 ``tags.mflowy.node LIKE 'model__%'`` 的 FINISHED run_id（node_key 形）。
+    """批量查询实验中所有 ``tags.mflowy.node`` 归组 model（键前缀经 ``node_key`` 派生）的 FINISHED run_id。
 
     一次 MLflow 查询返回 {module: run_id} 字典，供 model 族 step_options 闭包消费——
     避免 option 逐 step 触发 N 次查询。
@@ -542,6 +542,10 @@ def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
         logger.warning("experiment_id 为空，跳过 model run 查询")
         return {}
     import mlflow
+    from mflowy.driver.config import (  # 函数级（utils 不得模块级依赖 driver——既有接线，#291 记账）
+        node_key,
+        split_node_key,
+    )
     from mlflow.exceptions import MlflowException
 
     try:
@@ -551,14 +555,14 @@ def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
     if exp is None:
         logger.warning("实验`%s`不存在", experiment_id)
         return {}
+    model_prefix = f"{node_key('model', '')}%"  # 归组前缀经 node_key 派生——分隔符不手写
     runs = mlflow.search_runs(
         experiment_ids=[experiment_id],
-        filter_string="tags.mflowy.node LIKE 'model__%' AND attributes.status = 'FINISHED'",
+        filter_string=f"tags.mflowy.node LIKE '{model_prefix}' AND attributes.status = 'FINISHED'",
         order_by=["start_time ASC"],
         output_format="list",
     )
     assert isinstance(runs, list)
-    from mflowy.driver.config import split_node_key
 
     result: dict[str, str] = {}
     for r in runs:

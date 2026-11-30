@@ -429,10 +429,11 @@ def _run_clean_step(ss: POMDPSession, o: Observation, node: str, params: dict, s
     from mflowy.utils.capture import capture_prints
 
     src = str(ss.dir / _current_file(o))
+    clean_key = node_key("clean", node)
     flow = flow_to_yaml(
         (
             {"load__file": NodeConf(node_key="load__file", name="会话版本装载", params={"file_path": src})},
-            {f"clean__{node}": NodeConf(node_key=f"clean__{node}", name=f"会话动作-{step_no}", params=dict(params))},
+            {clean_key: NodeConf(node_key=clean_key, name=f"会话动作-{step_no}", params=dict(params))},
         )
     )
     steps_dir = ss.dir / "steps"
@@ -456,7 +457,7 @@ def _run_clean_step(ss: POMDPSession, o: Observation, node: str, params: dict, s
     if result.status != "finished":
         raise RuntimeError(f"动作 `{node}` 执行失败：{result.error}")
     load_run = next(r for r in result.runs if r.node == "load__file")
-    clean_run = next(r for r in result.runs if r.node == f"clean__{node}")
+    clean_run = next(r for r in result.runs if r.node == clean_key)
     return load_run.value, clean_run.value, clean_run.run_id
 
 
@@ -814,14 +815,15 @@ def _plan_yaml(o: Observation, log) -> str:
         # 计划头部补数据源——无 load 节点的 clean 片段参数边无上游供数，Builder 拦截
         {"load__file": NodeConf(node_key="load__file", name="导入原始数据", params={"file_path": o.biz["source_file"]})}
     ]
-    flow += [
-        {
-            f"clean__{node}": NodeConf(
-                node_key=f"clean__{node}", name=f"自动清洗-{i}", params={k: v for k, v in params.items() if k != "load"}
-            )
-        }
-        for i, (node, params) in enumerate(path, 1)
-    ]
+    for i, (node, params) in enumerate(path, 1):
+        clean_key = node_key("clean", node)
+        flow.append(
+            {
+                clean_key: NodeConf(
+                    node_key=clean_key, name=f"自动清洗-{i}", params={k: v for k, v in params.items() if k != "load"}
+                )
+            }
+        )
     return flow_to_yaml(tuple(flow))
 
 

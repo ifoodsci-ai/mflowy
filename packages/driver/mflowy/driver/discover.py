@@ -135,7 +135,7 @@ def _rename_hint(namespace: str, name: str) -> str | None:
     def _norm(s: str) -> str:
         return re.sub(r"_+", "", s.lower())
 
-    missed = _norm(f"{namespace}__{name}") if namespace else _norm(name)
+    missed = _norm(node_key(namespace, name)) if namespace else _norm(name)
     hits: set[str] = set()
     for key in discover():
         key_ns, bare = split_node_key(key)
