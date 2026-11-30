@@ -5,6 +5,7 @@ test_platform_client.py）；改写 = 纯函数契约（双形态 / 不匹配透
 逐调用 client 零全局态（不污染模块级 `_client`）。
 """
 
+import tempfile
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,6 +93,22 @@ def test_download_bad_zip_fail_loud(tmp_path, download_stage):
     download_stage.joinpath("job-9.zip").write_bytes(b"garbage")
     with pytest.raises(ValueError, match="损坏"):
         tools.download_platform_job_artifacts("job-9", "exp-1", str(tmp_path))
+
+
+def test_download_target_on_another_filesystem(download_stage, second_filesystem_dir):
+    """#280（P1）：target_dir 与系统临时目录不同盘——暂存曾建在系统 tmp，换位 rename 抛 EXDEV，
+    这类机器上下载工具每次必败。pytest 的 tmp_path 与系统 tmp 同盘测不出，靶子由夹具另找一块盘。"""
+    target = second_filesystem_dir
+    assert target.stat().st_dev != Path(tempfile.gettempdir()).stat().st_dev  # 靶子确在另一块盘上
+    _make_zip(download_stage / "job-9.zip", {"mlflow.db": b"db", ".mlruns/a.parquet": b"x"})
+    result = tools.download_platform_job_artifacts("job-9", "exp-1", str(target))
+    dest = target / "job-9"
+    assert result["local_task_dir"] == str(dest) and (dest / "mlflow.db").read_bytes() == b"db"
+    assert result["file_count"] == 2
+    _make_zip(download_stage / "job-9.zip", {"mlflow.db": b"db2"})  # 重下载 = 跨盘下同样是原子替换
+    assert tools.download_platform_job_artifacts("job-9", "exp-1", str(target))["file_count"] == 1
+    assert (dest / "mlflow.db").read_bytes() == b"db2" and not (dest / ".mlruns").exists()  # 换位而非合并
+    assert sorted(p.name for p in target.iterdir()) == ["job-9"]  # 无暂存 / .replacing / .retired / zip 残留
 
 
 # ── 改写纯函数（#159 §4 / #160 单参推导终稿）─────────────────────────────

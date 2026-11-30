@@ -4,7 +4,9 @@ import errno
 import hashlib
 import os
 import secrets
+import shutil
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -99,6 +101,56 @@ def _unlink_quietly(path: Path) -> None:
         pass
 
 
+def _remove_tree(path: Path) -> None:
+    """删目录或删文件（换位让位件两种形态都可能是）：本就不存在不算错。"""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        _unlink_quietly(path)
+
+
+@contextmanager
+def replace_directory(dest: str | Path, *, prefix: str = ".mflowy_swap_") -> Iterator[tuple[Path, Path]]:
+    """目录换位（目录树不走 ``write_atomic``）：在目标旁建暂存根交给调用方，退出时把 body 建出的
+    ``staged`` 整树换位到 ``dest``——读侧要么看到旧树、要么看到新树，永无半棵树（两步 rename 之间
+    有极短窗口目标位空缺：旧树已让位、新树未就位）。
+
+    yield ``(scratch, staged)``：``staged`` = 将成为 ``dest`` 的目录，body 须建出并填满它；``scratch``
+    = 暂存根（``staged`` 的父），zip 本体等中间件落这里，随换位一并清理、不落目标目录。
+
+    - **暂存建在目标旁**（``dest`` 父目录内的临时目录——同文件系统）：系统 tmp 与目标不同盘的
+      机器上 rename 抛 EXDEV（跨盘必败，#280），故暂存位置由本函数定，调用方不自带
+    - body 抛异常：暂存根连同内容一并清理，``dest`` 分毫未动
+    - body 没建出 ``staged``：fail-loud（空换位 = 把目标删了放个空位）
+    - ``dest`` 已存在：先挪到 ``.<name>.retired`` 让位，换位完成后删除。上轮中途失败留下的痕迹进入
+      换位前即清、重试自愈：目标位空缺而 ``.retired`` 在（让位之后中断）→ 先把旧树放回原位再走
+      正常替换，不删旧数据；``.replacing`` 残留 → 清；目标位已有完整树而 ``.retired`` 仍在
+      （换位完成后没来得及删）→ 清
+    - 目标父目录不存在即建（调用方对「目标根必须已存在」另有契约的，先行校验）
+    """
+    target = Path(dest)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=target.parent) as scratch_name:
+        scratch, staged = Path(scratch_name), Path(scratch_name) / "staged"
+        yield scratch, staged
+        if not staged.is_dir():
+            raise FileNotFoundError(
+                f"换位取消：暂存目录未被建出（{staged}）——body 须建出并填满它；目标分毫未动（{target}）"
+            )
+        replacing = target.with_name(f".{target.name}.replacing")
+        retired = target.with_name(f".{target.name}.retired")
+        if target.exists() or target.is_symlink():
+            _remove_tree(retired)  # 目标位已有完整树：遗留的让位件可删
+        elif retired.exists():
+            retired.rename(target)  # 上轮让位之后中断（目标位空缺）：先把旧树放回原位，再走正常替换
+        _remove_tree(replacing)
+        staged.rename(replacing)  # 同盘 rename（暂存建在目标旁）
+        if target.exists() or target.is_symlink():
+            target.rename(retired)
+        replacing.rename(target)
+        _remove_tree(retired)
+
+
 def write_text_atomic(path: str | Path, text: str, encoding: str = "utf-8", *, mode: int | None = None) -> None:
     """文本门面：先编码后落盘——编码失败发生在任何文件效果之前（不留空 tmp 垃圾）。"""
     write_bytes_atomic(path, text.encode(encoding), mode=mode)
@@ -111,6 +163,12 @@ def sha256_of(path: str | Path, chunk: int = 8 * 1024 * 1024) -> str:
         for block in iter(lambda: f.read(chunk), b""):
             hasher.update(block)
     return hasher.hexdigest()
+
+
+def sha256_bytes(data: bytes) -> str:
+    """内存字节的 sha256——与 ``sha256_of`` 同一口径：工件落盘前即知内容地址，整帧序列化与指纹
+    这类慢面得以留在提交锁外（锁内只写字节）。"""
+    return hashlib.sha256(data).hexdigest()
 
 
 def sha256_text(text: str) -> str:

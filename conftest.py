@@ -9,6 +9,7 @@
   钉到本例 tmp（autouse，#276——不动 cwd；契约钉 tests/test_repo_root_isolation.py）
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
+- second_filesystem_dir：与系统临时目录不同盘的可写目录（跨盘 rename 用例的靶子，#280）
 - CLI 工具测试公共件（系统 e2e 设计 #232，四包共用单源）：cli_main / mflowy_cli 调用骨架、
   真跑台工厂、单源件读取件。两套调用骨架都把开发机 shell 的 MFLOWY_* / MLFLOW_* 环境挡在外
   （测试与生产隔离：平台地址、执行模式、插件注入不进被测入口；遥测恒 off）；真跑台并把
@@ -24,7 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, NamedTuple
@@ -72,6 +73,27 @@ def real_home(pytestconfig):
 def session_home(pytestconfig) -> Path:
     """本测试会话的临时 HOME：没做隔离的用例，用户态路径全部落在它下面。"""
     return Path(pytestconfig.stash[_SESSION_HOME])
+
+
+@pytest.fixture
+def second_filesystem_dir() -> Iterator[Path]:
+    """与系统临时目录（``tempfile.gettempdir()``）**不同盘**的可写目录——跨盘 rename 用例的靶子。
+
+    #280：下载工具的暂存曾建在系统 tmp，``/tmp`` 与目标不同盘的机器上 rename 抛 EXDEV、每次必败；
+    pytest 的 tmp_path 与系统 tmp 同在 ``/tmp``，普通用例测不出。按 ``st_dev`` 逐个探候选
+    （``/dev/shm``、HOME——须可写），一块都找不到即 skip（单文件系统的机器上该用例无靶子，不空转通过）。"""
+    import tempfile
+
+    system_tmp_dev = Path(tempfile.gettempdir()).stat().st_dev
+    candidates = [c for c in (Path("/dev/shm"), Path.home()) if c.is_dir() and os.access(c, os.W_OK)]
+    other = next((c for c in candidates if c.stat().st_dev != system_tmp_dev), None)
+    if other is None:
+        pytest.skip("本机只有一块文件系统——跨盘 rename 用例无靶子")
+    made = Path(tempfile.mkdtemp(prefix="mflowy-other-fs-", dir=other))
+    try:
+        yield made
+    finally:
+        shutil.rmtree(made, ignore_errors=True)
 
 
 class _FnCatalog:

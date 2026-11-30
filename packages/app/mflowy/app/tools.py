@@ -613,46 +613,25 @@ def download_platform_job_artifacts(
     - 拉取后本地查询：get_run/get_experiment 传 ``tracking_uri=sqlite:///{target_dir}/{job_id}/mlflow.db``
       （mlflow.db 与 .mlruns 同根——db 目录即工件根，观察面自动改写为本地路径）
 
-    zip 本体即弃（不落 target_dir）；子目录 ``{job_id}/`` 是本工具自有领地。
-    返回 ``{job_id, platform_experiment_id, local_task_dir, file_count, mlflow_db}``。
+    zip 本体即弃——只在目标旁的暂存目录里短暂存在、随换位清理，目标目录里不残留；子目录 ``{job_id}/``
+    是本工具自有领地。暂存建在目标旁
+    （与系统 tmp 不同盘的机器上同样可换位）——「下载 → 解包 → 换位」与建模会话的 remote 拉取
+    同一个实现（model 包 ``session_remote.fetch_workspace``）。
+    返回 ``{job_id, platform_experiment_id, local_task_dir, file_count, mlflow_db}``（``file_count`` =
+    落盘文件数）。
     """
-    import shutil
-    import tempfile
-    import zipfile
-
+    from mflowy.model.session_remote import fetch_workspace  # 函数体内懒加载（见模块头「安装形态即通道」）
     from mflowy.utils.path import resolve_input_path
 
     target = resolve_input_path(target_dir)
     if not target.is_dir():
         raise FileNotFoundError(f"target_dir 不存在或非目录：{target_dir}（解析为 {target}）——先创建再调用")
-    client = _platform_client()
-    url, _meta = client.get_download_url(platform_experiment_id, "outputs", f"{job_id}.zip")
-    from mflowy.model.job_provider.platform_client import download_presigned
-
-    with tempfile.TemporaryDirectory(prefix="mflowy_download_") as td:
-        zip_path = Path(td) / f"{job_id}.zip"
-        download_presigned(url, zip_path)  # zip 本体即弃——临时目录退场即删
-        try:
-            with zipfile.ZipFile(zip_path) as zf:
-                names = [n for n in zf.namelist() if not n.endswith("/")]
-                staged = Path(td) / "unpacked"
-                zf.extractall(staged)
-        except zipfile.BadZipFile as e:
-            raise ValueError(f"平台产物 zip 损坏（job={job_id}）：{e}——上游 outputs 面异常，重试或报平台") from e
-        dest = target / job_id
-        replacing = target / f".{job_id}.replacing"
-        retired = target / f".{job_id}.retired"
-        shutil.rmtree(retired, ignore_errors=True)  # 上轮残留即清
-        staged.rename(replacing)  # 同盘 rename：tmp 解压 → 换位
-        if dest.exists():
-            dest.rename(retired)
-        replacing.rename(dest)
-        shutil.rmtree(retired, ignore_errors=True)
+    dest = fetch_workspace(_platform_client(), job_id, platform_experiment_id, target)
     mlflow_db = dest / "mlflow.db"
     return {
         "job_id": job_id,
         "platform_experiment_id": platform_experiment_id,
         "local_task_dir": str(dest),
-        "file_count": len(names),
+        "file_count": sum(1 for p in dest.rglob("*") if p.is_file()),
         "mlflow_db": str(mlflow_db) if mlflow_db.is_file() else None,
     }

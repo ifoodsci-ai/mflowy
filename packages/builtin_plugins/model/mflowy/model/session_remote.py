@@ -18,8 +18,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
-import tempfile
 import time
 import zipfile
 from collections.abc import Callable
@@ -103,30 +101,26 @@ def await_job(
 
 def fetch_workspace(client: Any, job_id: str, platform_experiment_id: str, dest_root: Path) -> Path:
     """拉取任务产物：outputs 下 ``{job_id}.zip`` → 原子解包进 ``dest_root/{job_id}/``
-    （zip 根 = workspace 根）。重拉 = 原子替换（幂等）。暂存目录建在 dest_root
-    内（同文件系统——rename 不跨 EXDEV）。"""
+    （zip 根 = workspace 根）。重拉 = 原子替换（幂等）。
+
+    「下载 zip → 解包 → 整树换位」的唯一实现：会话 remote 机械与 app 的
+    ``download_platform_job_artifacts`` 都走本函数（#280——两处各写一套时暂存位置漂过：一处
+    建在系统 tmp，与目标不同盘即 EXDEV 必败）。换位原语 = ``mflowy.utils.file.replace_directory``
+    （暂存建在目标旁——同文件系统）。"""
+    from mflowy.utils.file import replace_directory
+
     from .job_provider.platform_client import download_presigned
 
-    dest_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".mflowy_fetch_", dir=dest_root) as td:
-        zip_path = Path(td) / f"{job_id}.zip"
+    dest = dest_root / job_id
+    with replace_directory(dest, prefix=".mflowy_fetch_") as (scratch, staged):
+        zip_path = scratch / f"{job_id}.zip"  # zip 本体落暂存根——随换位一并清理，不落目标目录
         url, _meta = client.get_download_url(platform_experiment_id, "outputs", f"{job_id}.zip")
         download_presigned(url, zip_path)
         try:
-            staged = Path(td) / "unpacked"
             with zipfile.ZipFile(zip_path) as zf:
                 zf.extractall(staged)
         except zipfile.BadZipFile as e:
             raise ValueError(f"平台产物 zip 损坏（job={job_id}）：{e}——上游 outputs 面异常，重试或报平台") from e
-        dest = dest_root / job_id
-        replacing = dest_root / f".{job_id}.replacing"
-        retired = dest_root / f".{job_id}.retired"
-        shutil.rmtree(retired, ignore_errors=True)
-        staged.rename(replacing)
-        if dest.exists():
-            dest.rename(retired)
-        replacing.rename(dest)
-        shutil.rmtree(retired, ignore_errors=True)
     return dest
 
 
