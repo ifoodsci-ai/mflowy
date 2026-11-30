@@ -73,8 +73,18 @@ def write_atomic(path: str | Path, write: Callable[[Path], object], *, mode: int
     """tmp+rename 原子写引擎：``write`` 收 tmp 路径自行落盘（返回值忽略），写完整体换位到目标。
 
     tmp+rename 只有这一个实现——要原子地整体替换一个文件就用它（字节、文本、pandas /
-    shutil 这类收路径的 writer 都走它），不手写。分段落盘不走它：追加写（决策日志）、
-    mlflow 工件树直写、流式下载、zip 打包、sqlite 重建、目录换位。
+    shutil 这类收路径的 writer 都走它），不手写。
+
+    **不走它的落盘形态 = 例外清单（单源在此；AGENTS.md 红线 3 只链接不复述）**——每条都是
+    「整体替换一个文件」这个语义不成立的形态；新增直写点须能归进某一条，归不进就是缺陷：
+
+    - 追加写（决策日志）：append-only 事实流，没有「整文件换版」
+    - mlflow 工件树直写（含 pickle / 图表）：工件树由 mlflow 自管，run 窗口内一次写定
+    - 流式下载、zip 打包、sqlite 重建：分段产出，中途没有可读的「旧版」
+    - 目录换位（整树）：走 ``replace_directory``（目标旁暂存 + 三步换位）
+    - 定名覆盖的图（``save_figure``）：重绘即覆盖的展示件，不是版本工件
+    - 临时目录与 bench 预热数据：用毕即弃，无读者依赖原子性
+
     ``mode`` 缺省跟随 umask（会话工件等调用点的权限不变）；传 ``0o600`` 给秘密文件——tmp
     自诞生即目标权限，没有 0644 窗口，也不必动进程级的 ``os.umask``。
     """

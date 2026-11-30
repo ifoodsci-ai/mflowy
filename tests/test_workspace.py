@@ -251,3 +251,17 @@ def test_domain_sessions_implement_handle_protocol():
         assert hasattr(POMDPSessionHandle, op), op
     assert "Observation" in inspect.signature(CleaningSession.observe).return_annotation
     assert Observation.model_config.get("extra") == "forbid"  # 封闭契约
+
+
+def test_atomic_write_exception_list_has_single_source():
+    """红线 3 例外清单只留一份（#277）：全文住 ``utils/file.py`` 的 ``write_atomic`` docstring，
+    AGENTS.md 红线 3 只链接不复述——两份拷贝曾各说各的（规范说只经它、代码另有直写）。"""
+    from mflowy.utils.file import write_atomic
+
+    doc = write_atomic.__doc__ or ""
+    for item in ("追加写", "工件树", "流式下载", "zip 打包", "sqlite 重建", "目录换位", "save_figure", "临时目录"):
+        assert item in doc, f"write_atomic docstring 的例外清单缺「{item}」"
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    red_line_3 = next(line for line in agents.splitlines() if line.startswith("3. **原子提交**"))
+    assert "`write_atomic` 的 docstring" in red_line_3 and "例外清单" in red_line_3
+    assert "分段落盘不在此列：" not in agents, "AGENTS.md 不得逐项复述例外清单（第二份拷贝回潮）"

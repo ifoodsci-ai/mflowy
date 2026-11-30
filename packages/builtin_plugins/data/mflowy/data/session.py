@@ -11,6 +11,7 @@ o.biz——s′ 免费自带，
 盘上（会话目录）：
 - observation.json / decision.log / memo.json —— 壳三件（见 driver.session）
 - v{n}.parquet —— 版本工件；分配 = 决策日志派生 max+1，永不复用已 commit 版本
+  （提交锁内自盘上日志分配——并行分支不撞号，#277；经 write_atomic 落盘）
   （弃分支工件盘上永存——审计面）
 - plan.yaml —— 收局交付物（幂等重入确定性重建）
 
@@ -26,6 +27,7 @@ diff, v, file, artifact_sha256, r}（#113/#117——clean_op 执行名 + intent 
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from collections.abc import Mapping
@@ -50,7 +52,7 @@ from mflowy.data.routing import routing_hints
 from mflowy.data.types import CleanPrior, excluded_from_features, frames_value_comparable
 from mflowy.driver.pomdp import FinishVerdict, Observation
 from mflowy.driver.session import POMDPSession
-from mflowy.utils.file import sha256_of, write_text_atomic
+from mflowy.utils.file import sha256_bytes, sha256_of, write_atomic, write_bytes_atomic, write_text_atomic
 
 
 def _quality_score(report, baseline=None, card: Mapping[str, Any] | None = None):
@@ -521,8 +523,8 @@ class CleaningSession:
         report = _detect_all(df, card, memo=ss.memo)
         quality = _quality_score(report, card=card)
         with ss.start_ctx(max_steps=max_steps, prior=card) as o:
-            v0 = ss.dir / "v0.parquet"  # 工件先行（开局 commit = 观测落盘）
-            df.reset_index(drop=True).to_parquet(v0, index=False)
+            v0 = ss.dir / "v0.parquet"  # 工件先行（开局 commit = 观测落盘）——经原子写引擎（红线 3）
+            write_atomic(v0, lambda tmp: df.reset_index(drop=True).to_parquet(tmp, index=False))
             o.biz = {
                 "source_file": str(file_path),
                 "domain": domain,
@@ -619,14 +621,10 @@ class CleaningSession:
 
             before_report = _detect_all(df, o.prior, memo=ss.memo)
             before_quality = _quality_score(before_report, card=o.prior)  # 与 after 同尺（先验权重双侧生效）
-            version = 1 + max((r["v"] for r in log if "v" in r), default=0)  # 日志派生分配
-            fname = f"v{version}.parquet"
-            out.reset_index(drop=True).to_parquet(ss.dir / fname, index=False)
-
             report = _detect_all(out, o.prior, memo=ss.memo)
             quality = _quality_score(report, baseline=df.shape, card=o.prior)
             card = o.prior or {}
-            if quality.get("info_loss"):
+            if quality.get("info_loss"):  # 保留率门先于一切落盘——门拒不留日志里没有的孤儿版本工件
                 rr = quality["info_loss"].get("row_retained", 1.0)
                 cr = quality["info_loss"].get("col_retained", 1.0)
                 if card.get("min_row_retention") is not None and rr < card["min_row_retention"]:
@@ -640,26 +638,42 @@ class CleaningSession:
 
             # ⑥ 补 r：先置回合奖励再 append——壳在 commit 点 stamp 进记录（(s,a,r,s′) 可重建）
             o.validation.reward = round(quality["score"] - before_quality["score"], 4)
-            log.append(
-                {
-                    "step": len(log) + 1,
-                    "clean_op": action,  # 执行名（#111：action 归意图面，派生见 intent_of）
-                    "intent": intent_of(action),
-                    "finding_ids": list(finding_ids),
-                    "reason": reason,
-                    "params": params,
-                    "s": _digest(before_report),
-                    "s_next": _digest(report),
-                    "quality_before": before_quality["score"],
-                    "quality_after": quality["score"],
-                    "diff": diff,
-                    "v": version,
-                    "file": fname,
-                    "artifact_sha256": sha256_of(ss.dir / fname),  # 工件溯源（版本内容地址单键）
-                    "run_id": run_id,  # 执行血缘（单步流 DAG 的 clean 节点 run——mlflow 可溯）
-                }
-            )
-            _refresh_biz(o, report, quality, v=version, df=out, file=str(ss.dir / fname), memo=ss.memo)
+            # 慢面在锁外：整帧序列化与内容指纹先做完（锁内临界区只有本地 I/O 的毫秒级操作——大帧序列化
+            # 放进去会撞 60s 租约，看门狗放锁后并行分支又分到同一个 n）
+            buffer = io.BytesIO()
+            out.reset_index(drop=True).to_parquet(buffer, index=False)
+            payload = buffer.getvalue()
+            artifact_sha256 = sha256_bytes(payload)
+            # 分配版本号 → 写版本工件 → 追加决策日志（commit）：同一把会话提交锁下完成（#277——锁外分配时
+            # 并行分支分到同一个 n，后写者覆盖先写者的工件而各自的日志都记 v{n}）。版本号自盘上日志现读：
+            # 进 body 时载入的 log 可能落后于并行分支已 commit 的记录。壳在 apply_ctx 退出时另起一次持有写
+            # 观测投影（本段已释放）——写序仍是 工件 → 日志追加 → 观测投影最后
+            with ss.commit_lock():
+                committed = ss.decision_log  # 盘上现读的只读视图（append 仍走壳发的 log——r 代 stamp 在它身上）
+                version = 1 + max((r["v"] for r in committed if "v" in r), default=0)  # 日志派生分配
+                fname = f"v{version}.parquet"
+                artifact = ss.dir / fname
+                write_bytes_atomic(artifact, payload)  # 红线 3：整体替换、tmp 残片自清
+                log.append(
+                    {
+                        "step": len(committed) + 1,
+                        "clean_op": action,  # 执行名（#111：action 归意图面，派生见 intent_of）
+                        "intent": intent_of(action),
+                        "finding_ids": list(finding_ids),
+                        "reason": reason,
+                        "params": params,
+                        "s": _digest(before_report),
+                        "s_next": _digest(report),
+                        "quality_before": before_quality["score"],
+                        "quality_after": quality["score"],
+                        "diff": diff,
+                        "v": version,
+                        "file": fname,
+                        "artifact_sha256": artifact_sha256,  # 工件溯源（版本内容地址单键）
+                        "run_id": run_id,  # 执行血缘（单步流 DAG 的 clean 节点 run——mlflow 可溯）
+                    }
+                )
+            _refresh_biz(o, report, quality, v=version, df=out, file=str(artifact), memo=ss.memo)
         return o
 
     def rollback(self, observation_json: str, to_version: int) -> Observation:
