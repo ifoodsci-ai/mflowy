@@ -17,6 +17,7 @@ uv sync --all-packages --all-extras --all-groups   # 首次/依赖变更后；�
 make test                           # 全量测试（含 e2e_mock，不含 e2e 真跑与 e2e_remote 平台链）
 make e2e                            # 发布前人肉门 = e2e-smoke（全部工具 -h/--help 直调冒烟）+ e2e-mock + e2e 真跑；不含 e2e-remote（依赖外部环境）；不进 CI
 make typecheck                      # pyright basic 类型门（packages+tests；压制纪律见 #91）
+make gate-thin                      # 瘦装门本地靶子 = CI thin job 同一份脚本（scripts/_thin_gate.py：导出工作树 → 裸装 → 四段）；改到 extras.py / 重栈导入 / entry point 就跑
 make lint && make fmt               # ruff
 uv run mflowy list-nodes            # 能力词表
 uv run mflowy --help                # CLI 分组工具清单；<tool> -h 看全参与用法

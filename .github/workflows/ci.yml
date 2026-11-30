@@ -27,10 +27,14 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+      # 锁文件是否最新（#290）：在安装之前、按 uv.lock 自己的源校验——pyproject 与 uv.lock 不同步即红。
+      # 索引覆写（UV_DEFAULT_INDEX → pypi.org）已去掉：安装步直接按锁里的源（阿里云镜像）装包，与校验同一源
+      # ——此前覆写让 CI 对着 pypi.org 重解析、把锁改写成 pypi 形态，下一步 uv run 又锁回 aliyun 形态
+      # （runner 须同时够得着两个源）。去掉的依据：试验 PR #295 四个 PR 触发 job 全绿（2026-12-01）。
+      - name: Lockfile is current (uv lock --check)
+        run: uv lock --check
       - name: Install dev deps
         run: uv sync --group dev
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Run linters
         run: make lint
 
@@ -45,8 +49,6 @@ jobs:
           enable-cache: true
       - name: Install all deps
         run: make install
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Run tests (coverage)
         run: make test-cov
       # 覆盖率工件（#43）：term 报告进 job 日志 + 步摘要，xml 工件供后续阈值化
@@ -82,157 +84,12 @@ jobs:
           enable-cache: true
       - name: Install deps (bare aggregate, no local)
         run: uv sync --all-groups
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
-      - name: 瘦装断言（零重栈 + bo 工具可用 + 节点可用性：local 下词表可见、编译期拒绝）
-        run: |
-          cat > "$RUNNER_TEMP/thin_gate_steps.yaml" <<'YAML'
-          - load__file:
-              name: 导入
-              params:
-                file_path: thin:gate
-
-          - x_y:
-              name: 划分目标
-              params:
-                target: y
-
-          - cv__split:
-              name: 划分
-
-          - model__XGB:
-              name: 缺重栈的模型步
-          YAML
-          uv run python - <<'PY'
-          import importlib.util
-          import os
-
-          # 瘦装不装重栈：节点经 available_callback 声明可用性（#261/#270）——缺依赖 = 词表可见 +
-          # 编译期拒绝。sklearn 经 mlflow 传递随行；optuna 随 bo 硬依赖牵入（#210，by design）。
-          for mod in ("lightgbm", "xgboost", "catboost", "shap", "torch"):
-              assert importlib.util.find_spec(mod) is None, f"瘦装环境不应装重栈 {mod}"
-          # bo 六工具随聚合安装完全在场（ask 恒本地——optuna 属 bo 包硬依赖）
-          from mflowy.app.tools import get_node_info, list_nodes
-          from mflowy.bo.tools import bo_ask, bo_tell
-          from mflowy.model.tools import validate_modeling_steps
-
-          STEPS = open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read()
-          ns = next(n for n in list_nodes(namespace="model") if n["namespace"] == "model")
-          by = {e["name"]: e for e in ns["nodes"]}
-          # 重栈节点（模块级零重栈导入）：条目可见、bindings 在、available=false、原因原生
-          # （MLP 查 torch / pytorch_lightning 两件，先缺的 torch 为原因；SHAP 链 = 三个用 shap 的节点）
-          catalog = list_nodes()
-          entries = {e["name"]: e for info in catalog for e in info["nodes"]}
-          for key, lib in (
-              ("model__XGB", "xgboost"),
-              ("model__LGBM", "lightgbm"),
-              ("model__CAT", "catboost"),
-              ("model__MLP", "torch"),
-              ("shap__explanation", "shap"),
-              ("shap__load", "shap"),
-              ("plot__sample_waterfall", "shap"),
-          ):
-              e = entries[key]
-              assert isinstance(e["upstream"], list) and e["available"] is False, e
-              assert e["reason"] == f"No module named {lib!r}", e
-          # 内置节点全部读得到条目（#270 收口：不再有靠 import 失败降级的）——全词表无 upstream=null
-          unreadable = [name for name, e in entries.items() if e["upstream"] is None]
-          assert not unreadable, f"瘦装下读不到条目的节点：{unreadable}"
-          # RF 的模块级依赖只有 sklearn（硬依赖）：不声明回调，恒可用
-          assert by["model__RF"]["available"] is True and "reason" not in by["model__RF"], by["model__RF"]
-          requires = ns.get("requires", {})
-          assert requires.get("XGB") == "local", f"requires 标注须 XGB→local，得到 {requires}"
-          # get-node-info：不可用节点只回身份、available=false 与原生原因——不出 schema
-          info = get_node_info("model", "XGB")
-          assert info == {
-              "key": "model__XGB",
-              "namespace": "model",
-              "node_name": "XGB",
-              "available": False,
-              "reason": "No module named 'xgboost'",
-              "requires": "local",
-          }, info
-          # 会话面只出可用（#271/#275）：local 下方法清单只剩 RF，缺省候选不指派 baseline；
-          # 点名 XGB 开局即拒并报原生原因
-          import pandas as pd
-
-          from mflowy.model.protocol import CVCard
-          from mflowy.model.registry import modeling_methods, unavailable_methods
-
-          assert sorted(modeling_methods()) == ["RF"], modeling_methods()
-          assert sorted(unavailable_methods()) == ["CAT", "LGBM", "MLP", "XGB"], unavailable_methods()
-          frame = pd.DataFrame({"x": range(30), "y": range(30)})
-          card = CVCard.build(frame, target="y", task="regression", metric="mae", cv=3)
-          assert [(c["method"], c["baseline"]) for c in card.candidates] == [("RF", False)], card.candidates
-          try:
-              CVCard.build(frame, target="y", task="regression", metric="mae", cv=3, candidates=[{"method": "XGB"}])
-          except ValueError as e:
-              assert "No module named 'xgboost'" in str(e), e
-          else:
-              raise AssertionError("点名当前环境不可用的方法须在开局被拒")
-          # 引用不可用节点的 DAG 在编译期被拒（禁止执行）
-          res = validate_modeling_steps(STEPS)
-          assert res["valid"] is False, res
-          assert "model__XGB" in res["error"] and "No module named 'xgboost'" in res["error"], res
-          print(
-              "瘦装可用性契约成立：XGB/LGBM/CAT/MLP/SHAP 链在 local 下不可用（词表可见 + 编译期拒绝），"
-              "RF 可用，内置节点条目全部可读；bo 工具在场"
-          )
-          PY
-      - name: remote 提交路径（mock provider 受理——零重栈提交自证）
-        run: |
-          mkdir -p "$RUNNER_TEMP/mockprov"
-          cat > "$RUNNER_TEMP/mockprov/mock_provider.py" <<'PY'
-          """瘦装门 mock provider：受理即返（remote 提交路径自证——零本地重栈依赖）。"""
-
-
-          class MockProvider:
-              async def hyperparameters_search(
-                  self,
-                  *,
-                  modeling_steps: str,
-                  name: str,
-                  desc: str,
-                  resume_study_from: str | None = None,
-                  platform_experiment_id: str | None = None,
-                  inherit_platform_job_id: str | None = None,
-                  headers=None,
-              ):
-                  from mflowy.model.job_provider.protocol import JobOutcome
-
-                  return JobOutcome.submitted(job_id="mock-job", platform_experiment_id="mock-exp")
-          PY
-          # 两态之二（#261）：非 local 下同重栈节点 available=true、schema 完整，同一份 YAML 可编译
-          MFLOWY_JOB_PROVIDER=mock_provider:MockProvider PYTHONPATH="$RUNNER_TEMP/mockprov" uv run python - <<'PY'
-          import os
-
-          from mflowy.app.tools import get_node_info, list_nodes
-          from mflowy.model.tools import validate_modeling_steps
-
-          info = get_node_info("model", "XGB")
-          assert info["available"] is True and "reason" not in info, info
-          assert "n_estimators" in info["parameters_schema"]["properties"], info
-          # MLP 与 SHAP 链同态（#270）：available=true、不出 reason，MLP schema 完整
-          entries = {e["name"]: e for info in list_nodes() for e in info["nodes"]}
-          for key in ("model__MLP", "shap__explanation", "shap__load", "plot__sample_waterfall"):
-              assert entries[key]["available"] is True and "reason" not in entries[key], entries[key]
-          assert "hidden_dims" in get_node_info("model", "MLP")["parameters_schema"]["properties"]
-          # 会话面随之放开（#271）：方法清单五个内置方法全含
-          from mflowy.model.registry import modeling_methods
-
-          assert sorted(modeling_methods()) == ["CAT", "LGBM", "MLP", "RF", "XGB"], modeling_methods()
-          res = validate_modeling_steps(open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read())
-          assert res["valid"] is True, res
-          PY
-          steps_json=$(uv run python -c 'import json, os; print(json.dumps({"modeling_steps": open(os.environ["RUNNER_TEMP"] + "/thin_gate_steps.yaml", encoding="utf-8").read(), "name": "thin-gate", "desc": "mock submit"}, ensure_ascii=False))')
-          out=$(MFLOWY_JOB_PROVIDER=mock_provider:MockProvider PYTHONPATH="$RUNNER_TEMP/mockprov" \
-            uv run mflowy hyperparameters_search --kwargs-json "$steps_json")
-          printf '%s\n' "$out"
-          printf '%s\n' "$out" | grep -q submitted
-      - name: 瘦装会话远程可用（mock provider：start→select_model→run_hpo→observe，#218）
-        run: uv run python scripts/_thin_session_smoke.py
-      - name: CLI 冒烟（全部工具 -h 旗标面，瘦装可启）
-        run: make e2e-smoke
+      # 与 `make gate-thin` 同一份脚本（#290：瘦装门此前只在 CI、本地没有靶子——#261 的起因）。
+      # 四段：local 态（零重栈 + 节点可用性：词表可见、编译期拒绝）/ 非 local 态（mock provider：同重栈节点
+      # available=true、schema 完整、同一份 YAML 可编译、CLI 经 mock provider 受理即返）/ 瘦装会话冒烟 / CLI 冒烟。
+      # 规则与断言单源住 scripts/_thin_gate.py——这里只负责裸装后调用。
+      - name: 瘦装门（local / 非 local 两态 + mock provider 提交受理 + 会话冒烟 + CLI 冒烟）
+        run: uv run python scripts/_thin_gate.py
 
   # 类型门（#42 决议→#91）：pyright basic 全仓（packages+tests），error 阻断、
   # warning 不挡；全量依赖安装（import 解析需要 local extra）；runner 预装 Node
@@ -247,8 +104,6 @@ jobs:
           enable-cache: true
       - name: Install all deps
         run: make install
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Run typecheck
         run: make typecheck
 
@@ -267,8 +122,6 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: make install
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Build wheel
         run: make build-whl
       - name: Upload wheel to Release
@@ -291,7 +144,5 @@ jobs:
           python-version: "3.12"
       - name: Build sdist and wheel
         run: uv build
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
