@@ -74,3 +74,16 @@ def test_task_anchor_unbound_falls_back_to_workspace(tmp_path, monkeypatch):
         assert task_anchor() == tmp_path.resolve()
     finally:
         _TaskDir.reset(token)
+
+
+def test_missing_under_task_dir_message_has_no_echo_prefix(tmp_path):
+    """#288：异常文案只描述事实——``Error:`` 前缀归 runner 回显单源（文案自带前缀 = CLI 双前缀）。"""
+    from mflowy.utils.path import ensure_relative_path_under_task_dir, reset_task_dir
+
+    token = set_task_dir(tmp_path / "anchor.csv")
+    try:
+        with pytest.raises(FileNotFoundError) as ei:
+            ensure_relative_path_under_task_dir("nope.parquet")
+    finally:
+        reset_task_dir(token)
+    assert str(ei.value) == f"FileNotExisted: {tmp_path / 'nope.parquet'}"

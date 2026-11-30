@@ -422,6 +422,16 @@ def test_eda_missing_data_file_exits_one(cli_main):
     result.fails_loud("/data/no_such.parquet")
 
 
+def test_data_profile_missing_data_file_echoes_single_prefix(cli_main):
+    """#288：DAG 构建前抛的 FileNotFoundError 经 runner 回显——stderr 恰为单前缀
+    ``Error: FileNotExisted: …``（异常文案不自带 Error: 前缀，前缀归 runner 单源）。"""
+    result = cli_main("data_profile", "--file-path", "/data/no_such.parquet")
+
+    assert result.rc == 1
+    assert result.err.strip() == "Error: FileNotExisted: /data/no_such.parquet"
+    assert result.out == ""
+
+
 # ── propose_questions ──────────────────────────────────────────────────────
 
 

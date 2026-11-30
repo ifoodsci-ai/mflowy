@@ -51,9 +51,9 @@ def file_hash(
     """
     file_path = Path(path)
     if not file_path.exists():
-        raise FileNotFoundError(f"错误: 文件不存在: {path}")
+        raise FileNotFoundError(f"文件不存在: {path}")  # 文案不带「错误:」前缀——前缀归 runner 回显单源（#288）
     if not file_path.is_file():
-        raise ValueError(f"错误: 路径不是文件: {path}")
+        raise ValueError(f"路径不是文件: {path}")
 
     digest = sha256_of(file_path)
     size = file_path.stat().st_size

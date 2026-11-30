@@ -29,9 +29,9 @@ def _run_analysis(template: Path, env_extra: dict, file_path: str) -> DAGResult:
     """
     from mflowy.driver.builder import Builder
 
+    # 引用解析即存在性门：resolve_data_ref → ensure_relative_path_under_task_dir，缺文件抛
+    # FileNotFoundError（``FileNotExisted: <路径>``）——此处不再二判（原「错误:」分支自 c0c50e8f 起不可达，#288）
     _path, ref = resolve_data_ref(file_path)
-    if not _path.exists():
-        raise FileNotFoundError(f"错误: 文件不存在: {_path}")
     builder = Builder(
         dag_yaml=template,
         env={"path_to_data": ref, "dataset_tag": _path.stem, **env_extra},

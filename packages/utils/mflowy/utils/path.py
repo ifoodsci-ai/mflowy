@@ -215,7 +215,8 @@ def ensure_relative_path_under_task_dir(path: str | Path) -> Path:
     if not path.is_absolute():
         path = task_dir() / path
     if not path.exists():
-        raise FileNotFoundError(f"Error: FileNotExisted: {path}")
+        # 文案只描述事实：``Error:`` 前缀归 runner 回显单源（文案自带即 CLI 双前缀，#288）
+        raise FileNotFoundError(f"FileNotExisted: {path}")
     return path
 
 
