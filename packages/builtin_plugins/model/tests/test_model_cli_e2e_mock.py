@@ -159,6 +159,17 @@ def test_validate_modeling_steps_reports_graph_for_valid_fragment(cli_main, step
     assert "model__RF" in out["graph"]  # DAG mermaid 预览
 
 
+def test_validate_modeling_steps_multi_model_previews_comparison_plots(cli_main, steps):
+    """预览与 modeling 真跑同参同模板：--multi-model 时 7 个对比图节点进预览图，缺省不进。"""
+    off = cli_main("validate_modeling_steps", "--kwargs-json", json.dumps({"modeling_steps": steps})).json()
+    on = cli_main(
+        "validate_modeling_steps", "--kwargs-json", json.dumps({"modeling_steps": steps, "multi_model": True})
+    ).json()
+
+    assert on["valid"] is True and "plot__taylor_diagram" in on["graph"]
+    assert "plot__taylor_diagram" not in off["graph"]
+
+
 def test_validate_modeling_steps_returns_error_document_for_unknown_node(cli_main, params):
     result = cli_main(
         "validate_modeling_steps",
@@ -255,6 +266,27 @@ def test_modeling_failed_dag_exits_one(cli_main, fake_provider, steps):
 
     assert result.rc == 1
     assert "节点 model__RF 崩" in result.err
+
+
+def test_modeling_multi_model_flag_reaches_provider(cli_main, fake_provider, steps):
+    """#289 裁定：对比图由调用方显式开——--multi-model 透传到 provider（真跑侧由 modeling.yaml.j2 追加 7 图）。"""
+    fake_provider.outcome = JobOutcome.finished(dag_result=_dag("finished"))
+
+    result = cli_main(
+        "modeling", "--modeling-steps", steps, "--name", "e2e-iris", "--desc", "终训交付", "--multi-model"
+    )
+
+    assert result.rc == 0
+    assert fake_provider.calls[0][1]["multi_model"] is True
+
+
+def test_modeling_without_multi_model_keeps_provider_call_shape(cli_main, fake_provider, steps):
+    """缺省不传 multi_model：未实现该参数的自定义 provider 调用形态与此前逐字相同。"""
+    fake_provider.outcome = JobOutcome.finished(dag_result=_dag("finished"))
+
+    cli_main("modeling", "--modeling-steps", steps, "--name", "e2e-iris", "--desc", "终训交付")
+
+    assert "multi_model" not in fake_provider.calls[0][1]
 
 
 def test_explanation_addresses_model_run(cli_main, fake_provider, steps):

@@ -12,7 +12,7 @@ compute 工具的 ``ctx`` SDK 注入形参已随 #243 MCP 通道退役删除（`
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from mflowy.utils.path import anchor_task_dir
 from pydantic import Field
@@ -20,7 +20,7 @@ from pydantic import Field
 from .job_provider import get_job_provider as _get_job_provider
 from .job_provider import set_job_provider as _set_job_provider
 from .job_provider.protocol import JobOutcome
-from .templates import MODELING_TEMPLATE, count_model_steps, parse_steps_fragment
+from .templates import MODELING_TEMPLATE, parse_steps_fragment
 
 
 def _session():
@@ -33,6 +33,15 @@ def _session():
     return ModelingSession()  # #236 ⑨ 实体面（模块级薄门面退役）
 
 
+_MULTI_MODEL_DESCRIPTION = (
+    "多模型对比图（缺省 false）：modeling_steps 含 ≥2 个 model 步（如 RF + XGB）时置 true——DAG 末尾追加 7 个"
+    "对比图节点（预测散点 / 混淆矩阵 / 泰勒图 / Bland-Altman / ROC / PR / 校准曲线，按任务类型各出其适用的）。"
+    "对比图吃各模型的 holdout 预测：model 步须是 training 行为（搜索空间全 pin）——search 行为的步不产终评预测，"
+    "开了会失败；续跑 / prune 时换成 loader 的步照常可对比（模型名取自原训练 run）。"
+    "机器面不替你数步数，由你按自己的 modeling_steps 判断"
+)
+
+
 def validate_modeling_steps(
     modeling_steps: Annotated[
         str,
@@ -40,12 +49,15 @@ def validate_modeling_steps(
             description="建模步骤 YAML 明文（顶层步骤列表片段，- name: 开头，不含 name/description/flow 外壳——模板自动包装）"
         ),
     ],
+    multi_model: Annotated[
+        bool, Field(description=_MULTI_MODEL_DESCRIPTION + "（预览与 modeling 真跑同一模板）")
+    ] = False,
 ) -> dict:
     """验证 modeling YAML 语法和逻辑，输出 DAG mermaid 预览。
 
     何时使用 validate_modeling_steps：
     - 提交 modeling 前静态检查 YAML
-    - 向用户展示工作流 DAG 结构
+    - 向用户展示工作流 DAG 结构（与将提交的 modeling 同参——``multi_model`` 预览出对比图节点）
 
     校验失败（片段格式/YAML 语法/DAG 构建）返回 ``{"valid": False, "error": ...}``
     而非抛异常——失败原因走结构化返回值到达调用方（抛异常只有 stderr 的 ``Error: …`` 与退出码 1，
@@ -67,7 +79,7 @@ def validate_modeling_steps(
                 "name": "validate",
                 "description": "",
                 "modeling_steps": steps_text,
-                "multi_model": count_model_steps(steps_text) > 1,
+                "multi_model": multi_model,
             },
             structural_rules=(prune_x_transformer_step,),
         )
@@ -150,6 +162,7 @@ async def modeling(
         Field(description="resume 模式 — 从指定 MLflow 实验加载已训练模型"),
     ] = None,
     prune_missing: Annotated[bool, Field(description="配合 experiment_id — 未命中 model 剪枝不重训")] = False,
+    multi_model: Annotated[bool, Field(description=_MULTI_MODEL_DESCRIPTION)] = False,
     platform_experiment_id: Annotated[
         str | None,
         Field(description="平台实验 ID（remote 模式必填；local 模式忽略）——先调 ensure_platform_experiment 取得"),
@@ -166,22 +179,25 @@ async def modeling(
     何时使用 modeling：
     - hyperparameters_search 扫出 θ* 后，把 best_params 全 pin 进 model 步再终训交付
     - 传 experiment_id 复用已训模型，配 prune_missing 跳过重训
-
+    - 多个 model 步同 DAG 终训、要模型间对比图时传 multi_model=true（机器面不替你数步数）
 
     受理面（JobOutcome）：local 完成等待（finished 内嵌 DAGResult）；remote 受理即返
     （submitted + job_id——先 ensure_platform_experiment 就绪实验）。在途观察走
     get_platform_job_logs 轮询（terminal=true 即停）；产物经 download_platform_job_artifacts
     拉取（outputs 下 ``{job_id}.zip``）。
     """
-    return await _get_job_provider().modeling(
-        modeling_steps=modeling_steps,
-        name=name,
-        desc=desc,
-        experiment_id=experiment_id,
-        prune_missing=prune_missing,
-        platform_experiment_id=platform_experiment_id,
-        inherit_platform_job_id=inherit_platform_job_id,
-    )
+    kwargs: dict[str, Any] = {
+        "modeling_steps": modeling_steps,
+        "name": name,
+        "desc": desc,
+        "experiment_id": experiment_id,
+        "prune_missing": prune_missing,
+        "platform_experiment_id": platform_experiment_id,
+        "inherit_platform_job_id": inherit_platform_job_id,
+    }
+    if multi_model:
+        kwargs["multi_model"] = True  # 缺省不传：未实现该参数的自定义 provider 调用形态与此前逐字相同
+    return await _get_job_provider().modeling(**kwargs)
 
 
 @anchor_task_dir("data")  # 入口路由据此推锚（#95 裁定 B）——元数据不包函数

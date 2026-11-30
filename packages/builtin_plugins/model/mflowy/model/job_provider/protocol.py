@@ -90,6 +90,7 @@ class JobProvider(Protocol):
         desc: str,
         experiment_id: str | None = None,
         prune_missing: bool = False,
+        multi_model: bool = False,
         platform_experiment_id: str | None = None,
         inherit_platform_job_id: str | None = None,
         headers: Headers = None,

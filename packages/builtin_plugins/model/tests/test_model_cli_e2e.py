@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pandas
 import pytest
+import yaml
 
 pytestmark = pytest.mark.e2e
 
@@ -95,6 +96,132 @@ def test_modeling_runs_real_training_dag(stage):
 
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert "target: target" in proc.stdout
+
+
+# ── modeling --multi-model（#289 裁定：对比图由调用方显式开，机器面不数步数）────────
+
+_CLASSIFICATION_PLOTS = ("plot__confusion_matrix", "plot__roc_curve", "plot__pr_curve", "plot__calibration_curve")
+
+
+def _pinned(method: str, **overrides) -> dict:
+    """把该方法签名里的搜索空间维全钉死（training 行为——对比图吃 holdout 预测的前提）：连续维取中位、
+    离散维取首候选；树数量压到小档位。"""
+    from mflowy.driver.config import node_key
+    from mflowy.driver.discover import get_node
+    from mflowy.model.model.study import ContinuousSpace, DiscreteSpace
+
+    params = {}
+    for name, (_annotation, default) in get_node(node_key("model", method)).node.param_fields.items():
+        if name in overrides:
+            continue
+        if isinstance(default, ContinuousSpace):
+            lo, hi = default.start, default.end
+            params[name] = int((lo + hi) // 2) if all(isinstance(v, int) for v in (lo, hi)) else round((lo + hi) / 2, 6)
+        elif isinstance(default, DiscreteSpace):
+            params[name] = next(iter(default))
+    small = {"RF": {"n_estimators": 10}, "XGB": {"n_estimators": 10, "early_stopping_rounds": None}}.get(method, {})
+    return {**params, **small, **overrides}
+
+
+def _two_model_steps(e2e_steps) -> str:
+    head = e2e_steps("iris", "modeling_steps").split("- model__")[0]  # 单源件的前缀：load → x_y → cv
+    return head + yaml.safe_dump(
+        [
+            {"model__RF": {"name": "随机森林", "params": _pinned("RF")}},
+            {"model__XGB": {"name": "第二模型", "params": _pinned("XGB")}},
+        ],
+        sort_keys=False,
+        allow_unicode=True,
+    )
+
+
+def _plot_runs(tmp_path) -> dict[str, tuple[str, str]]:
+    """私有台追踪库里 plot 节点的 run：{node: (run_id, experiment_id)}——只取 FINISHED 且带 mflowy.node tag 的。"""
+    import mlflow
+
+    client = mlflow.MlflowClient(tracking_uri=f"sqlite:///{tmp_path / 'mlflow.db'}")
+    runs = [r for exp in client.search_experiments() for r in client.search_runs([exp.experiment_id])]
+    return {
+        r.data.tags["mflowy.node"]: (r.info.run_id, r.info.experiment_id)
+        for r in runs
+        if r.data.tags.get("mflowy.node", "").startswith("plot__") and r.info.status == "FINISHED"
+    }
+
+
+def test_modeling_multi_model_appends_comparison_plots(mflowy_cli_factory, e2e_steps, tmp_path):
+    """两模型终训（RF + XGB，空间全钉 → training 行为）+ ``--multi-model``：7 个对比图节点进 DAG——
+    分类族 4 图各落一张多模型对比图（png + 数据表），回归族 3 图按任务类型软跳过（不是失败）。"""
+    cli = mflowy_cli_factory(tmp_path)  # 私有台：自带追踪库，断言不受模块级共享台里其他用例的 run 干扰
+
+    proc = cli(
+        "modeling",
+        "--modeling-steps",
+        _two_model_steps(e2e_steps),
+        "--name",
+        "e2e-multi",
+        "--desc",
+        "多模型对比",
+        "--multi-model",
+    )
+
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert (
+        proc.stdout.count("Skipped: 仅适用于回归任务") == 3
+    )  # bland_altman / taylor_diagram / prediction_scatter 软跳过
+    import mlflow
+
+    client = mlflow.MlflowClient(tracking_uri=f"sqlite:///{tmp_path / 'mlflow.db'}")
+    by_node = _plot_runs(tmp_path)
+    for node in _CLASSIFICATION_PLOTS:
+        files = [a.path for a in client.list_artifacts(by_node[node][0])]
+        assert any(f.endswith(".png") for f in files), f"{node} 没落对比图：{files}"
+
+
+def test_modeling_multi_model_survives_resume_with_distinct_labels(mflowy_cli_factory, e2e_steps, tmp_path):
+    """续跑路径（独立 CR 顺藤）：带 ``--experiment-id`` 重跑，两个 model 步都命中换成 loader——loader 的模型名取自
+    原训练 run 的 ``mflowy.node``，对比图的模型列仍是 RF / XGB 两个标签（此前恒 "model" 一个值）。"""
+    cli = mflowy_cli_factory(tmp_path)
+    steps = _two_model_steps(e2e_steps)
+    first = cli("modeling", "--modeling-steps", steps, "--name", "e2e-resume", "--desc", "先训后续")
+    assert first.returncode == 0, first.stderr[-2000:]
+    import mlflow
+    import pandas
+    from mflowy.utils.mlflow import search_finished_runs_by_tag
+
+    client = mlflow.MlflowClient(tracking_uri=f"sqlite:///{tmp_path / 'mlflow.db'}")
+    experiment_id = next(
+        exp.experiment_id
+        for exp in client.search_experiments()
+        if {"model__RF", "model__XGB"}
+        <= set(search_finished_runs_by_tag(exp.experiment_id, tag="mflowy.node", prefix="model__"))
+    )  # 两模型都 FINISHED 的那个实验 = 首跑写的库
+
+    resumed = cli(
+        "modeling",
+        "--modeling-steps",
+        steps,
+        "--name",
+        "e2e-resume",
+        "--desc",
+        "续跑",
+        "--experiment-id",
+        experiment_id,
+        "--multi-model",
+    )
+
+    assert resumed.returncode == 0, resumed.stderr[-2000:]
+    by_node = _plot_runs(tmp_path)
+    assert (
+        "plot__confusion_matrix" in by_node
+    ), (  # 首跑没开 multi_model——只有续跑这一张；缺了 = 模型列只剩一个标签被绘图侧软跳过
+        f"续跑后混淆矩阵对比图没落：{sorted(by_node)}"
+    )
+    plot_run, plot_experiment = by_node["plot__confusion_matrix"]
+    assert plot_experiment == experiment_id
+    local = client.download_artifacts(plot_run, "confusion_matrix.parquet", dst_path=str(tmp_path))
+    labels = set(pandas.read_parquet(local)["model"])
+
+    assert labels == {"RF", "XGB"}, f"续跑后对比图的模型列应仍是两个标签，实际 {labels}"
 
 
 def test_explanation_runs_against_trained_model(stage, trained, compute_run, run_artifact):

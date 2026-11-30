@@ -181,19 +181,23 @@ class RemoteJobProvider:
         desc: str,
         experiment_id: str | None = None,
         prune_missing: bool = False,
+        multi_model: bool = False,
         platform_experiment_id: str | None = None,
         inherit_platform_job_id: str | None = None,
         headers: Headers = None,
     ) -> JobOutcome:
+        kwargs = {
+            "modeling_steps": modeling_steps,
+            "name": name,
+            "desc": desc,
+            "experiment_id": experiment_id,
+            "prune_missing": prune_missing,
+        }
+        if multi_model:  # 缺省不带——载荷与此前逐字相同（容器内同一工具面消费该参数）
+            kwargs["multi_model"] = True
         return await self._submit(
             "modeling",
-            {
-                "modeling_steps": modeling_steps,
-                "name": name,
-                "desc": desc,
-                "experiment_id": experiment_id,
-                "prune_missing": prune_missing,
-            },
+            kwargs,
             platform_experiment_id=platform_experiment_id,
             inherit_platform_job_id=inherit_platform_job_id,
             prior_state_refs=_RESUMES_PRIOR_STATE["modeling"],
