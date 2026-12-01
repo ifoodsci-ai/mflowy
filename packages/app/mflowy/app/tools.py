@@ -399,12 +399,15 @@ def login(
         Field(description="设备显示名（平台 /account 已登录设备列表可见）；缺省 hostname (OS)"),
     ] = None,
 ) -> dict:
-    """登录 mflowy 平台（OAuth 2.1：PKCE + 本机浏览器授权），凭据原子落盘 ~/.mflowy/credentials.json。
+    """登录 mflowy 平台（OAuth 2.1：PKCE + 浏览器授权 + loopback 回调），凭据原子落盘 ~/.mflowy/credentials.json。
 
     何时使用 login：
     - 调用远程工具（训练/推理/部署）前建立或确认平台身份
     - 收到「需重新登录」提示后主动重新授权（force=true）
     - 检查当前登录状态（已登录则直接返回，不弹浏览器）
+
+    本机拉不起浏览器（headless / SSH）不报错：授权链接打到终端，回调服务等到 timeout_seconds——
+    在任意有浏览器的设备上打开链接即可；回调是本机回环端口，远程须先端口转发（如 ssh -L）。
     """
     return auth.login(
         base_url=base_url,

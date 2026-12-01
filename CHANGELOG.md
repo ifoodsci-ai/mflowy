@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   「最早」）——行为不变，补了钉测试。前缀过滤改按字面匹配（SQL 只筛「带该 tag 且 FINISHED」，`startswith` 在
   Python 侧）：此前 `LIKE '<prefix>%'` 里的 `_` 是单字符通配，`model__` 实为「model + 任意两字符」——现词表
   无假阳性，属潜伏缺陷，一并修掉
+- **fix（login）：无浏览器环境不再报错**（#283）——此前本机拉不起浏览器（headless / SSH）即 `RuntimeError`、
+  回调服务随报错关闭，授权链接只供排障；现在链接与端口转发提示打进同一条 WARNING，回调服务继续等到
+  `timeout_seconds`——在任意有浏览器的设备上打开链接、超时前完成即可；拉起调用自己抛异常（如畸形 `$BROWSER`）
+  同样转手动授权，原生原因进告警。回调是本机回环端口，浏览器所在设备须能回连它：同机直接开，远程先端口转发
+  （如 `ssh -L <port>:127.0.0.1:<port>`）。超时内无人回调仍 `TimeoutError`（可重试）
 - **fix（data 会话）：版本号在会话提交锁内分配**——此前在 `apply_ctx` body 里锁外分配，并行分支同时
   apply 会分到同一个 `n`、后写者覆盖先写者的 `v{n}.parquet` 而各自的日志都记 `v{n}`（P1，#277）。
   现在「分配版本号 → 写版本工件 → 追加决策日志」在同一把会话提交锁下完成（整帧序列化与内容指纹在锁外
