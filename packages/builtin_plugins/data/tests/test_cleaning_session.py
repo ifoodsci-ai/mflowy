@@ -624,7 +624,113 @@ def test_finish_plan_after_jump_back_then_new_apply(sessions_root, dirty_csv, tm
     assert cs._fingerprint(replayed) == _artifact_sha(sessions_root, observation_json, 3)  # 重放 ≡ 交付数据
 
 
-# ── #65 先验观测：expected_ranges 全程可观测（观测→转移→奖励全链） ──────────
+def test_parallel_branches_log_parent_version_and_plan_follows_true_lineage(
+    sessions_root, dirty_csv, tmp_path, monkeypatch
+):
+    """并发分支的审计轨迹（#277 同景）：A 的 body 跑到一半时 B 提交了 v1——两支都从 v0 出发，日志显式记
+    ``from_v``（v1 ← v0、v2 ← v0）；A 支收局的计划沿真实血缘 v0→v2，只含 A 的算子，重放 ≡ v2 工件。
+
+    此前日志不记父版本、计划按单指针线性重放：v2 被错挂到 v1 之后（计划 = B + A，重放结果对不上 v2）。"""
+    observation_json, _ = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    original_guard = cs._guard
+    fired: list[int] = []
+
+    def interleaved(df, out, card):
+        if not fired:  # 只在 A 首次经过时插入 B（B 自己的 apply 也经本守卫——一次性闸）
+            fired.append(1)
+            CleaningSession().apply(observation_json, "drop_duplicate", {}, reason="分支 B 先提交")  # v1
+        return original_guard(df, out, card)
+
+    monkeypatch.setattr(cs, "_guard", interleaved)
+    CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="分支 A 后提交")  # v2
+
+    records = [rec for rec in _log(sessions_root, observation_json) if "v" in rec]
+    assert [(rec["v"], rec["from_v"]) for rec in records] == [(1, 0), (2, 0)], "并发分支的父版本应各记各的指针"
+
+    r = CleaningSession().finish(observation_json)
+    assert isinstance(r, FinishVerdict)
+    assert r.deliverables["final_path"].endswith("v2.parquet")
+    plan = r.deliverables["plan_yaml"]
+    assert "clean__fill_median" in plan and "clean__drop_duplicate" not in plan, "计划须沿 v2 的真实血缘，不含 B 支算子"
+    replayed = _replay_plan(plan, tmp_path)
+    assert cs._fingerprint(replayed) == _artifact_sha(sessions_root, observation_json, 2)  # 重放 ≡ 交付数据
+
+
+def _rewrite_log(observation_json, transform) -> None:
+    """手改盘上决策日志（模拟旧日志 / 截断 / 损坏）——每条记录经 transform 后原样写回。"""
+    log_path = Path(observation_json).parent / "decision.log"
+    lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    log_path.write_text(
+        "".join(json.dumps(rec, ensure_ascii=False) + "\n" for rec in transform(lines)), encoding="utf-8"
+    )
+
+
+def test_plan_export_refuses_broken_lineage(sessions_root, dirty_csv):
+    """血缘断裂（日志被截断/手改：from_v 指向不在日志里的版本）→ fail-loud，不静默导出失真计划。"""
+    observation_json, _ = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    CleaningSession().apply(observation_json, "drop_duplicate", {}, reason="测试决策")  # v1
+    CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="测试决策")  # v2
+    _rewrite_log(observation_json, lambda ls: [{**r, "from_v": 7} if r.get("v") == 2 else r for r in ls])
+
+    with pytest.raises(ValueError, match="血缘断裂"):
+        CleaningSession().finish(observation_json)
+
+
+def test_plan_export_refuses_tail_truncated_log(sessions_root, dirty_csv):
+    """日志尾部被截断（当前指针的版本记录不在）→ 带指引的 ValueError（独立 CR：此前是裸 KeyError）。"""
+    observation_json, _ = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    CleaningSession().apply(observation_json, "drop_duplicate", {}, reason="测试决策")  # v1
+    CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="测试决策")  # v2（指针在此）
+    _rewrite_log(observation_json, lambda ls: [r for r in ls if r.get("v") != 2])
+
+    with pytest.raises(ValueError, match="尾部被截断"):
+        CleaningSession().finish(observation_json)
+
+
+def test_plan_export_refuses_duplicate_versions(sessions_root, dirty_csv):
+    """同一版本号出现多次（锁前撞号残留 / 手改）→ fail-loud，不静默取其一。"""
+    observation_json, _ = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    CleaningSession().apply(observation_json, "drop_duplicate", {}, reason="测试决策")  # v1
+    CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="测试决策")  # v2
+    _rewrite_log(observation_json, lambda ls: [*ls, {**ls[-1], "reason": "撞号残留"}])  # v2 再来一条
+
+    with pytest.raises(ValueError, match="出现多次"):
+        CleaningSession().finish(observation_json)
+
+
+def test_plan_export_refuses_records_without_from_v(sessions_root, dirty_csv):
+    """#294 前写的旧日志（记录无 from_v）不支持续作（裁定：不管旧日志）——父版本无从得知，拒绝导出而不是按
+    指针猜（并发分支下猜必错且查不出）。升级前开的会话在收局时 fail-loud：弃置该会话目录重开。"""
+    observation_json, _ = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    CleaningSession().apply(observation_json, "drop_duplicate", {}, reason="测试决策")  # v1
+    _rewrite_log(observation_json, lambda ls: [{k: v for k, v in r.items() if k != "from_v"} for r in ls])
+
+    with pytest.raises(ValueError, match="旧日志"):
+        CleaningSession().finish(observation_json)
+
+
+def test_finish_refuses_when_a_parallel_branch_committed_meanwhile(sessions_root, dirty_csv, monkeypatch):
+    """收局期间有并行分支提交（独立 CR）：质量分 / final_path 取自决策时的观测、计划取进锁后重读的观测——
+    放行就是自相矛盾的回执（v1 的分 + v1+v2 的计划）。须在写任何东西之前拒绝；重新观测后再收局即一致。"""
+    observation_json, _ = CleaningSession().load_or_start(file_path=dirty_csv, prior=CARD)
+    CleaningSession().apply(observation_json, "drop_duplicate", {}, reason="测试决策")  # v1
+    original_utility = cs._terminal_utility
+    fired: list[int] = []
+
+    def concurrent_commit(df, card):
+        if not fired:  # 收局的裁决面算到一半时，另一支整段提交 v2
+            fired.append(1)
+            CleaningSession().apply(observation_json, "fill_median", {"cols": ["hole"]}, reason="分支 B 并发提交")
+        return original_utility(df, card)
+
+    monkeypatch.setattr(cs, "_terminal_utility", concurrent_commit)
+    with pytest.raises(ValueError, match="并行分支推进"):
+        CleaningSession().finish(observation_json)
+
+    r = CleaningSession().finish(observation_json)  # 锚已指向 v2：重新收局，三样交付物同指 v2
+    assert isinstance(r, FinishVerdict) and r.accepted
+    assert r.deliverables["final_path"].endswith("v2.parquet")
+    assert "clean__fill_median" in r.deliverables["plan_yaml"]
 
 
 @pytest.fixture
