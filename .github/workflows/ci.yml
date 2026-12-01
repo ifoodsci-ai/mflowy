@@ -23,8 +23,6 @@ jobs:
           enable-cache: true
       - name: Install dev deps
         run: uv sync --group dev
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Run linters
         run: make lint
 
@@ -39,8 +37,6 @@ jobs:
           enable-cache: true
       - name: Install all deps
         run: make install
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Run tests (coverage)
         run: make test-cov
       # 覆盖率工件（#43）：term 报告进 job 日志 + 步摘要，xml 工件供后续阈值化
@@ -76,8 +72,6 @@ jobs:
           enable-cache: true
       - name: Install deps (bare aggregate, no local)
         run: uv sync --all-groups
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: 瘦装断言（零重栈 + bo 工具可用 + 节点可用性：local 下词表可见、编译期拒绝）
         run: |
           cat > "$RUNNER_TEMP/thin_gate_steps.yaml" <<'YAML'
@@ -245,8 +239,6 @@ jobs:
           enable-cache: true
       - name: Install all deps
         run: make install
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Run typecheck
         run: make typecheck
 
@@ -265,8 +257,6 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: make install
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Build wheel
         run: make build-whl
       - name: Upload wheel to Release
@@ -289,7 +279,5 @@ jobs:
           python-version: "3.12"
       - name: Build sdist and wheel
         run: uv build
-        env:
-          UV_DEFAULT_INDEX: https://pypi.org/simple
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
