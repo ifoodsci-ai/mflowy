@@ -6,6 +6,7 @@ import pandas as pd
 from catboost import CatBoostClassifier as catc
 from catboost import CatBoostRegressor as catr
 from mflowy.utils.logging import is_verbose
+from mflowy.utils.path import task_artifact_dir
 
 from ._embedded_tree import TreeExplainMixin
 from ._loss_curve import LossCurveMixin
@@ -24,6 +25,13 @@ class _CATMixin(LossCurveMixin, TreeExplainMixin):
     """
 
     task: TASKTYPE  # 子类类属性声明——SubTask 路由用（sklearn clone 存活）
+
+    def __init__(self, *args, **kwargs):
+        """构造 seam：``train_dir`` 缺省随任务锚（``<任务锚>/catboost_info``，#294 全局收敛）——CatBoost
+        的缺省是 cwd 相对的 ``./catboost_info``，无环境变量可设。显式给了的不动；sklearn clone 经
+        get_params 原样带回（具名实参面）。"""
+        kwargs.setdefault("train_dir", str(task_artifact_dir("catboost_info")))
+        super().__init__(*args, **kwargs)  # type: ignore[reportCallIssue]  # 组合方契约：由子类 (mixin, 具体估计器) 组合满足——mixin 定义期不可见（#122）
 
     def fit(self, X: pd.DataFrame, y: pd.DataFrame, eval_X=None, eval_y=None, **_):
         y = as_y_frame(y)  # B2 双态：sklearn cross_val_predict(proba) 传标签编码 ndarray

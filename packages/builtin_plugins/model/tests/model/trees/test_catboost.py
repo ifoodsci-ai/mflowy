@@ -1,14 +1,31 @@
 """CatBoost 单元测试（estimator 子类：fit override + 诊断接口）"""
 
+from pathlib import Path
+from typing import Any, cast
+
 import numpy as np
 import pandas as pd
 from mflowy.model.model._catboost import model_cls
 from mflowy.model.model.types import TASKTYPE
+from sklearn.base import clone
 
 
 # sample_data 夹具收敛单源住本目录 conftest.py（#224 P3）
 def _make_est(task, **params):
     return model_cls[task](**params)
+
+
+def test_train_dir_defaults_to_task_anchor_and_survives_clone(tmp_path):
+    """``train_dir`` 缺省 = ``<任务锚>/catboost_info``（#294 全局收敛，不再落 cwd 的 ``./catboost_info``）：
+    显式给了的不动；sklearn clone 经 get_params 原样带回——CV 每折重建估计器不丢。"""
+    default = _make_est(TASKTYPE.REGRESSION, iterations=2, verbose=False)
+    assert Path(default.get_params()["train_dir"]) == tmp_path / "catboost_info"
+    cloned = cast(Any, clone(default))  # sklearn clone 联合返回面（同 test_random_forest）
+    assert Path(cloned.get_params()["train_dir"]) == tmp_path / "catboost_info"
+
+    given = tmp_path / "mine"
+    explicit = _make_est(TASKTYPE.CLASSIFICATION, iterations=2, train_dir=str(given))
+    assert Path(explicit.get_params()["train_dir"]) == given
 
 
 def test_catboost_regression(sample_data, fit_floors):

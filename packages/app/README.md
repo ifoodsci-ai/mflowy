@@ -18,7 +18,7 @@ MFlowy 全部能力以工具（pyfunc）暴露，经 entry points 组 `mflowy.to
 - 旗标层零校验，pydantic 运行时校验 + coerce（动态 `create_model`，未知键 fail-loud）
 - 遥测元旗标 `--telemetry-session-id` / `--telemetry-intent`：CLI 层剥离、不进工具签名，调用方主动注入
 
-**工件锚定（task_dir）**（#95）：工具以 `@anchor_task_dir("<参数名>")` 声明锚参数（纯元数据），从业务路径参数推父目录为任务目录（实验工件根 = `task_dir/.mlruns`）；`MFLOWY_TASK_DIR` env **钉住**（推导不覆写）→ 未设时推导 → 缺省 `cwd`；相对入参路径按执行 cwd 解析。
+**工件锚定（task_dir）**（#95）：工具以 `@anchor_task_dir("<参数名>")` 声明锚参数（纯元数据），从业务路径参数推父目录为任务目录（实验工件根 = `task_dir/.mlruns`；CatBoost `catboost_info`、mlflow 默认实验根同样随锚，#294）；`MFLOWY_TASK_DIR` env **钉住**（推导不覆写）→ 未设时推导 → 缺省 `cwd`；相对入参路径按执行 cwd 解析。
 
 > **平台工具静态声明**：平台工具（词表/mlflow 观测/工件/指纹/登录/平台 API）由 mflowy-app
 > pyproject **同组静态声明**（与域包同构，CLI 分发面同一真源消费，镜像契约钉在

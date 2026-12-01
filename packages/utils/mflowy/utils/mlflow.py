@@ -8,12 +8,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
 
-from .path import task_anchor, task_dir
+from .path import task_artifact_dir, task_dir
 
 # mlflow 延迟导入（deliberate design）：tracking 是实现细节，仅真实 tracking 调用点拉起
 # ——裸 CLI（list-nodes）与测试态（FakeTracking 绑定）不付 ~1.5s 的 mlflow import 成本。
 
 logger = logging.getLogger(__name__)
+
+# mlflow 建 store 时 artifact_uri 未显式给定所取的缺省根环境变量（mlflow 私有名——契约钉
+# tests/test_repo_root_isolation.py 真调验证，升级若改名即红）：不设则默认实验落 cwd 相对的 ``./mlruns``
+DEFAULT_ARTIFACT_ROOT_ENV = "_MLFLOW_SERVER_ARTIFACT_ROOT"
 
 # 当前 workflow 的 experiment_id — ContextVar 随线程/请求隔离。
 # mlflow fluent 的 _active_experiment_id 是进程级全局，CLI 多进程/并发分发
@@ -287,7 +291,11 @@ def default_tracking_uri() -> str:
     位置让全机所有工作目录共用一个库。纯函数，不建目录也不建库。要读别的
     工作目录的库，用查询工具的 ``tracking_uri`` 参数或 ``MLFLOW_TRACKING_URI``。
     """
-    return f"sqlite:///{task_anchor() / 'mlflow.db'}"
+    return f"sqlite:///{task_artifact_dir('mlflow.db')}"
+
+
+_default_root_env_written: str | None = None  # mflowy 自己写进 DEFAULT_ARTIFACT_ROOT_ENV 的值（None = 没写过）
+_default_tracking_uri_written: str | None = None  # mflowy 经默认库路径设给 mlflow 的 tracking URI（None = 没设过）
 
 
 def setup():
@@ -296,11 +304,45 @@ def setup():
     空串按未设置处理（同 ``MFLOWY_TASK_DIR``）：``os.getenv(name, default)`` 的默认值只在变量
     未设置时生效，空串会原样交给 mlflow——它把没有 scheme 的 URI 认成 filestore 后端，首次
     用库就抛 maintenance mode 异常，报错里看不出真正的原因（#268）。
+
+    **库的地址归 env，工件的落点归任务锚**——两件进程全局态分别解析（裁定 2026-12-02：env 优先不变）：
+
+    - 追踪库：env 有值且不是自己上次写的 → 调用方显式设的库（镜像烧的
+      ``sqlite:////user-data/workspace/mlflow.db``、查询工具指向的别处），照用；否则按当前任务锚取默认库
+      ``sqlite:///<任务锚>/mlflow.db``
+    - 默认实验的工件根（#294 全局收敛，与 ``mlflow.db`` 同根）：恒收到 ``<任务锚>/.mlruns``，与库在哪无关。
+      mlflow 建 store 时 artifact_uri 未显式给定就取 ``DEFAULT_ARTIFACT_ROOT_ENV``，缺省 cwd 相对的
+      ``./mlruns``（容器里 cwd=/app，对 nobody 不可写）——不经 ensure_experiment 的裸 fluent run 会落进去
+
+    mflowy 只管自己写的那一份：mlflow 会把 ``set_tracking_uri`` 的值回写进 ``MLFLOW_TRACKING_URI``（3.15
+    实测），所以「env 里有值」不等于调用方显式设了库——仍是自己上次写的（锚可能已换）→ 按当前任务锚重算；
+    外部设的值尊重（外部值恰好等于自己上次写的那个串时无从区分——按自己写的处理，库串相同）。注意
+    ``DEFAULT_ARTIFACT_ROOT_ENV`` 只影响**新建**默认实验时的落点：已有 ``mlflow.db`` 的默认实验位置在建库时
+    就定了。
+
+    调用约定：须串行调用（CLI 单工身体下成立）——两个模块级记账与 mlflow 的全局都无锁，一进程多锚并发的
+    宿主不受支持。
     """
     import mlflow
 
-    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI") or default_tracking_uri()
-    mlflow.set_tracking_uri(tracking_uri)
+    global _default_tracking_uri_written
+    given = os.environ.get("MLFLOW_TRACKING_URI")
+    if given and given != _default_tracking_uri_written:
+        mlflow.set_tracking_uri(given)  # 调用方显式设的库：库地址归它，默认库的记账作废
+        _default_tracking_uri_written = None
+    else:
+        uri = default_tracking_uri()
+        mlflow.set_tracking_uri(uri)
+        _default_tracking_uri_written = uri
+    root = task_artifact_dir(".mlruns").as_uri()
+    if os.environ.get(DEFAULT_ARTIFACT_ROOT_ENV) in (None, _default_root_env_written):
+        _write_default_root_env(root)  # 工件落点归锚——库走 env 时同样随锚
+
+
+def _write_default_root_env(value: str) -> None:
+    global _default_root_env_written
+    os.environ[DEFAULT_ARTIFACT_ROOT_ENV] = value
+    _default_root_env_written = value
 
 
 def _window_or_skip(subject, *, what: str, graceful: bool):
@@ -489,8 +531,12 @@ def log_figure(fig, filename: str, dpi: int = 300, *, graceful: bool = False):
 
 
 def get_artifact_uri() -> str:
-    """实验 artifact 根路径（MlflowTracking.ensure_experiment 建实验时用）。"""
-    return (task_dir() / ".mlruns").as_uri()
+    """实验 artifact 根路径（MlflowTracking.ensure_experiment 建实验时用）：``<task_dir>/.mlruns``。
+
+    任务目录须已绑定——未绑定即 ``task_dir()`` raise（「请使用绝对路径」；诚实失败优于猜测锚点，见
+    job_provider/local.py 的 ``_anchor_task_dir``），不兜底工作目录；路径拼装经单源 ``task_artifact_dir``。"""
+    task_dir()  # 未绑定即 raise：实验工件根不猜锚
+    return task_artifact_dir(".mlruns").as_uri()
 
 
 def set_tags(tags: dict):

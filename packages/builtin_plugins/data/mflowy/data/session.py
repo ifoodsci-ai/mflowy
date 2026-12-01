@@ -75,12 +75,12 @@ logger = logging.getLogger(__name__)
 
 
 def _root() -> Path:
-    """会话 root（#207 锚定链）：``task_anchor()/clean_sessions``——链序单源住
-    task_anchor（无绑定落工作目录，#268）。env
+    """会话 root（#207 锚定链）：``<任务锚>/clean_sessions``——链序单源住 task_anchor（无绑定落
+    工作目录，#268），拼装单源 ``task_artifact_dir``（#294）。env
     MFLOWY_CLEAN_SESSIONS 已退役（BREAKING，见 CHANGELOG）。"""
-    from mflowy.utils.path import task_anchor
+    from mflowy.utils.path import task_artifact_dir
 
-    return task_anchor() / "clean_sessions"
+    return task_artifact_dir("clean_sessions")
 
 
 def _clean_actions() -> list[str]:

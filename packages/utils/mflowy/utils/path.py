@@ -8,6 +8,9 @@ ctx.run 传递 context。
 路由锚定（#95 裁定 B，#243 CLI 单路由）：env 钉住 → 空时按工具声明锚参数
 （``@anchor_task_dir`` 元数据）推锚 → 推不出缺省 cwd（runner 布线）。
 装饰器只写元数据不包函数——签名/schema 零影响。
+
+锚下工件目录（#294 单源）：会话根、默认追踪库、实验工件根、CatBoost / lightning 日志一律经
+``task_artifact_dir(name)`` 派生——缺省落 cwd 的第三方产物也收编到任务锚，不在各处各拼一遍。
 """
 
 import inspect
@@ -97,12 +100,27 @@ def mflowy_workspace() -> Path:
 
 def task_anchor() -> Path:
     """当前任务锚（#207 单源链）：task_dir 绑定（宿主入口恒有——钉住/锚参数推导/
-    路由缺省）> 工作目录 ``mflowy_workspace()``（直接 import 无绑定时）。任务工件
-    消费（两域会话根 ``anchor/{domain}_sessions``、sessions_gc 缺省扫描面、默认追踪库
-    ``mlflow.db``、lightning 日志）；每调用
+    路由缺省）> 工作目录 ``mflowy_workspace()``（直接 import 无绑定时）。取锚本身
+    （sessions_gc 缺省扫描面）；锚下的工件目录一律经 ``task_artifact_dir`` 派生。每调用
     现读零缓存（线程级无状态不变量）。会话是业务工件，兜底跟工作目录走，不落
     ``~/.mflowy``（#268）。"""
     return task_dir_or_none() or mflowy_workspace()
+
+
+def task_artifact_dir(name: str) -> Path:
+    """任务工件目录（单源，#294）：``<任务锚>/<name>``。
+
+    锚下的工件目录一律经此派生，不在各处各拼一遍 ``task_anchor() / …``——缺省落 cwd 的
+    第三方产物也收编到这里（漏收敛 = 仓库根 / 工作目录污染的成因）：
+
+    - 会话根 ``clean_sessions`` / ``modeling_sessions``、默认追踪库 ``mlflow.db``、实验工件根
+      ``.mlruns``（含 mlflow 默认实验——store 构造期的缺省根，否则落 cwd 的 ``./mlruns``）
+    - CatBoost ``catboost_info``（否则落 cwd）、Lightning ``lightning_logs``
+
+    未绑定任务目录时锚 = 工作目录（``task_anchor()`` 兜底）；每调用现读零缓存。静态门：
+    tests/test_task_artifact_single_source.py。
+    """
+    return task_anchor() / name
 
 
 def task_dir_pinned() -> bool:

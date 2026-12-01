@@ -88,12 +88,12 @@ BOARD_FILE = "board.json"
 
 
 def _root() -> Path:
-    """会话 root（#207 锚定链）：``task_anchor()/modeling_sessions``——链序单源住
-    task_anchor（无绑定落工作目录，#268）。env
+    """会话 root（#207 锚定链）：``<任务锚>/modeling_sessions``——链序单源住 task_anchor（无绑定落
+    工作目录，#268），拼装单源 ``task_artifact_dir``（#294）。env
     MFLOWY_MODELING_SESSIONS 已退役（BREAKING，见 CHANGELOG）。"""
-    from mflowy.utils.path import task_anchor
+    from mflowy.utils.path import task_artifact_dir
 
-    return task_anchor() / "modeling_sessions"
+    return task_artifact_dir("modeling_sessions")
 
 
 def _counts_step(action: str) -> bool:

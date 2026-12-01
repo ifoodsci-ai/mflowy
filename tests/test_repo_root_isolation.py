@@ -1,14 +1,13 @@
-"""测试与机器态隔离（#276）：真跑面里「缺省落 cwd」的第三方产物一律钉到本例 tmp——不动 cwd。
+"""测试与机器态隔离（#276）：「缺省落 cwd」的第三方产物不落仓库根——生产侧收敛到任务锚，测试侧只钉绕过生产入口的那条路。
 
-未绑定 task_dir 的用例从仓库根跑 pytest 时，两类第三方产物会写进仓库根（被 .gitignore 挡住
-不显眼）：mlflow **默认实验**的工件根（cwd 相对的 ``./mlruns``——经 ensure_experiment 建的
-实验带显式 artifact_location，不受影响）、CatBoost 的 ``train_dir``（缺省 cwd 相对的
-``./catboost_info``）。根 conftest 的 autouse 夹具 ``_pin_cwd_artifact_roots`` 把两者钉到本例
-tmp；本文件钉住这件事，并钉住会话级守卫 ``_repo_tree_stays_clean`` 的检测面（守卫本体住根
-conftest——它得对整场会话生效，住进某个测试模块就只盯那个模块之后的部分）。
+- **生产侧**（#294 全局收敛）：CatBoost ``train_dir`` 与 mlflow 默认实验的工件根都随任务锚
+  （``mflowy.utils.path.task_artifact_dir`` 单源）——用例把锚指到本例 tmp，真调第三方库验证落点。
+- **测试侧**：未经 ``setup()`` 直接用裸 fluent 的用例走不到生产入口，根 conftest 的 autouse 夹具
+  ``_pin_mlflow_default_artifact_root`` 把 mlflow 默认实验的工件根钉到本例 tmp（store 构造期的缺省根
+  环境变量，mlflow 私有名——本文件真调验证，升级若改名即红）。
 
-契约钉法：夹具只改环境落点、不替身行为——两条用例都真调第三方库（裸 fluent 的默认实验 /
-CatBoost 估计器参数面），断言解析出的落点在本例 tmp 之下。
+本文件同时钉住会话级守卫 ``_repo_tree_stays_clean`` 的检测面（守卫本体住根 conftest——它得对整场
+会话生效，住进某个测试模块就只盯那个模块之后的部分）。
 """
 
 import pathlib
@@ -19,41 +18,65 @@ from _load_root_conftest import root_conftest
 ROOT = pathlib.Path(__file__).parent.parent
 
 
-def test_mlflow_default_experiment_artifacts_land_under_tmp(tmp_path):
-    """裸 fluent 的默认实验（不经 ensure_experiment）：工件根落本例 tmp，不落 cwd 的 ``./mlruns``。"""
+def test_mlflow_default_experiment_artifacts_follow_task_anchor(tmp_path, monkeypatch):
+    """默认追踪库路径（生产侧）：setup() 把 mlflow 默认实验的工件根一并收到 ``<任务锚>/.mlruns``——
+    去掉根 conftest 的测试侧钉，真调 mlflow（私有环境变量名在这里得到验证）。"""
     import mlflow
-    from mflowy.utils.mlflow import setup
-    from mflowy.utils.path import file_uri_to_local_path
+    from mflowy.utils.mlflow import DEFAULT_ARTIFACT_ROOT_ENV, setup
+    from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
 
-    setup()
-    with mlflow.start_run(run_name="isolation-probe") as run:
-        artifact_root = pathlib.Path(file_uri_to_local_path(run.info.artifact_uri or ""))
-    assert artifact_root.resolve().is_relative_to(tmp_path.resolve()), (
-        f"默认实验工件根落在本例 tmp 之外：{artifact_root}（cwd 相对的 ./mlruns 即仓库根污染成因）"
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    monkeypatch.delenv(DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+    token = set_task_dir(tmp_path / "anchor.csv")
+    try:
+        setup()
+        with mlflow.start_run(run_name="isolation-probe") as run:
+            artifact_root = pathlib.Path(file_uri_to_local_path(run.info.artifact_uri or ""))
+    finally:
+        reset_task_dir(token)
+    expected = (tmp_path / ".mlruns").resolve()
+    assert artifact_root.resolve().is_relative_to(expected), (
+        f"默认实验工件根没落在任务锚的 .mlruns 下：{artifact_root}（期望在 {expected} 之下——"
+        "落 cwd 相对的 ./mlruns 即工作目录污染成因；mlflow 改了这个环境变量名也会这样红）"
     )
 
 
-def test_catboost_train_dir_lands_under_tmp(tmp_path):
-    """CatBoost 的 train_dir（缺省 cwd 相对的 ``./catboost_info``）落本例 tmp：参数面与真跑落点两面都钉。"""
-    catboost = pytest.importorskip("catboost")  # 瘦装无重栈：夹具同样按 ImportError 跳过
+def test_catboost_train_dir_follows_task_anchor(tmp_path):
+    """生产侧：估计器构造即补缺省 ``train_dir = <任务锚>/catboost_info``——参数面与真跑落点两面都钉。"""
+    pytest.importorskip("catboost")  # 瘦装无重栈
     import pandas as pd
+    from mflowy.model.model._catboost import model_cls
+    from mflowy.model.model.types import TASKTYPE
+    from mflowy.utils.path import reset_task_dir, set_task_dir
 
-    estimator = catboost.CatBoostRegressor(iterations=2, verbose=False)
-    train_dir = pathlib.Path(estimator.get_params()["train_dir"])
-    assert train_dir.resolve().is_relative_to(tmp_path.resolve()), f"CatBoost train_dir 落在本例 tmp 之外：{train_dir}"
-    x = pd.DataFrame({"a": [float(i) for i in range(12)]})
-    y = pd.Series([float(i % 2) for i in range(12)])
-    estimator.fit(x, y)  # 真跑：训练快照落 train_dir
+    token = set_task_dir(tmp_path / "anchor.csv")
+    try:
+        estimator = model_cls[TASKTYPE.REGRESSION](iterations=2, verbose=False)
+        train_dir = pathlib.Path(estimator.get_params()["train_dir"])
+        assert train_dir == tmp_path / "catboost_info", f"CatBoost train_dir 没跟任务锚：{train_dir}"
+        x = pd.DataFrame({"a": [float(i) for i in range(12)]})
+        y = pd.Series([float(i % 2) for i in range(12)])
+        estimator.fit(x, y)  # 真跑：训练快照落 train_dir
+    finally:
+        reset_task_dir(token)
     assert train_dir.is_dir(), f"fit 后 train_dir 应已建出：{train_dir}"
     assert not (ROOT / "catboost_info").exists(), "fit 把 catboost_info 写进了仓库根"
 
 
 def test_explicit_train_dir_is_respected(tmp_path):
-    """夹具只补缺省：显式给了 train_dir 的估计器原样保留（不改写调用方意图）。"""
-    catboost = pytest.importorskip("catboost")
+    """只补缺省：显式给了 train_dir 的估计器原样保留（不改写调用方意图）。"""
+    pytest.importorskip("catboost")
+
+    from mflowy.model.model._catboost import model_cls
+    from mflowy.model.model.types import TASKTYPE
+    from mflowy.utils.path import reset_task_dir, set_task_dir
 
     given = tmp_path / "my_train_dir"
-    estimator = catboost.CatBoostRegressor(iterations=1, train_dir=str(given))
+    token = set_task_dir(tmp_path / "anchor.csv")
+    try:
+        estimator = model_cls[TASKTYPE.CLASSIFICATION](iterations=1, train_dir=str(given))
+    finally:
+        reset_task_dir(token)
     assert pathlib.Path(estimator.get_params()["train_dir"]) == given
 
 

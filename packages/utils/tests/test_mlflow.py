@@ -1,5 +1,8 @@
 """mflowy.utils.mlflow 工具函数测试"""
 
+import os
+from pathlib import Path
+
 import pytest
 from mflowy.utils import mlflow as mlflow_util
 
@@ -452,3 +455,102 @@ class TestTrackingSeam:
 
         with pytest.raises(KeyError):
             FakeTracking().run_status("nope")
+
+
+class TestSetupDefaultArtifactRoot:
+    """mlflow **默认实验**的工件根恒收到 ``<任务锚>/.mlruns``（#294 全局收敛）——库在哪由
+    ``MLFLOW_TRACKING_URI``（env 优先）决定，工件落点归任务锚，两者互不相干。
+
+    mlflow 建 store 时 artifact_uri 未显式给定就取 ``DEFAULT_ARTIFACT_ROOT_ENV``，缺省 cwd 相对的
+    ``./mlruns``——裸 fluent 的 run 会落进 cwd（容器里 cwd=/app，对 nobody 不可写）。mflowy 只管自己写的
+    那一份（锚换了跟着换），外部设的值一律尊重。环境变量名是 mlflow 私有的，真调验证住
+    tests/test_repo_root_isolation.py。记账的用例间归零住根 conftest 的 _reset_mlflow_global_state。"""
+
+    def test_default_db_converges_default_experiment_root(self, tmp_path, monkeypatch):
+        from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        token = set_task_dir(tmp_path / "anchor.csv")
+        try:
+            mlflow_util.setup()
+            root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+            assert root == (tmp_path / ".mlruns").resolve()
+        finally:
+            reset_task_dir(token)
+
+    def test_own_setting_follows_the_current_anchor(self, tmp_path, monkeypatch):
+        """一进程多锚（独立 CR）：默认实验根与默认追踪库都是 mflowy 自己写的 → 跟着当前任务锚走，不停在首次
+        setup 的锚。mlflow 会把 set_tracking_uri 的值回写进 MLFLOW_TRACKING_URI——env 里有值不等于调用方
+        显式设了库，第二次 setup 不得因此把自己的根撤掉。"""
+        import mlflow
+        from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        sub = tmp_path / "sub"
+        sub.mkdir()
+        for anchor, expected in (
+            (tmp_path / "anchor.csv", tmp_path / ".mlruns"),
+            (sub / "anchor.csv", sub / ".mlruns"),
+        ):
+            token = set_task_dir(anchor)
+            try:
+                mlflow_util.setup()
+                root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+                assert root == expected.resolve()
+                assert mlflow.get_tracking_uri() == f"sqlite:///{expected.parent / 'mlflow.db'}"
+            finally:
+                reset_task_dir(token)
+
+    def test_explicit_tracking_uri_keeps_the_anchor_based_root(self, tmp_path, monkeypatch):
+        """显式 MLFLOW_TRACKING_URI 只接管库的地址，默认实验根仍随锚（裁定 2026-12-02：env 优先不变——镜像把锚与
+        库都钉在 /user-data/workspace，库地址归 env、工件落点归锚）；外部设的默认实验根不动。"""
+        import mlflow
+        from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        token = set_task_dir(tmp_path / "anchor.csv")
+        try:
+            monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mine.db")
+            mlflow_util.setup()
+            assert mlflow.get_tracking_uri() == f"sqlite:///{tmp_path}/mine.db"  # env 优先：库归调用方
+            root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+            assert root == (tmp_path / ".mlruns").resolve()  # 工件落点仍归锚
+
+            monkeypatch.setenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, "s3://theirs/mlruns")  # 外部设的
+            mlflow_util.setup()
+            assert os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV] == "s3://theirs/mlruns"
+        finally:
+            reset_task_dir(token)
+
+    def test_image_env_combination_keeps_default_root_under_the_anchor(self, tmp_path, monkeypatch):
+        """镜像烧的两个 ENV 同时在场（docker/Dockerfile）：MFLOWY_TASK_DIR 钉锚、MLFLOW_TRACKING_URI 恰等于锚推出
+        的默认库串——库走 env、默认实验根仍落 ``<锚>/.mlruns``。修前 setup() 把它当成调用方显式设库、不写默认
+        实验根：容器里 mlflow 落 cwd 相对的 ./mlruns（/app，任务目录之外、不进 outputs zip）。"""
+        import mlflow
+        from mflowy.utils.path import file_uri_to_local_path, pin_task_dir, reset_task_dir
+
+        token = pin_task_dir(tmp_path)  # = 镜像的 MFLOWY_TASK_DIR
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", mlflow_util.default_tracking_uri())  # = 镜像烧的那一串
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        try:
+            mlflow_util.setup()
+            assert mlflow.get_tracking_uri() == f"sqlite:///{tmp_path}/mlflow.db"
+            root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+            assert root == (tmp_path / ".mlruns").resolve()
+        finally:
+            reset_task_dir(token)
+
+    def test_existing_setting_is_respected(self, tmp_path, monkeypatch):
+        from mflowy.utils.path import reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.setenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, "s3://mine/mlruns")
+        token = set_task_dir(tmp_path / "anchor.csv")
+        try:
+            mlflow_util.setup()
+        finally:
+            reset_task_dir(token)
+        assert os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV] == "s3://mine/mlruns"

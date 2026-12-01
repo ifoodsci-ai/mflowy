@@ -5,8 +5,9 @@
   run 生命周期与 tag/param 写入经 fake.tag_log / fake.tags 断言，
   内核 tracking 面不再 patch("mlflow.*")——插件侧 artifact 打点（log_table 等）不在 seam 内、照常可 patch
 - _reset_mlflow_global_state：mlflow 全局态的用例间隔离（autouse）
-- _pin_cwd_artifact_roots：cwd 相对的第三方缺省落点（mlflow 默认实验工件根 / CatBoost train_dir）
-  钉到本例 tmp（autouse，#276——不动 cwd；契约钉 tests/test_repo_root_isolation.py）
+- _pin_mlflow_default_artifact_root：绕过 setup() 直接用裸 fluent 的用例——mlflow 默认实验工件根
+  钉到本例 tmp（autouse，#276——不动 cwd；生产侧的收敛住 setup() 与 CatBoost 估计器构造，#294；
+  契约钉 tests/test_repo_root_isolation.py）
 - _reset_logging_setup_state：logging setup() 残留的用例间隔离（autouse）
 - 会话级 HOME 隔离：pytest_configure 把 HOME 指到临时目录，早于所有用例与夹具
 - second_filesystem_dir：与系统临时目录不同盘的可写目录（跨盘 rename 用例的靶子，#280）
@@ -202,6 +203,8 @@ def _reset_mlflow_global_state(tmp_path, monkeypatch):
       仓库根；显式隔离的用例后设 env 覆盖，默认库行为单测只测 default_tracking_uri() 纯函数
     - 清 env 的 experiment 残留（set_experiment 会写 MLFLOW_EXPERIMENT_ID 等）
     - 清 fluent 全局与 run 栈（mock start_run 的用例会残留空 ActiveRun）
+    - 清 setup() 的进程级记账（#294：它记着自己写进 MLFLOW_TRACKING_URI / 默认实验根环境变量的值，
+      用例间归零——否则下一个用例走默认路径时会被上一个用例的锚串到）
     """
     import mlflow.tracking.fluent as fluent
     from mflowy.utils import mlflow as mlflow_util
@@ -210,6 +213,8 @@ def _reset_mlflow_global_state(tmp_path, monkeypatch):
     for key in ("MLFLOW_EXPERIMENT_ID", "MLFLOW_EXPERIMENT_NAME", "MLFLOW_RUN_ID"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(fluent, "_active_experiment_id", None)
+    monkeypatch.setattr(mlflow_util, "_default_root_env_written", None)
+    monkeypatch.setattr(mlflow_util, "_default_tracking_uri_written", None)
     # ThreadLocalVariable 无 token reset API，用前后双 set 清空代替
     fluent._active_run_stack.set([])
     token = mlflow_util._experiment_id_var.set(None)
@@ -219,38 +224,26 @@ def _reset_mlflow_global_state(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _pin_cwd_artifact_roots(tmp_path, monkeypatch):
-    """cwd 相对的第三方缺省落点钉到本例 tmp（#276）——不动 cwd（有用例依赖 cwd = 仓库根）。两处：
+def _pin_mlflow_default_artifact_root(tmp_path, monkeypatch):
+    """绕过 ``setup()`` 直接用裸 fluent 的用例：mlflow **默认实验**的工件根钉到本例 tmp（#276）——不动 cwd。
 
-    - mlflow **默认实验**的工件根：裸 fluent（``mlflow.start_run`` 不经 ensure_experiment）落 cwd
-      相对的 ``./mlruns``——从仓库根跑 pytest 即写进仓库根。经 store 构造期的缺省根环境变量改道
-      （mlflow 3.15 的 ``_MLFLOW_SERVER_ARTIFACT_ROOT``：artifact_uri 未显式给定时取它；私有名，
-      契约钉在 tests/test_repo_root_isolation.py——mlflow 升级若改名即红）。经 ensure_experiment
-      建的实验自带显式 artifact_location（任务目录 .mlruns），不经此路。
-    - CatBoost ``train_dir``：缺省 cwd 相对的 ``./catboost_info``，无环境变量可设——给估计器构造
-      补缺省（显式给了的不动；sklearn clone 经 get_params 原样带回）。瘦装无 catboost 即跳过。
+    生产侧的收敛（#294）：走 ``setup()`` 的默认追踪库路径时，它把默认实验根收到 ``<任务锚>/.mlruns``；
+    CatBoost ``train_dir`` 由估计器构造随任务锚。未经 ``setup()`` 的裸 fluent（``mlflow.start_run`` 不经
+    ensure_experiment）走不到生产入口——mlflow 建 store 时 artifact_uri 未显式给定就取
+    ``DEFAULT_ARTIFACT_ROOT_ENV``（mlflow 私有名），缺省 cwd 相对的 ``./mlruns``，从仓库根跑 pytest 即写进
+    仓库根。这里只钉这一条；经 ensure_experiment 建的实验自带显式 artifact_location，不经此路。
 
-    契约钉：tests/test_repo_root_isolation.py（两面都真调第三方库）；会话级守卫兜「仓库根零新增」。
+    契约钉：tests/test_repo_root_isolation.py（真调 mlflow）；会话级守卫兜「仓库根零新增」。
     """
-    monkeypatch.setenv("_MLFLOW_SERVER_ARTIFACT_ROOT", str(tmp_path / "mlruns"))
-    try:
-        import catboost
-    except ImportError:
-        return
-    original_init = catboost.CatBoost.__init__  # 基类构造只收一个 params dict（子类把具名实参收进它再上交）
+    from mflowy.utils.mlflow import DEFAULT_ARTIFACT_ROOT_ENV
 
-    def _init_with_pinned_train_dir(self, params=None):
-        pinned = dict(params or {})
-        pinned.setdefault("train_dir", str(tmp_path / "catboost_info"))
-        original_init(self, pinned)
-
-    monkeypatch.setattr(catboost.CatBoost, "__init__", _init_with_pinned_train_dir)
+    monkeypatch.setenv(DEFAULT_ARTIFACT_ROOT_ENV, str(tmp_path / "mlruns"))
 
 
 # ── 测试与机器态隔离的会话级守卫（#276）：测试会话期间仓库树里不得新增文件 ──────────────
-# 落点须钉到本例 tmp（task_dir / MLflow 追踪库 / CatBoost train_dir），不得落 cwd——此前 14 条用例往
-# 仓库根写 catboost_info/ 与 mlruns/（都被 .gitignore 挡住不显眼）。豁免面 = 测试 / lint / 覆盖率工具链
-# 自身的落点。
+# 落点须在本例 tmp（任务锚指到 tmp / MLflow 追踪库 / mlflow 默认实验根），不得落 cwd——此前 14 条用例往
+# 仓库根写 catboost_info/ 与 mlruns/（都被 .gitignore 挡住不显眼；#294 起这两类落点在生产侧随任务锚，
+# 用例把任务锚指到 tmp 即可）。豁免面 = 测试 / lint / 覆盖率工具链自身的落点。
 _TOOLING_ARTIFACTS = frozenset(
     {"__pycache__", ".pytest_cache", ".ruff_cache", ".coverage", "coverage.xml", ".mypy_cache"}
 )
@@ -296,12 +289,13 @@ def _repo_tree_stays_clean():
     模块与 ``pytest packages/…`` 子集运行都在视野外（#294 CR）。"""
     before = _tree_residue()
     yield
-    if before is None:
+    after = _tree_residue()
+    if before is None or after is None:  # 收尾快照失败（如 git 不可用）无从比对——同开局失败，不挡
         return
-    new = sorted(_tree_residue() - before)
+    new = sorted(after - before)
     assert not new, (
-        "测试会话期间仓库树被写入（测试未与机器态隔离，#276）——落点须钉到本例 tmp（task_dir / MLflow "
-        f"追踪库 / CatBoost train_dir），不得落 cwd。新增条目（至多 15 条）：{new[:15]}"
+        "测试会话期间仓库树被写入（测试未与机器态隔离，#276）——落点须在本例 tmp（把任务锚指到 tmp / MLflow "
+        f"追踪库 / mlflow 默认实验根），不得落 cwd。新增条目（至多 15 条）：{new[:15]}"
     )
 
 

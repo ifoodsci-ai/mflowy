@@ -4,6 +4,17 @@ import pandas as pd
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _anchor_task_dir_to_tmp(tmp_path):
+    """本目录用例真训 CAT：``train_dir`` 缺省随任务锚（生产侧收敛，#294）——把锚指到本例 tmp，
+    训练快照不落仓库根；锚本身的行为由 utils tests 与根 tests/test_repo_root_isolation.py 钉。"""
+    from mflowy.utils.path import reset_task_dir, set_task_dir
+
+    token = set_task_dir(tmp_path / "anchor.csv")
+    yield tmp_path
+    reset_task_dir(token)
+
+
 @pytest.fixture
 def sample_data():
     """线性可分小样本：feature1 ≤4 → 0、≥5 → 1（feature2 同向倍率）——

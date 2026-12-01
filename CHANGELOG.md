@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 按根因九类清偿，不按票面点修；行为变更逐条标注，其余为注释 / 文档 / 测试面同频。
 
+- **fix（落点变更）：缺省落 cwd 的第三方产物收敛到任务锚**（#276 同类发现，#294）——生产侧此前从没给
+  CatBoost 设过 `train_dir`（缺省 cwd 相对的 `./catboost_info`），mlflow **默认实验**的工件根同样落 cwd 的
+  `./mlruns`（不经 ensure_experiment 的裸 fluent 才会走到）；两处现随任务锚——`<任务锚>/catboost_info`、
+  `<任务锚>/.mlruns`（与 `mlflow.db` 同根）。锚下工件目录的拼装收成单源
+  `mflowy.utils.path.task_artifact_dir(name)`：会话根、默认追踪库、实验工件根、CatBoost / lightning 日志
+  一律经它派生（静态门 `tests/test_task_artifact_single_source.py`——`task_anchor()` 与 `task_dir()` 两种拼法都盯）。
+  显式给了 `train_dir` 的不动；显式 `MLFLOW_TRACKING_URI` 只接管库的地址（env 优先），默认实验根仍随锚——镜像烧的
+  库串恰是锚推出的默认库串，此前被当成「调用方显式设库」而不写默认实验根，容器里 mlflow 落 cwd 的 `./mlruns`
+  （`/app`，任务目录之外、对 nobody 不可写）；未绑定任务目录时锚 = 工作目录，与此前一致。测试侧删掉
+  CatBoost 的 monkeypatch——真训用例把任务锚指到本例 tmp。注意事项：默认实验根只影响**新建**库（已有
+  `mlflow.db` 的默认实验位置在建库时就定了）；CatBoost 的 `train_dir` 随任务锚——通常是数据文件所在目录，该目录
+  只读时 CAT 训练会失败（此前落 cwd）；一进程多锚的宿主，默认追踪库与默认实验根随当前任务锚（mlflow 会把首次
+  `set_tracking_uri` 的值回写进 `MLFLOW_TRACKING_URI`——此前第二次起被当成调用方显式设的库，停在首次的锚）
 - **fix（data 会话）：版本号在会话提交锁内分配**——此前在 `apply_ctx` body 里锁外分配，并行分支同时
   apply 会分到同一个 `n`、后写者覆盖先写者的 `v{n}.parquet` 而各自的日志都记 `v{n}`（P1，#277）。
   现在「分配版本号 → 写版本工件 → 追加决策日志」在同一把会话提交锁下完成（整帧序列化与内容指纹在锁外
