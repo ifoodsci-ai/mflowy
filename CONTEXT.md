@@ -239,7 +239,8 @@ _Avoid_: ExperimentCard、ModelBrief、ModelingCard（协议卡禁用别名）�
 **设计提示（design_hint）**:
 model 域对建模方法的结构相容声明：节点经 `@node(namespace="model", extra={"design_hint": {...}})`
 自带的附带说明（extra 的 model 域内容），恰好三键平铺——`cat_support`（原生类别支持 /
-需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`。纯机器面先验，作为 agent 所
+需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`（方法建议的样本量下限——训练前
+告警中间件 `warn_min_samples` 读它）。纯机器面先验，作为 agent 所
 设计模型的验证门的判据（会话 FE 守卫读它裁决——门只放行或拒绝，不代装配）；同时是「是不是
 建模方法」的身份键——带它的 model 词表节点进方法清单，未声明 = 对会话不可见。经
 `get-node-info` 对可用节点下发；声明义务与准入校验见 [model 包 README](packages/builtin_plugins/model/README.md)。

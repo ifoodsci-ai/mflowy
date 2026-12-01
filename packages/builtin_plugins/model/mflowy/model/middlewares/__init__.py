@@ -9,10 +9,12 @@ from .log_cv import log_cv
 from .log_prediction import log_prediction
 from .log_shap_explanation import log_shap_explanation
 from .log_task_evidence import log_task_evidence
+from .warn_min_samples import warn_min_samples
 
 __all__ = [
     "log_cv",
     "log_prediction",
     "log_shap_explanation",
     "log_task_evidence",
+    "warn_min_samples",
 ]

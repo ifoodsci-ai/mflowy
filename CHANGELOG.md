@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `search_experiment_model_run_ids` 住进 model 域 `step_options`（节点键前缀经 `node_key` 派生、模块名经
   `split_node_key` 拆出；外部若直接从 `mflowy.utils.mlflow` import 它，须改 import 路径），utils 只留领域无关的
   通用查询 `search_finished_runs_by_tag(experiment_id, *, tag, prefix)`；分层不变量 utils ← driver 从此有源码级的门
-  （`tests/test_workspace.py`：utils 不得 import driver，模块级 / 函数级 / `from mflowy import driver` 一视同仁）。
+  （`tests/test_workspace.py`：utils 不得 import driver——门走 AST，模块级 / 函数级 / 别名 / 括号 / 续行 /
+  `from mflowy import driver` 一视同仁，字符串与注释里的同形文字不算）。
   顺带对齐一处与实现相反的 docstring：同 tag 值多条 FINISHED run 时保留的是 start_time **最近**的一条（此前写
   「最早」）——行为不变，补了钉测试。前缀过滤改按字面匹配（SQL 只筛「带该 tag 且 FINISHED」，`startswith` 在
   Python 侧）：此前 `LIKE '<prefix>%'` 里的 `_` 是单字符通配，`model__` 实为「model + 任意两字符」——现词表
@@ -45,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   （记录没有 `from_v`，父版本无从得知——不按指针猜）：升级前开的清洗会话在收局时 fail-loud，弃置该会话目录
   重开。收局期间有并行分支提交时拒绝（此前质量分 / final_path 取自决策时的观测、计划取进锁后重读的观测，
   回执自相矛盾）
+- **feat（model）：`design_hint.min_samples` 有了机器面消费方——训练前样本量告警**（#291）——此前三键里
+  只有它从未被读过（设计里的 `model.auto._valid` 没落地）。裁定：LLM 自有知识对「哪个方法在多小的数据上
+  还行」不可靠、失败多是静默的质量差，所以不退役、走告警。新增方法节点中间件 `warn_min_samples`
+  （五个方法节点都绑，新方法漏绑即红）：数据面行数低于方法声明的下限即 logger.warning，只告警不拒；
+  行数经新增的 `Context.upstreams_by_edge(name)` 取（``train_split`` 是 `@edge` 绑定的参数，不进
+  `upstream_by_param`）；声明义务与准入校验不变。契约钉两层：替身单测钉分支，真跑用例钉「生产绑定下真能取到行数」
 - **fix（data 会话）：版本号在会话提交锁内分配**——此前在 `apply_ctx` body 里锁外分配，并行分支同时
   apply 会分到同一个 `n`、后写者覆盖先写者的 `v{n}.parquet` 而各自的日志都记 `v{n}`（P1，#277）。
   现在「分配版本号 → 写版本工件 → 追加决策日志」在同一把会话提交锁下完成（整帧序列化与内容指纹在锁外
