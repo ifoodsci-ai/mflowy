@@ -36,40 +36,70 @@ def _create_terminated_run(eid, name, mflowy_step, status="FINISHED"):
     return rid
 
 
-class TestSearchExperimentModelRunIds:
-    def test_returns_module_to_run_id_map(self, tmp_mlflow_db):
+def _create_tagged_run(eid, name, tags, status="FINISHED"):
+    """任意 tag 的 run（通用查询的领域无关面：tag 名由调用方给）。"""
+    from mlflow.tracking import MlflowClient
+
+    run = MlflowClient().create_run(experiment_id=eid, run_name=name, tags=tags)
+    MlflowClient().set_terminated(run.info.run_id, status)
+    return run.info.run_id
+
+
+class TestSearchFinishedRunsByTag:
+    """utils 只留领域无关的通用查询：tag 名与前缀由调用方给，键不拆、命名空间不认
+    （model 族的包装住 model 域 step_options）。"""
+
+    def test_returns_tag_value_to_run_id_filtered_by_prefix(self, tmp_mlflow_db):
+        eid = tmp_mlflow_db
+        a = _create_tagged_run(eid, "a", {"owner": "team.x"})
+        _create_tagged_run(eid, "b", {"owner": "team.y"})
+        _create_tagged_run(eid, "c", {"owner": "user.z"})
+        _create_tagged_run(eid, "d", {"owner": "team.dead"}, status="FAILED")  # 非 FINISHED 不取
+
+        result = mlflow_util.search_finished_runs_by_tag(eid, tag="owner", prefix="team.")
+        assert result == {"team.x": a, "team.y": result["team.y"]}  # 键 = tag 原值，不拆
+
+    def test_keys_are_verbatim_node_keys_not_split(self, tmp_mlflow_db):
         eid = tmp_mlflow_db
         _create_terminated_run(eid, "XGB", "model__XGB", "FINISHED")
-        _create_terminated_run(eid, "LGBM", "model__LGBM", "FINISHED")
         _create_terminated_run(eid, "loader", "model__loader", "FINISHED")
-        _create_terminated_run(eid, "CAT", "model__CAT", "FAILED")
 
-        result = mlflow_util.search_experiment_model_run_ids(eid)
-        assert "XGB" in result
-        assert "LGBM" in result
-        assert "loader" in result
-        assert "CAT" not in result
+        result = mlflow_util.search_finished_runs_by_tag(eid, tag="mflowy.node", prefix="model__")
+        assert set(result) == {"model__XGB", "model__loader"}
+
+    def test_prefix_matches_literally_not_as_sql_like_wildcard(self, tmp_mlflow_db):
+        """前缀按字面匹配。SQL LIKE 的 ``_`` 是单字符通配——``model__%`` 的真义是「model + 任意两字符」，
+        会把 ``modeling__loader`` 这类值一并捞进来（修前此用例红：下游按 ``__`` 拆键，它被当成模型 loader）。"""
+        _create_terminated_run(tmp_mlflow_db, "XGB", "model__XGB", "FINISHED")
+        _create_terminated_run(tmp_mlflow_db, "other", "modeling__loader", "FINISHED")
+
+        result = mlflow_util.search_finished_runs_by_tag(tmp_mlflow_db, tag="mflowy.node", prefix="model__")
+        assert set(result) == {"model__XGB"}
 
     def test_nonexistent_experiment_returns_empty(self, tmp_mlflow_db, caplog):
         """实验不存在时 warning + 返回空 dict，不抛异常"""
         with caplog.at_level("WARNING"):
-            result = mlflow_util.search_experiment_model_run_ids("999999")
+            result = mlflow_util.search_finished_runs_by_tag("999999", tag="mflowy.node")
         assert result == {}
         assert any("999999" in r.message for r in caplog.records)
 
     def test_empty_experiment_returns_empty(self, tmp_mlflow_db):
-        """实验存在但无 model run → 返回空 dict"""
-        result = mlflow_util.search_experiment_model_run_ids(tmp_mlflow_db)
+        """实验存在但无匹配 run → 返回空 dict"""
+        result = mlflow_util.search_finished_runs_by_tag(tmp_mlflow_db, tag="mflowy.node")
         assert result == {}
 
-    def test_dict_overwrite_semantics(self, tmp_mlflow_db):
-        """同 module 多条 FINISHED run → dict 只保留一条（key 唯一）"""
-        for i in range(3):
-            _create_terminated_run(tmp_mlflow_db, f"XGB_{i}", "model__XGB", "FINISHED")
+    def test_same_tag_value_keeps_latest_run(self, tmp_mlflow_db):
+        """同 tag 值多条 FINISHED run → dict 只保留 start_time 最近的一条（ASC 序 + 覆盖 = 最后写入者胜）。
 
-        result = mlflow_util.search_experiment_model_run_ids(tmp_mlflow_db)
-        assert "XGB" in result
-        assert len(result) == 1  # dict key 唯一
+        旧 docstring 声称「最早」——与实现相反；此处钉住真实行为（prune / resume 复用的是最新那次训练）。"""
+        import time
+
+        _create_terminated_run(tmp_mlflow_db, "XGB_0", "model__XGB", "FINISHED")
+        time.sleep(0.05)  # start_time 毫秒级——确保后建的更晚
+        latest = _create_terminated_run(tmp_mlflow_db, "XGB_1", "model__XGB", "FINISHED")
+
+        result = mlflow_util.search_finished_runs_by_tag(tmp_mlflow_db, tag="mflowy.node")
+        assert result == {"model__XGB": latest}
 
 
 class TestDefaultTrackingUri:

@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mlflow.db` 的默认实验位置在建库时就定了）；CatBoost 的 `train_dir` 随任务锚——通常是数据文件所在目录，该目录
   只读时 CAT 训练会失败（此前落 cwd）；一进程多锚的宿主，默认追踪库与默认实验根随当前任务锚（mlflow 会把首次
   `set_tracking_uri` 的值回写进 `MLFLOW_TRACKING_URI`——此前第二次起被当成调用方显式设的库，停在首次的锚）
+- **refactor（对仓内调用方行为零变化）：带域词汇的 run 查询搬出 utils**（#291 同类发现，#294）——
+  `search_experiment_model_run_ids` 住进 model 域 `step_options`（节点键前缀经 `node_key` 派生、模块名经
+  `split_node_key` 拆出；外部若直接从 `mflowy.utils.mlflow` import 它，须改 import 路径），utils 只留领域无关的
+  通用查询 `search_finished_runs_by_tag(experiment_id, *, tag, prefix)`；分层不变量 utils ← driver 从此有源码级的门
+  （`tests/test_workspace.py`：utils 不得 import driver，模块级 / 函数级 / `from mflowy import driver` 一视同仁）。
+  顺带对齐一处与实现相反的 docstring：同 tag 值多条 FINISHED run 时保留的是 start_time **最近**的一条（此前写
+  「最早」）——行为不变，补了钉测试。前缀过滤改按字面匹配（SQL 只筛「带该 tag 且 FINISHED」，`startswith` 在
+  Python 侧）：此前 `LIKE '<prefix>%'` 里的 `_` 是单字符通配，`model__` 实为「model + 任意两字符」——现词表
+  无假阳性，属潜伏缺陷，一并修掉
 - **fix（data 会话）：版本号在会话提交锁内分配**——此前在 `apply_ctx` body 里锁外分配，并行分支同时
   apply 会分到同一个 `n`、后写者覆盖先写者的 `v{n}.parquet` 而各自的日志都记 `v{n}`（P1，#277）。
   现在「分配版本号 → 写版本工件 → 追加决策日志」在同一把会话提交锁下完成（整帧序列化与内容指纹在锁外

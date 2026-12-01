@@ -10,13 +10,26 @@ import logging
 from typing import TYPE_CHECKING
 
 from mflowy.driver.builder import BuilderOption
-from mflowy.driver.config import NodeConf, node_key
-from mflowy.utils.mlflow import search_experiment_model_run_ids
+from mflowy.driver.config import NodeConf, node_key, split_node_key
+from mflowy.utils.mlflow import search_finished_runs_by_tag
 
 if TYPE_CHECKING:
     from mflowy.driver.context import Context
 
 logger = logging.getLogger(__name__)
+
+
+def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
+    """实验里所有 model 族节点的 FINISHED run：``{module: run_id}``——prune / resume 的查表面。
+
+    一次查询供 option 闭包查表，避免逐 step 触发 N 次查询。节点键词汇归 model 族：前缀经
+    ``node_key`` 派生、模块名经 ``split_node_key`` 拆出；查询本体是 utils 的领域无关通用查询
+    ``search_finished_runs_by_tag``（utils 不认命名空间、不 import driver）。包含 prune / resume /
+    shap 产生的 ``loader`` run——option 闭包按 ``node_name == 'loader'`` 跳过，entry 自然不被消费。
+    """
+    prefix = node_key("model", "")
+    hits = search_finished_runs_by_tag(experiment_id, tag="mflowy.node", prefix=prefix)
+    return {split_node_key(node)[1]: run_id for node, run_id in hits.items()}
 
 
 def _parse_model_arg(model: str | None) -> tuple[str, str]:
@@ -35,7 +48,6 @@ def _parse_model_arg(model: str | None) -> tuple[str, str]:
     if "=" in rid:
         raise ValueError(f"model 参数必须是裸 run_id（module=run_id 格式已废弃），got: {model!r}")
     # 读面走 tracking 缝（run_node_tag，#258——原直用 mlflow.get_run 迫使测试 patch 真身）
-    from mflowy.driver.config import split_node_key
     from mflowy.utils.mlflow import active_tracking
 
     node = active_tracking().run_node_tag(rid)

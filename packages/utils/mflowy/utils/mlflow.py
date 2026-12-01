@@ -158,7 +158,7 @@ class MlflowTracking:
         mlflow.MlflowClient().set_tag(run_id, "mlflow.note.content", clip_tag_value(text))
 
     def run_node_tag(self, run_id: str) -> str:
-        setup()  # 读前对齐 tracking URI（幂等；与 search_experiment_model_run_ids 同约定）
+        setup()  # 读前对齐 tracking URI（幂等；与 search_finished_runs_by_tag 同约定）
         import mlflow
 
         return mlflow.get_run(run_id).data.tags.get("mflowy.node", "")
@@ -559,39 +559,34 @@ def log_metrics(metrics: dict[str, float], *, graceful: bool = False):
     mlflow.log_metrics(metrics)
 
 
-def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
-    """批量查询实验中所有 ``tags.mflowy.node`` 归组 model（键前缀经 ``node_key`` 派生）的 FINISHED run_id。
+def search_finished_runs_by_tag(experiment_id: str, *, tag: str, prefix: str = "") -> dict[str, str]:
+    """按 tag 前缀批量取实验里的 FINISHED run：``{tag 值: run_id}``。
 
-    一次 MLflow 查询返回 {module: run_id} 字典，供 model 族 step_options 闭包消费——
-    避免 option 逐 step 触发 N 次查询。
+    领域无关的通用查询——tag 叫什么、前缀是什么、键怎么拆都是调用方的词汇，本缝不认命名空间、
+    不 import driver（分层不变量 utils ← driver 的源码级落地，钉在 tests/test_workspace.py）。
+    model 族的 ``search_experiment_model_run_ids`` 住 model 域 ``step_options``，经本缝拼装。
 
-    - 实验不存在（或已删除）时 logger.warning 提示并返回空 dict
-    - ``mflowy.node``（node_key 形）取组内名作为 module 名（如 ``model__XGB`` → ``XGB``）
-    - 仅返回 ``status='FINISHED'`` 的 run，避免拿到 FAILED/KILLED 的废 run_id
-    - 同 module 多条 FINISHED run 时取 start_time 最早的一条（order_by ASC + dict 覆盖语义）
-    - 包含 ``model.loader``（prune/resume/shap 产生的 loader run）——step_options 内部用
-      ``node.node_name == 'loader'`` 跳过，dict 中 ``loader`` entry 自然不被消费
+    - 实验不存在（或已删除）时 logger.warning 并返回空 dict
+    - 仅取 ``status='FINISHED'`` 的 run，避免拿到 FAILED/KILLED 的废 run_id
+    - 同 tag 值多条 FINISHED run 时保留 start_time **最近**的一条（order_by ASC + dict 覆盖语义——
+      旧 docstring 写的是「最早」，与实现相反；行为自始是最新的那条，#294 对齐文档并钉测试）
+    - 前缀按**字面**匹配，在 Python 侧做；SQL 只筛「带该 tag 且 FINISHED」。不走 ``LIKE '<prefix>%'``：
+      LIKE 的 ``_`` 是单字符通配，``model__%`` 的真义是「model + 任意两字符」，会把 ``modeling__x``
+      一并捞进来（下游按 ``__`` 拆键，它就被当成了模型）
 
     Args:
-        experiment_id: MLflow 实验 ID。
+        experiment_id: MLflow 实验 ID（空串 → warning + 空 dict）。
+        tag: 过滤与分组所用的 tag 键（如 ``mflowy.node``）；代码常量，非用户输入。
+        prefix: tag 值的字面前缀（``str.startswith``）；空串 = 不过滤。
 
     Returns:
-        {module_name: run_id}，例如 {"XGB": "abc123", "LGBM": "def456", "loader": "xyz"}；
-        实验不存在时返回 {}。
-
-    Example:
-        >>> run_id_map = search_experiment_model_run_ids("123")
-        >>> # run_id_map 供 model/step_options 的 prune_model_step / resume_model_step 工厂消费
+        {tag 值: run_id}，例如 {"model__XGB": "abc123", "model__loader": "xyz"}；实验不存在时 {}。
     """
     setup()
     if not experiment_id:
-        logger.warning("experiment_id 为空，跳过 model run 查询")
+        logger.warning("experiment_id 为空，跳过 run 查询")
         return {}
     import mlflow
-    from mflowy.driver.config import (  # 函数级（utils 不得模块级依赖 driver——既有接线，#291 记账）
-        node_key,
-        split_node_key,
-    )
     from mlflow.exceptions import MlflowException
 
     try:
@@ -601,10 +596,9 @@ def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
     if exp is None:
         logger.warning("实验`%s`不存在", experiment_id)
         return {}
-    model_prefix = f"{node_key('model', '')}%"  # 归组前缀经 node_key 派生——分隔符不手写
     runs = mlflow.search_runs(
         experiment_ids=[experiment_id],
-        filter_string=f"tags.mflowy.node LIKE '{model_prefix}' AND attributes.status = 'FINISHED'",
+        filter_string=f"tags.{tag} LIKE '%' AND attributes.status = 'FINISHED'",  # LIKE '%' = 带该 tag
         order_by=["start_time ASC"],
         output_format="list",
     )
@@ -612,6 +606,7 @@ def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
 
     result: dict[str, str] = {}
     for r in runs:
-        step = r.data.tags.get("mflowy.node", "")
-        result[split_node_key(step)[1]] = r.info.run_id
+        value = r.data.tags.get(tag, "")
+        if value.startswith(prefix):
+            result[value] = r.info.run_id
     return result
