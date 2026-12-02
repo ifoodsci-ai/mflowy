@@ -1,4 +1,4 @@
-.PHONY: install build build-whl test test-cov typecheck lint fmt precommit clean help e2e e2e-smoke e2e-mock bo-bench e2e-remote ui
+.PHONY: install build build-whl test test-cov typecheck lint fmt precommit clean help e2e e2e-smoke e2e-mock e2e-remote gate-thin bo-bench ui
 
 # 默认目标
 help:
@@ -20,6 +20,7 @@ help:
 	@echo "  make e2e              发布前人肉门 = e2e-smoke + e2e-mock + e2e 真跑（真 mflowy 子进程；不进 CI）"
 	@echo "  make e2e-smoke        纯 CLI 冒烟：对全部工具直调 -h/--help，只看退出码"
 	@echo "  make e2e-mock         pytest -m e2e_mock（进程内 CLI 工具 mock 验证；make test 已含）"
+	@echo "  make gate-thin        瘦装门本地靶子：导出工作树 → 裸装 → 跑 CI thin job 的同一份脚本（改到 extras.py / 重栈导入 / entry point 就跑）"
 	@echo "  make bo-bench         BO 推荐质量合成基准门（6 族×场景×臂×25 种子，G1–G5——#193/#231，人肉门）"
 	@echo "  make e2e-remote       平台开发环境链 e2e_remote：login / ensure_platform_experiment 命令 + platform_client 镜像冒烟任务（需本地 k3s dev 集群，只连开发环境）"
 	@echo "  make ui [P=]          启动 MLflow UI 查看实验记录"
@@ -114,6 +115,13 @@ e2e-smoke:
 
 e2e-mock:
 	uv run pytest -m e2e_mock
+
+# 瘦装门本地靶子（#290）：CI thin job 此前只在 CI 跑，瘦装红了本地没有靶子（#261 的起因）。
+# scripts/_thin_gate.py --local = 导出工作树（gitignore 生效——不带 .venv 与本地产物）到临时目录 → 裸装
+# uv sync --all-groups（零 [local] 重栈）→ 在裸装环境里跑四段（规则与断言单源住脚本，CI 调同一份）。
+# 不进 make test（需要独立的裸装环境）。改到 extras.py / 重栈导入 / entry point 就跑一次。
+gate-thin:
+	uv run python scripts/_thin_gate.py --local
 
 e2e: e2e-smoke e2e-mock
 	uv run --extra local pytest -m e2e

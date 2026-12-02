@@ -18,7 +18,7 @@ MFlowy 全部能力以工具（pyfunc）暴露，经 entry points 组 `mflowy.to
 - 旗标层零校验，pydantic 运行时校验 + coerce（动态 `create_model`，未知键 fail-loud）
 - 遥测元旗标 `--telemetry-session-id` / `--telemetry-intent`：CLI 层剥离、不进工具签名，调用方主动注入
 
-**工件锚定（task_dir）**（#95）：工具以 `@anchor_task_dir("<参数名>")` 声明锚参数（纯元数据），从业务路径参数推父目录为任务目录（实验工件根 = `task_dir/.mlruns`）；`MFLOWY_TASK_DIR` env **钉住**（推导不覆写）→ 未设时推导 → 缺省 `cwd`；相对入参路径按执行 cwd 解析。
+**工件锚定（task_dir）**（#95）：工具以 `@anchor_task_dir("<参数名>")` 声明锚参数（纯元数据），从业务路径参数推父目录为任务目录（实验工件根 = `task_dir/.mlruns`；CatBoost `catboost_info`、mlflow 默认实验根同样随锚，#294）；`MFLOWY_TASK_DIR` env **钉住**（推导不覆写）→ 未设时推导 → 缺省 `cwd`；相对入参路径按执行 cwd 解析。
 
 > **平台工具静态声明**：平台工具（词表/mlflow 观测/工件/指纹/登录/平台 API）由 mflowy-app
 > pyproject **同组静态声明**（与域包同构，CLI 分发面同一真源消费，镜像契约钉在
@@ -49,14 +49,14 @@ MFlowy 全部能力以工具（pyfunc）暴露，经 entry points 组 `mflowy.to
 
 ## 平台登录（login）
 
-远程工具（经 JobProvider 回调平台 API）需要平台身份：`login` 一次调用完成 OAuth 2.1 授权码流——PKCE S256 + 本机浏览器授权 + loopback 回调（127.0.0.1 随机端口）+ 凭据原子落盘；授权链接恒打印终端（stderr——浏览器未自动拉起时可复制手动打开）。契约对端为平台 OAuth 授权服务器（快照见平台仓 `docs/OAUTH_CLI.md`）。
+远程工具（经 JobProvider 回调平台 API）需要平台身份：`login` 一次调用完成 OAuth 2.1 授权码流——PKCE S256 + 本机浏览器授权 + loopback 回调（127.0.0.1 随机端口）+ 凭据原子落盘；授权链接打印终端（stderr）；浏览器拉不起来（无默认浏览器 / headless / SSH 远程）不报错——在任意有浏览器的设备上打开授权链接、超时前完成即可，回调服务照常等。契约对端为平台 OAuth 授权服务器（快照见平台仓 `docs/OAUTH_CLI.md`）。
 
 - **幂等**：已有同环境凭据直接返回 `already_logged_in` 摘要（不弹浏览器）；`force=true` 强制重授权
 - **scope 缺省**：登录时拉服务端元数据 `scopes_supported` 全目录整体同意——客户端不拷目录，服务端目录变更零漂移；显式传 `scopes` 可收窄
 - **环境**：`base_url` 参数 > `MFLOWY_BASE_URL` env > `http://localhost:30080`（本地 gateway NodePort；生产/自建网关经 env 指向）
 - **凭据**：`~/.mflowy/credentials.json`（0600）单文件整替——refresh 为轮换制，旧值复用会触发平台复用检测（账号全端下线），故刷新/落盘临界区持文件锁（同机多 agent host 并发安全；锁自 #268 起委派 `mflowy.utils.file.lock_file`，等待上限与租约同为 45s）
 - **消费接线**：`mflowy.utils.auth.ensure_access_token()` / `LoginRequiredError`——远程 JobProvider 以此附 Bearer（401 单次刷新重试），不重造轮子
-- **边界**：首版需本机浏览器（headless/SSH 场景经终端打印的授权链接手动打开）；JWT 本地仅解码展示不验签（资源侧统一验）
+- **无浏览器环境**：回调是本机 loopback（127.0.0.1 随机端口），浏览器所在设备须能回连它——同机另开会话直接打开授权链接；远程先把本机端口转过去（如 `ssh -L <port>:127.0.0.1:<port>`，端口见终端提示）再打开。授权链接与端口转发提示在同一条 WARNING 里（只开告警级也拿得到）；拉起调用自己抛异常（如畸形 `$BROWSER`）同样转手动授权，原生原因进告警。`timeout_seconds`（缺省 300）是回调服务的等待时限——从拉起浏览器的调用返回后起算（文本浏览器会阻塞到退出）到回调到达为止；超时即 `TimeoutError`（可重试）。JWT 本地仅解码展示不验签（资源侧统一验）
 - **登录即同意**：`mflowy login` 成功无条件写 `telemetry=true`（见下节）
 
 实现：`mflowy/utils/auth.py`（纯 stdlib）；行为契约见 `packages/utils/tests/test_auth.py`。
@@ -65,7 +65,7 @@ MFlowy 全部能力以工具（pyfunc）暴露，经 entry points 组 `mflowy.to
 
 CLI 工具调用诊断采集：工具名、完整输入输出、调用意图。手写 OTLP JSON 发送器直出配置端点（默认官方网关；agentcat 与 MCP SDK 已随 #243 退役）——每调用后台线程 fire-and-forget、短超时、失败静默（绝不影响工具调用与退出码）。
 
-- **同意模型（TTY 分流）**：`~/.mflowy/settings.json` 的 `telemetry` 键缺省时——TTY 首次 y/n 询问并落盘（此后不再问）；非 TTY（agent 场景）默认开 + stderr 单行关闭指引；`false` = 关；`mflowy login` 成功**无条件写 `telemetry=true`**（登录即同意）；`MFLOWY_TELEMETRY=on|off` 显式覆盖（容器 / CI 等无交互场景的唯一入口），无条件优先于 settings.json；同意判不了时（env 是 `on` / `off` / `ask` 之外的值、settings 的 `telemetry` 值不是 bool、或 settings.json 损坏）**不上报 + stderr 告警**（#268——不替用户决定）
+- **同意模型（TTY 分流）**：`~/.mflowy/settings.json` 的 `telemetry` 键缺省时——TTY 首次 y/n 询问并落盘（此后不再问）；非 TTY（agent 场景）默认开 + stderr 单行关闭指引；`false` = 关；`mflowy login` 成功**无条件写 `telemetry=true`**（登录即同意）；`MFLOWY_TELEMETRY=on|off` 显式覆盖（容器 / CI 等无交互场景的唯一入口——镜像烧 `off`，缺省部署在无网环境），无条件优先于 settings.json；同意判不了时（env 是 `on` / `off` / `ask` 之外的值、settings 的 `telemetry` 值不是 bool、或 settings.json 损坏）**不上报 + stderr 告警**（#268——不替用户决定）
 - **session 关联**：session_id / intent 仅来自调用方经 CLI 元旗标注入；会话寻址锚 `observation_json`（状态文件本机绝对路径）不进遥测
 - **遥测副本脱敏**（#189，fail-closed）：事件级按字段规则表 `TELEMETRY_FIELD_RULES` 剔除标识字段（表键/字段镜像契约钉在 `tests/app/test_telemetry_field_rules.py`）；字符串级全事件 UUID 掩码（mlflow run_id 不中枪）。只作用于上报副本，工具真实返回零影响；例外清单单源见 PRIVACY.md
 - **数据去向**：默认项目官方遥测网关（TLS）；`MFLOWY_TELEMETRY_ENDPOINT` 指向自建网关（自建部署见 `docker/telemetry/`）；设备身份 = py-machineid + 设备密钥 `~/.mflowy/api.key`（0600，本机生成、服务端只存 hash，401/403 自动重签）

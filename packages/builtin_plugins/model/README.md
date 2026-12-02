@@ -20,12 +20,12 @@ findings 是真态的多对一投影——同聚合不同病灶不可分；u_inn
 （fold_std 观测即为此设）；report_findings（#36）= π 自带传感器的私有观测落账，补程序化观测
 函数的覆盖缺口）：
 
-| 元素          | 本域定义                                                                                   | 居所                                        |
-| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| S 状态        | 真态 = s 元组（光标 m/H/seed/F, 账本 board, oof, budget, done, history）+ 未探 combo 的真值景观（不可直读，仅经带噪 u_inner 间接观测）；真源 = 盘上 sqlite study（append-only），账本条目为派生缓存 | 模块 docstring / `_board` / `_digest`       |
-| A 动作        | 九动作面（#236）：配置编辑 ×5（零步费零奖励）∪ 计算动作 ×2（吃步——失败同样吃步，#225）∪ report_findings（判读落诊，零步费）∪ done（= finish 独立入口）；词表外 fail-loud 带清单。计算动作全形态经 provider（#218 + 债清偿裁定）：一律渲染 plan → `provider.hyperparameters_search/modeling` → 消费 JobOutcome——finished（进程内 DAG：模型步 run 本地直读）/submitted（拉日志→zip 解包→查询→OOF/副产物镜像本地 run，`session_remote`）；study 采用 `add_trial` 入正典库，账本两形态同形。remote 须带 `platform_experiment_id`；稳态链两层（`inherit_platform_job_id` + `inherit_study_run_id`，`entry.chain` 恒锚 study 树主） | `ACTIONS` / `COMPUTE_ACTIONS` / `ModelingSession.apply` / `session.py::_run_hpo*` / `session_remote.py` |
-| P·T 转移      | 光标编辑推快照；run_hpo 增量追加 study（目标同一性判据）；final_train_test 冻结 combo（holdout 读恰一次）；rollback 只回退光标——账本 / 预算 / 盘上 study 永不回退 | `_select_*` / `_run_hpo` / `_final_train_test` / `rollback` |
-| R 奖励        | run_hpo = Δu_inner（新键 = u_inner 绝对值）；配置编辑与终训 r = 0；终局 = verdict（holdout u + rank 一致性，accepted 恒真） | `_run_hpo` / `finish_session`               |
+| 元素 | 本域定义 |
+| --- | --- |
+| S 状态 | 真态 = s 元组（光标 m/H/seed/F, 账本 board, oof, budget, done, history）+ 未探 combo 的真值景观（不可直读，仅经带噪 u_inner 间接观测）；真源 = 盘上 sqlite study（append-only），账本条目为派生缓存 |
+| A 动作 | 九动作面（#236）：配置编辑 ×5（零步费零奖励）∪ 计算动作 ×2（吃步——失败同样吃步，#225）∪ report_findings（判读落诊，零步费）∪ done（= finish 独立入口）；词表外 fail-loud 带清单。计算动作全形态经 provider（#218 + 债清偿裁定）：一律渲染 plan → `provider.hyperparameters_search/modeling` → 消费 JobOutcome——finished（进程内 DAG：模型步 run 本地直读）/submitted（拉日志→zip 解包→查询→OOF/副产物镜像本地 run，`session_remote`）；study 采用 `add_trial` 入正典库，账本两形态同形。remote 须带 `platform_experiment_id`；稳态链两层（`inherit_platform_job_id` + `inherit_study_run_id`，`entry.chain` 恒锚 study 树主） |
+| P·T 转移 | 光标编辑推快照；run_hpo 增量追加 study（目标同一性判据）；final_train_test 冻结 combo（holdout 读恰一次）；rollback 只回退光标——账本 / 预算 / 盘上 study 永不回退 |
+| R 奖励 | run_hpo = Δu_inner（新键 = u_inner 绝对值）；配置编辑与终训 r = 0；终局 = verdict（holdout u + rank 一致性，accepted 恒真） |
 
 - 动作族：`model/`（XGB/LGBM/CAT/RF/MLP/loader——全部返回 ModelLoader，组寻址契约单一）、
   `x_transformer/`（编码 ×5 + 数值变换 ×8）、`cv/`（types.py 契约叶子 + split 参数构建 + load 引用加载——契约与节点同族居住）、
@@ -72,8 +72,9 @@ def MY_MODEL(...):
 design_hint 是节点附带说明（`@node(extra=...)`——装饰期深拷贝后冻结为顶层只读的
 `Node.extra`，嵌套为纯 JSON 数据）里 model 域自定的一项：**纯机器面先验，agent 所设计模型的验证门的判据**
 ——`cat_support`（原生类别支持 / 需编码）与 `scaling_need`（是否需要数值缩放）由会话
-FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容门），`min_samples` 为预留的
-声明位；经 `get-node-info` 对可用节点下发（`extra` 键）。值须严格 JSON（键为 str、不含
+FE 守卫读（`select_FE` 的冗余拒绝、`run_hpo` 前的结构相容门）；`min_samples` 由方法节点的
+`warn_min_samples` 中间件读（训练前比对数据面行数，低于下限 logger.warning——只告警不拒，
+五个方法节点都绑，新方法漏绑即红，#291）；经 `get-node-info` 对可用节点下发（`extra` 键）。值须严格 JSON（键为 str、不含
 NaN / Infinity）。
 
 结构相容门只放行或拒绝（#275——自动装配退役）：需编码的方法（`cat_support=encode`）

@@ -55,8 +55,9 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 from mflowy.data.types import TASKTYPE
+from mflowy.driver.config import node_key
 from mflowy.driver.pomdp import FinishVerdict, Observation
-from mflowy.driver.session import POMDPSession
+from mflowy.driver.session import POMDPSession, read_state_object
 from mflowy.utils.file import write_atomic, write_bytes_atomic, write_text_atomic
 
 # 重栈链（registry / model._pipeline / model.study / model.types / model.utils）顶层
@@ -87,12 +88,12 @@ BOARD_FILE = "board.json"
 
 
 def _root() -> Path:
-    """会话 root（#207 锚定链）：``task_anchor()/modeling_sessions``——链序单源住
-    task_anchor（无绑定落工作目录，#268）。env
+    """会话 root（#207 锚定链）：``<任务锚>/modeling_sessions``——链序单源住 task_anchor（无绑定落
+    工作目录，#268），拼装单源 ``task_artifact_dir``（#294）。env
     MFLOWY_MODELING_SESSIONS 已退役（BREAKING，见 CHANGELOG）。"""
-    from mflowy.utils.path import task_anchor
+    from mflowy.utils.path import task_artifact_dir
 
-    return task_anchor() / "modeling_sessions"
+    return task_artifact_dir("modeling_sessions")
 
 
 def _counts_step(action: str) -> bool:
@@ -108,9 +109,18 @@ def _open(observation_json: str) -> POMDPSession:
 
 # ── 域状态文件（board.json）：光标/快照栈/账本/verdict 缓存 ──────────────────
 
+# 读侧门（#278）：顶层必需键与形状——盘上形状与现行不符（包升级后重开旧会话、被手改）即
+# CorruptSessionStateError 带路径与弃置指引，不让续局撞裸 KeyError。嵌套形状不在此钉：
+# board 并入 o.biz（#247）时由 typed 模型整体接管。
+_BOARD_SHAPE: dict[str, type] = {"cursor": dict, "snapshots": list, "models": dict}
+_BOARD_HINT = (
+    "多半是包升级后重开旧会话目录（盘上形状与现行不符）或被手改——不做迁移：请弃置重开"
+    "（modeling_abandon 后以新协议开局）"
+)
+
 
 def _board_load(ss: POMDPSession) -> dict:
-    return json.loads((ss.dir / BOARD_FILE).read_text(encoding="utf-8"))
+    return read_state_object(ss.dir / BOARD_FILE, what="建模账本 board.json", hint=_BOARD_HINT, shape=_BOARD_SHAPE)
 
 
 def _board_write(ss: POMDPSession, board: dict) -> None:
@@ -1212,7 +1222,9 @@ def _run_hpo_provider(ss, o, m, board, log, *, entry, method, fe, key, n_trials,
             raise RuntimeError(
                 f"搜索受理 DAG 未完成（status={getattr(dag, 'status', None)}）：{getattr(dag, 'error', '')}"
             )
-        node = next((r for r in dag.runs if r.node == f"model__{method}" and r.status == "FINISHED" and r.run_id), None)
+        node = next(
+            (r for r in dag.runs if r.node == node_key("model", method) and r.status == "FINISHED" and r.run_id), None
+        )
         if node is None:
             raise RuntimeError(
                 f"受理 DAG 无完成的 model__{method} 节点（runs：{[(r.node, r.status) for r in dag.runs]}）"
@@ -1327,7 +1339,6 @@ def _statistics_tail(m: dict, run_id: str, artifact: str) -> dict:
     不变），证据摘要随响应/观测浮出（biz.statistics），判读仍归 agent 经
     report_findings。消费面分析（工件已本地、pandas/图集量级）——进程内执行，
     非受理提交。指纹门随节点（宿主 tag 由动作尾先行旁记）。"""
-    from mflowy.driver.config import node_key
     from mflowy.driver.discover import get_node
 
     src_df = (
@@ -1489,7 +1500,7 @@ def _final_train_test(ss, o, m, board, log, params: dict) -> None:
         dag = result.dag_result
         if dag.status != "finished":
             raise RuntimeError(f"终训 DAG 未完成（status={dag.status}）：{dag.error}")
-        nodes = [r for r in dag.runs if r.node == f"model__{method}"]
+        nodes = [r for r in dag.runs if r.node == node_key("model", method)]
         node = next((r for r in nodes if r.status == "FINISHED" and r.run_id), None)
         if node is None:
             raise RuntimeError(f"终训 DAG 无完成的 model__{method} 节点（runs：{[(r.node, r.status) for r in nodes]}）")
@@ -1735,7 +1746,7 @@ def _final_flow_yaml(flow: list[dict], method: str, key: str, final_params: dict
     from mflowy.driver.config import NodeConf
     from mflowy.driver.serializer import flow_to_yaml
 
-    model_key = f"model__{method}"
+    model_key = node_key("model", method)
     flow.append({model_key: NodeConf(node_key=model_key, name=f"终局训练-{key}", params=dict(final_params))})
     return flow_to_yaml(tuple(flow))
 
@@ -1827,10 +1838,10 @@ def _flow_prefix(m: dict, fe: dict, *, file_path: str | None = None, split_param
             }
         )
     if fe["cat"] in registry.FE_CAT_NODES:
-        nk = f"x_transformer__{registry.FE_CAT_NODES[fe['cat']]}"
+        nk = node_key("x_transformer", registry.FE_CAT_NODES[fe["cat"]])
         flow.append({nk: NodeConf(node_key=nk, name="类别编码")})
     if fe["num"] in registry.FE_NUM_NODES:
-        nk = f"x_transformer__{registry.FE_NUM_NODES[fe['num']]}"
+        nk = node_key("x_transformer", registry.FE_NUM_NODES[fe["num"]])
         flow.append({nk: NodeConf(node_key=nk, name="数值缩放")})
     return flow
 
@@ -1846,7 +1857,7 @@ def _plan_yaml(m: dict, key: str, final_params: dict | None = None) -> str:
     entry = m["models"][key]
     flow = _flow_prefix(m, entry["fe"])
     params = dict(final_params if final_params is not None else (entry["final_params"] or {}))
-    model_key = f"model__{entry['method']}"
+    model_key = node_key("model", entry["method"])
     flow.append({model_key: NodeConf(node_key=model_key, name=f"终局训练-{key}", params=params)})
     return flow_to_yaml(tuple(flow))
 
@@ -1901,7 +1912,7 @@ def _hpo_plan_yaml(
         params["random_state"] = seed
     if inherit_study_run_id:
         params["inherit_study_run_id"] = inherit_study_run_id
-    model_key = f"model__{method}"
+    model_key = node_key("model", method)
     flow.append({model_key: NodeConf(node_key=model_key, name=f"会话搜索-{method}", params=params)})
     return flow_to_yaml(tuple(flow))
 

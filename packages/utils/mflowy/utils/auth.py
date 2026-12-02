@@ -6,8 +6,8 @@ loopback 单通道；token 端点走 **JSON 体**（非 RFC 6749 form）；refre
 ``write_text_atomic``），且刷新/落盘临界区持文件锁（同机多 agent host 并发是
 现实场景）。
 
-消费方：app 层 ``login`` 平台工具（CLI 分发，显式授权触发）与未来远程 JobProvider
-（``ensure_access_token`` / ``LoginRequiredError`` 接线点）。零第三方依赖。
+消费方：app 层 ``login`` 平台工具（CLI 分发，显式授权触发）与远程平台 client
+（``job_provider/platform_client.py`` 经 ``ensure_access_token`` / ``LoginRequiredError`` 附 Bearer）。零第三方依赖。
 
 测试缝（预商定）：``_http_json``（HTTP transport 单点）、``credentials_path``
 （凭据根目录，telemetry ``api_key_path`` 同款）、``_load``（force 钮的等锁轮换
@@ -312,9 +312,13 @@ def login(
     不弹浏览器；``force=True`` 强制重走授权。返回 ``logged_in``/``already_logged_in``
     身份摘要（user_id/scopes/过期时间/设备名/凭据路径）。
 
+    拉不起浏览器（headless / SSH）不报错：授权链接打到终端，回调服务继续等到超时——在
+    任意有浏览器的设备上打开链接、``timeout_seconds`` 内完成即可。回调地址是本机回环端口，
+    浏览器所在设备须能回连它：同机直接打开；远程先把本机端口转过去（如
+    ``ssh -L <port>:127.0.0.1:<port>``）再打开。
+
     失败面（fail-loud）：``LoginDenied``（consent 拒绝）/ ``StateMismatch``（回调
-    串台）/ ``TimeoutError``（浏览器流程超时）/ ``OAuthHttpError``（端点非 2xx）/
-    ``RuntimeError``（无法拉起浏览器——附手动 URL，首版需本机浏览器）。
+    串台）/ ``TimeoutError``（等待授权超时——含手动授权窗口）/ ``OAuthHttpError``（端点非 2xx）。
     """
     base = resolve_base_url(base_url)
     try:
@@ -353,13 +357,29 @@ def login(
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
-        # 终端打印授权链接（#243 CLI login）：浏览器拉起与否都留痕——headless/远程
-        # 场景可复制手动打开（stderr 通道：stdout 是业务数据）
-        logger.info("授权链接（未自动打开浏览器时手动访问）：%s", authorize_url)
-        if not webbrowser.open(authorize_url):
-            raise RuntimeError(
-                f"无法拉起本机浏览器。请在同一台机器手动打开：\n  {authorize_url}\n"
-                "（首版登录需本机浏览器；headless/SSH 场景暂不支持，后续提供 PAT 通道）"
+        # 终端打印授权链接（#243 CLI login，stderr 通道：stdout 是业务数据）。拉起来了 → INFO 留痕；
+        # 拉不起来（headless / SSH / webbrowser 自己抛异常）不报错——链接与指引打进 WARNING，回调服务照常等：
+        # 在任意有浏览器的设备上打开链接、超时前完成即可；回调地址是本机回环端口，浏览器所在设备须能回连它
+        # （同机直接开；远程先把本机端口转过去）。等待时限从拉起调用返回后起算（文本浏览器会阻塞到退出）
+        failure: str | None = None
+        try:
+            opened = webbrowser.open(authorize_url)
+        except Exception as e:  # 失败面不止返回 False（如畸形 $BROWSER 在切词处抛）——一律转手动授权
+            opened, failure = False, f"{type(e).__name__}: {e}"
+        if opened:
+            logger.info("授权链接：%s", authorize_url)
+        else:
+            logger.warning(
+                "本机拉不起浏览器%s——改为手动授权：请在有浏览器的设备上打开下面的授权链接（%ss 内完成）。\n"
+                "  %s\n"
+                "回调地址是本机回环 %s，浏览器所在设备须能回连它：同机直接打开；远程先把本机端口转过去"
+                "（如 ssh -L %d:127.0.0.1:%d）再打开",
+                f"（{failure}）" if failure else "",
+                timeout_seconds,
+                authorize_url,
+                redirect_uri,
+                port,
+                port,
             )
         if not done.wait(timeout_seconds):
             raise TimeoutError(f"等待浏览器完成授权超时（{timeout_seconds}s）：请重试 login；已记住的同意会直接通过")

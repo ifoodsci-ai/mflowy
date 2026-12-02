@@ -50,10 +50,12 @@ USER nobody
 # HOME 必须可写（镜像契约，#161 研究回填）：nobody 缺省 HOME 不可写，而 mlflow
 # 与 matplotlib 会在 $HOME 下自写配置、mflowy 自己的用户态目录 ~/.mflowy（凭据、
 # settings.json）也落在这里——指向 /tmp（per-pod 临时，不占 workspace 配额、不进 zip）。
-# 远程任务面（平台 Job 容器入口）：三挂载烧 ENV——task_dir 即 workspace
-# （emptyDir scratch），mlflow 走库内 sqlite（mlflow.db 与 .mlruns/ 同根，
-# zip 往返契约可推导）。本地/直接 import 部署不受影响：ENV 缺省值语义不变，显式
-# 覆盖（run -e）优先。workspace 为 emptyDir 0777，nobody 可写（k3s 实测）。
+# 远程任务面（平台 Job 容器入口）：烧 ENV 把锚与库都钉在 workspace——task_dir 即
+# workspace（emptyDir scratch），mlflow 走库内 sqlite（mlflow.db 与 .mlruns/ 同根，
+# zip 往返契约可推导）；镜像内所有产物都落 task_dir、进得了 outputs zip。遥测烧 off：
+# 镜像缺省部署在无网环境，否则每次工具调用都向网关发起注定失败的注册。本地/直接
+# import 部署不受影响：ENV 缺省值语义不变，显式覆盖（run -e）优先。workspace 为
+# emptyDir 0777，nobody 可写（k3s 实测）。
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     MPLBACKEND=Agg \
@@ -61,5 +63,6 @@ ENV PATH="/app/.venv/bin:$PATH" \
     XDG_CACHE_HOME=/tmp \
     HOME=/tmp \
     MFLOWY_TASK_DIR=/user-data/workspace \
-    MLFLOW_TRACKING_URI=sqlite:////user-data/workspace/mlflow.db
+    MLFLOW_TRACKING_URI=sqlite:////user-data/workspace/mlflow.db \
+    MFLOWY_TELEMETRY=off
 CMD ["mflowy"]

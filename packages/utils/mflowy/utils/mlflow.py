@@ -8,12 +8,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
 
-from .path import task_anchor, task_dir
+from .path import task_artifact_dir, task_dir
 
 # mlflow 延迟导入（deliberate design）：tracking 是实现细节，仅真实 tracking 调用点拉起
 # ——裸 CLI（list-nodes）与测试态（FakeTracking 绑定）不付 ~1.5s 的 mlflow import 成本。
 
 logger = logging.getLogger(__name__)
+
+# mlflow 建 store 时 artifact_uri 未显式给定所取的缺省根环境变量（mlflow 私有名——契约钉
+# tests/test_repo_root_isolation.py 真调验证，升级若改名即红）：不设则默认实验落 cwd 相对的 ``./mlruns``
+DEFAULT_ARTIFACT_ROOT_ENV = "_MLFLOW_SERVER_ARTIFACT_ROOT"
 
 # 当前 workflow 的 experiment_id — ContextVar 随线程/请求隔离。
 # mlflow fluent 的 _active_experiment_id 是进程级全局，CLI 多进程/并发分发
@@ -154,7 +158,7 @@ class MlflowTracking:
         mlflow.MlflowClient().set_tag(run_id, "mlflow.note.content", clip_tag_value(text))
 
     def run_node_tag(self, run_id: str) -> str:
-        setup()  # 读前对齐 tracking URI（幂等；与 search_experiment_model_run_ids 同约定）
+        setup()  # 读前对齐 tracking URI（幂等；与 search_finished_runs_by_tag 同约定）
         import mlflow
 
         return mlflow.get_run(run_id).data.tags.get("mflowy.node", "")
@@ -287,7 +291,11 @@ def default_tracking_uri() -> str:
     位置让全机所有工作目录共用一个库。纯函数，不建目录也不建库。要读别的
     工作目录的库，用查询工具的 ``tracking_uri`` 参数或 ``MLFLOW_TRACKING_URI``。
     """
-    return f"sqlite:///{task_anchor() / 'mlflow.db'}"
+    return f"sqlite:///{task_artifact_dir('mlflow.db')}"
+
+
+_default_root_env_written: str | None = None  # mflowy 自己写进 DEFAULT_ARTIFACT_ROOT_ENV 的值（None = 没写过）
+_default_tracking_uri_written: str | None = None  # mflowy 经默认库路径设给 mlflow 的 tracking URI（None = 没设过）
 
 
 def setup():
@@ -296,11 +304,45 @@ def setup():
     空串按未设置处理（同 ``MFLOWY_TASK_DIR``）：``os.getenv(name, default)`` 的默认值只在变量
     未设置时生效，空串会原样交给 mlflow——它把没有 scheme 的 URI 认成 filestore 后端，首次
     用库就抛 maintenance mode 异常，报错里看不出真正的原因（#268）。
+
+    **库的地址归 env，工件的落点归任务锚**——两件进程全局态分别解析（裁定 2026-12-02：env 优先不变）：
+
+    - 追踪库：env 有值且不是自己上次写的 → 调用方显式设的库（镜像烧的
+      ``sqlite:////user-data/workspace/mlflow.db``、查询工具指向的别处），照用；否则按当前任务锚取默认库
+      ``sqlite:///<任务锚>/mlflow.db``
+    - 默认实验的工件根（#294 全局收敛，与 ``mlflow.db`` 同根）：恒收到 ``<任务锚>/.mlruns``，与库在哪无关。
+      mlflow 建 store 时 artifact_uri 未显式给定就取 ``DEFAULT_ARTIFACT_ROOT_ENV``，缺省 cwd 相对的
+      ``./mlruns``（容器里 cwd=/app，对 nobody 不可写）——不经 ensure_experiment 的裸 fluent run 会落进去
+
+    mflowy 只管自己写的那一份：mlflow 会把 ``set_tracking_uri`` 的值回写进 ``MLFLOW_TRACKING_URI``（3.15
+    实测），所以「env 里有值」不等于调用方显式设了库——仍是自己上次写的（锚可能已换）→ 按当前任务锚重算；
+    外部设的值尊重（外部值恰好等于自己上次写的那个串时无从区分——按自己写的处理，库串相同）。注意
+    ``DEFAULT_ARTIFACT_ROOT_ENV`` 只影响**新建**默认实验时的落点：已有 ``mlflow.db`` 的默认实验位置在建库时
+    就定了。
+
+    调用约定：须串行调用（CLI 单工身体下成立）——两个模块级记账与 mlflow 的全局都无锁，一进程多锚并发的
+    宿主不受支持。
     """
     import mlflow
 
-    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI") or default_tracking_uri()
-    mlflow.set_tracking_uri(tracking_uri)
+    global _default_tracking_uri_written
+    given = os.environ.get("MLFLOW_TRACKING_URI")
+    if given and given != _default_tracking_uri_written:
+        mlflow.set_tracking_uri(given)  # 调用方显式设的库：库地址归它，默认库的记账作废
+        _default_tracking_uri_written = None
+    else:
+        uri = default_tracking_uri()
+        mlflow.set_tracking_uri(uri)
+        _default_tracking_uri_written = uri
+    root = task_artifact_dir(".mlruns").as_uri()
+    if os.environ.get(DEFAULT_ARTIFACT_ROOT_ENV) in (None, _default_root_env_written):
+        _write_default_root_env(root)  # 工件落点归锚——库走 env 时同样随锚
+
+
+def _write_default_root_env(value: str) -> None:
+    global _default_root_env_written
+    os.environ[DEFAULT_ARTIFACT_ROOT_ENV] = value
+    _default_root_env_written = value
 
 
 def _window_or_skip(subject, *, what: str, graceful: bool):
@@ -489,8 +531,12 @@ def log_figure(fig, filename: str, dpi: int = 300, *, graceful: bool = False):
 
 
 def get_artifact_uri() -> str:
-    """实验 artifact 根路径（MlflowTracking.ensure_experiment 建实验时用）。"""
-    return (task_dir() / ".mlruns").as_uri()
+    """实验 artifact 根路径（MlflowTracking.ensure_experiment 建实验时用）：``<task_dir>/.mlruns``。
+
+    任务目录须已绑定——未绑定即 ``task_dir()`` raise（「请使用绝对路径」；诚实失败优于猜测锚点，见
+    job_provider/local.py 的 ``_anchor_task_dir``），不兜底工作目录；路径拼装经单源 ``task_artifact_dir``。"""
+    task_dir()  # 未绑定即 raise：实验工件根不猜锚
+    return task_artifact_dir(".mlruns").as_uri()
 
 
 def set_tags(tags: dict):
@@ -513,33 +559,32 @@ def log_metrics(metrics: dict[str, float], *, graceful: bool = False):
     mlflow.log_metrics(metrics)
 
 
-def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
-    """批量查询实验中所有 ``tags.mflowy.node LIKE 'model__%'`` 的 FINISHED run_id（node_key 形）。
+def search_finished_runs_by_tag(experiment_id: str, *, tag: str, prefix: str = "") -> dict[str, str]:
+    """按 tag 前缀批量取实验里的 FINISHED run：``{tag 值: run_id}``。
 
-    一次 MLflow 查询返回 {module: run_id} 字典，供 model 族 step_options 闭包消费——
-    避免 option 逐 step 触发 N 次查询。
+    领域无关的通用查询——tag 叫什么、前缀是什么、键怎么拆都是调用方的词汇，本缝不认命名空间、
+    不 import driver（分层不变量 utils ← driver 的源码级落地，钉在 tests/test_workspace.py）。
+    model 族的 ``search_experiment_model_run_ids`` 住 model 域 ``step_options``，经本缝拼装。
 
-    - 实验不存在（或已删除）时 logger.warning 提示并返回空 dict
-    - ``mflowy.node``（node_key 形）取组内名作为 module 名（如 ``model__XGB`` → ``XGB``）
-    - 仅返回 ``status='FINISHED'`` 的 run，避免拿到 FAILED/KILLED 的废 run_id
-    - 同 module 多条 FINISHED run 时取 start_time 最早的一条（order_by ASC + dict 覆盖语义）
-    - 包含 ``model.loader``（prune/resume/shap 产生的 loader run）——step_options 内部用
-      ``node.node_name == 'loader'`` 跳过，dict 中 ``loader`` entry 自然不被消费
+    - 实验不存在（或已删除）时 logger.warning 并返回空 dict
+    - 仅取 ``status='FINISHED'`` 的 run，避免拿到 FAILED/KILLED 的废 run_id
+    - 同 tag 值多条 FINISHED run 时保留 start_time **最近**的一条（order_by ASC + dict 覆盖语义——
+      旧 docstring 写的是「最早」，与实现相反；行为自始是最新的那条，#294 对齐文档并钉测试）
+    - 前缀按**字面**匹配，在 Python 侧做；SQL 只筛「带该 tag 且 FINISHED」。不走 ``LIKE '<prefix>%'``：
+      LIKE 的 ``_`` 是单字符通配，``model__%`` 的真义是「model + 任意两字符」，会把 ``modeling__x``
+      一并捞进来（下游按 ``__`` 拆键，它就被当成了模型）
 
     Args:
-        experiment_id: MLflow 实验 ID。
+        experiment_id: MLflow 实验 ID（空串 → warning + 空 dict）。
+        tag: 过滤与分组所用的 tag 键（如 ``mflowy.node``）；代码常量，非用户输入。
+        prefix: tag 值的字面前缀（``str.startswith``）；空串 = 不过滤。
 
     Returns:
-        {module_name: run_id}，例如 {"XGB": "abc123", "LGBM": "def456", "loader": "xyz"}；
-        实验不存在时返回 {}。
-
-    Example:
-        >>> run_id_map = search_experiment_model_run_ids("123")
-        >>> # run_id_map 供 model/step_options 的 prune_model_step / resume_model_step 工厂消费
+        {tag 值: run_id}，例如 {"model__XGB": "abc123", "model__loader": "xyz"}；实验不存在时 {}。
     """
     setup()
     if not experiment_id:
-        logger.warning("experiment_id 为空，跳过 model run 查询")
+        logger.warning("experiment_id 为空，跳过 run 查询")
         return {}
     import mlflow
     from mlflow.exceptions import MlflowException
@@ -553,15 +598,15 @@ def search_experiment_model_run_ids(experiment_id: str) -> dict[str, str]:
         return {}
     runs = mlflow.search_runs(
         experiment_ids=[experiment_id],
-        filter_string="tags.mflowy.node LIKE 'model__%' AND attributes.status = 'FINISHED'",
+        filter_string=f"tags.{tag} LIKE '%' AND attributes.status = 'FINISHED'",  # LIKE '%' = 带该 tag
         order_by=["start_time ASC"],
         output_format="list",
     )
     assert isinstance(runs, list)
-    from mflowy.driver.config import split_node_key
 
     result: dict[str, str] = {}
     for r in runs:
-        step = r.data.tags.get("mflowy.node", "")
-        result[split_node_key(step)[1]] = r.info.run_id
+        value = r.data.tags.get(tag, "")
+        if value.startswith(prefix):
+            result[value] = r.info.run_id
     return result

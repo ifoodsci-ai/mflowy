@@ -1,4 +1,4 @@
-"""task_dir 并发隔离测试 — MCP task group 并发分发场景下互不污染。"""
+"""task_dir 并发隔离测试 — 入口（CLI runner / 直接 import 宿主）并发分发场景下互不污染。"""
 
 import asyncio
 from pathlib import Path
@@ -74,3 +74,35 @@ def test_task_anchor_unbound_falls_back_to_workspace(tmp_path, monkeypatch):
         assert task_anchor() == tmp_path.resolve()
     finally:
         _TaskDir.reset(token)
+
+
+def test_task_artifact_dir_joins_anchor_with_name(tmp_path, monkeypatch):
+    """任务工件目录单源（#294 全局收敛）：``<任务锚>/<name>``——未绑定落工作目录，绑定后跟 task_dir。
+
+    锚下的一切工件目录（会话根 / 默认追踪库 / 实验工件根 / CatBoost、lightning 日志）只经此派生。"""
+    from mflowy.utils.path import _TaskDir, reset_task_dir, task_artifact_dir
+
+    token = _TaskDir.set(None)
+    try:
+        monkeypatch.chdir(tmp_path)
+        assert task_artifact_dir("mlflow.db") == tmp_path.resolve() / "mlflow.db"
+    finally:
+        _TaskDir.reset(token)
+    token = set_task_dir(tmp_path / "data" / "anchor.csv")
+    try:
+        assert task_artifact_dir("catboost_info") == (tmp_path / "data").resolve() / "catboost_info"
+    finally:
+        reset_task_dir(token)
+
+
+def test_missing_under_task_dir_message_has_no_echo_prefix(tmp_path):
+    """#288：异常文案只描述事实——``Error:`` 前缀归 runner 回显单源（文案自带前缀 = CLI 双前缀）。"""
+    from mflowy.utils.path import ensure_relative_path_under_task_dir, reset_task_dir
+
+    token = set_task_dir(tmp_path / "anchor.csv")
+    try:
+        with pytest.raises(FileNotFoundError) as ei:
+            ensure_relative_path_under_task_dir("nope.parquet")
+    finally:
+        reset_task_dir(token)
+    assert str(ei.value) == f"FileNotExisted: {tmp_path / 'nope.parquet'}"

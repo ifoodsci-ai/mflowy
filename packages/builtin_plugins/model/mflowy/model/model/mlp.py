@@ -8,6 +8,7 @@ from typing import Annotated
 
 from mflowy.driver.node import node
 from mflowy.model.extras import check_model_runtime_available
+from mflowy.model.middlewares import warn_min_samples
 from mflowy.model.model._split import TrainSplit
 from mflowy.model.model.study import ContinuousSpace
 from mflowy.utils.constants import RANDOM_STATE
@@ -29,6 +30,7 @@ def _model_cls():
 # design_hint：机器面验证门的判据（节点的附带说明，经 get-node-info 下发）——
 # 三键语义与声明义务见 model README「方法清单声明义务」节
 @node(
+    warn_min_samples,
     namespace="model",
     available_callback=check_model_runtime_available("torch", "pytorch_lightning"),
     extra={"design_hint": {"cat_support": "encode", "scaling_need": True, "min_samples": 100}},

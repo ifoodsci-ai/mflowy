@@ -505,7 +505,7 @@ def test_vocab_miss_carries_rename_hint(tmp_path):
 
 
 def test_run_echo_false_zero_stdout(fake_plugins, tmp_path, capsys):
-    """#55 通道纪律逃生门：``DAG.run(echo=False)`` 零 stdout——回显属入口层，非 CLI 宿主（MCP 进程内调用）可关；默认开（CLI 观感不变）。"""
+    """#55 通道纪律逃生门：``DAG.run(echo=False)`` 零 stdout——回显属入口层，非 CLI 宿主（直接 import 的进程内调用）可关；默认开（CLI 观感不变）。"""
 
     @node()
     def alpha() -> int:

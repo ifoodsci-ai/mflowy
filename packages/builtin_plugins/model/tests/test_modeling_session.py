@@ -1,4 +1,4 @@
-"""#62 建模回路与状态机契约：s 元组（光标+账本）+ 八动作面 + sqlite 增量 study。
+"""#62 建模回路与状态机契约：s 元组（光标+账本）+ 九动作面 + sqlite 增量 study。
 
 - 配置编辑（select_model/set_hp/set_hp_space/set_seed/select_FE）：零步费零奖励，
   只改光标（m/H/seed/F——#66 单表 H：标量 = pin、dict = 空间收窄，同参数唯一槽位）
@@ -6,7 +6,7 @@
   （reward = Δu_inner）；final_train_test = 先搜后门店 + holdout 终评恰一次 +
   combo 冻结（reward = 0）
 - 账本真源 = 盘上 sqlite study（append-only）；rollback 只回退光标——board 永不与盘分叉
-- done = finish_session（控制面独立入口，同 clean 域）
+- done = finish（控制面独立入口，同 clean 域）
 """
 
 import json
@@ -163,7 +163,7 @@ def test_start_cursor_and_budget(sessions_root, reg_csv):
     assert m["split"]["run_id"]  # #66 划分身份 = run_id 引用（终训 plan 的 from_run_id 源）
 
 
-# ── 八动作面：状态转移 ───────────────────────────────────────────────────────
+# ── 九动作面：状态转移 ───────────────────────────────────────────────────────
 
 
 def test_select_model_sets_cursor_zero_cost(sessions_root, reg_csv):
@@ -521,8 +521,8 @@ def test_terminal_empty_action_face(sessions_root, reg_csv, tmp_path):
         ModelingSession().apply(observation_json, "select_model", {"method": "RF"})
 
 
-def test_word_list_is_eight_faces(sessions_root, reg_csv):
-    """词表 = 八动作面（done=finish 控制面独立入口）；旧词表词（方法名直 apply）退役。"""
+def test_word_list_is_nine_action_faces(sessions_root, reg_csv):
+    """词表 = 九动作面（done=finish 控制面独立入口）；旧词表词（方法名直 apply）退役。"""
     observation_json, s = _start(sessions_root, reg_csv)
     with pytest.raises(ValueError, match="词表"):
         ModelingSession().apply(observation_json, "RF", {"n_trials": 1})
@@ -674,7 +674,8 @@ def test_findings_drive_only_same_combo(sessions_root, cat_csv):
     """#66 story 17：观测的 findings 只投影本 combo 键（规则与 LLM 同粒度）——π 读到的
     证据不来自另一个 FE 组合。
 
-    #84 注记：确定性依赖 run_hpo 的盘上 study sampler 带 seed（`_open_study`）——
+    #84 注记：确定性依赖 run_hpo 的 search study sampler 带 seed（节点 ``random_state`` →
+    ``search_ml`` → ``TPESampler(seed=…)``）——
     曾走未钉缺省 sampler，θ* 每进程漂移导致本用例非确定性失败。"""
     observation_json, s = _start(sessions_root, cat_csv)
     ModelingSession().apply(observation_json, "select_model", {"method": "RF"})

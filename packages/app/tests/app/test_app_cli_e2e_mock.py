@@ -133,7 +133,8 @@ def test_file_hash_missing_path_exits_one(cli_main):
     result = cli_main("file_hash", "--path", "/no/such/file.bin")
 
     assert result.rc == 1
-    assert "文件不存在" in result.err
+    # #288：单前缀——异常文案不自带「错误:」，前缀归 runner 回显单源
+    assert result.err.strip() == "Error: 文件不存在: /no/such/file.bin"
     assert result.out == ""  # 业务数据通道不被污染
 
 

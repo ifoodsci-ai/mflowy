@@ -7,6 +7,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 深度债务处理——#276–#293 复核重判后的余量（#294，fix·refactor·chore，伞票）
+
+按根因九类清偿，不按票面点修；行为变更逐条标注，其余为注释 / 文档 / 测试面同频。
+
+- **fix（落点变更）：缺省落 cwd 的第三方产物收敛到任务锚**（#276 同类发现，#294）——生产侧此前从没给
+  CatBoost 设过 `train_dir`（缺省 cwd 相对的 `./catboost_info`），mlflow **默认实验**的工件根同样落 cwd 的
+  `./mlruns`（不经 ensure_experiment 的裸 fluent 才会走到）；两处现随任务锚——`<任务锚>/catboost_info`、
+  `<任务锚>/.mlruns`（与 `mlflow.db` 同根）。锚下工件目录的拼装收成单源
+  `mflowy.utils.path.task_artifact_dir(name)`：会话根、默认追踪库、实验工件根、CatBoost / lightning 日志
+  一律经它派生（静态门 `tests/test_task_artifact_single_source.py`——`task_anchor()` 与 `task_dir()` 两种拼法都盯）。
+  显式给了 `train_dir` 的不动；显式 `MLFLOW_TRACKING_URI` 只接管库的地址（env 优先），默认实验根仍随锚——镜像烧的
+  库串恰是锚推出的默认库串，此前被当成「调用方显式设库」而不写默认实验根，容器里 mlflow 落 cwd 的 `./mlruns`
+  （`/app`，任务目录之外、对 nobody 不可写）；未绑定任务目录时锚 = 工作目录，与此前一致。测试侧删掉
+  CatBoost 的 monkeypatch——真训用例把任务锚指到本例 tmp。注意事项：默认实验根只影响**新建**库（已有
+  `mlflow.db` 的默认实验位置在建库时就定了）；CatBoost 的 `train_dir` 随任务锚——通常是数据文件所在目录，该目录
+  只读时 CAT 训练会失败（此前落 cwd）；一进程多锚的宿主，默认追踪库与默认实验根随当前任务锚（mlflow 会把首次
+  `set_tracking_uri` 的值回写进 `MLFLOW_TRACKING_URI`——此前第二次起被当成调用方显式设的库，停在首次的锚）
+- **refactor（对仓内调用方行为零变化）：带域词汇的 run 查询搬出 utils**（#291 同类发现，#294）——
+  `search_experiment_model_run_ids` 住进 model 域 `step_options`（节点键前缀经 `node_key` 派生、模块名经
+  `split_node_key` 拆出；外部若直接从 `mflowy.utils.mlflow` import 它，须改 import 路径），utils 只留领域无关的
+  通用查询 `search_finished_runs_by_tag(experiment_id, *, tag, prefix)`；分层不变量 utils ← driver 从此有源码级的门
+  （`tests/test_workspace.py`：utils 不得 import driver——门走 AST，模块级 / 函数级 / 别名 / 括号 / 续行 /
+  `from mflowy import driver` 一视同仁，字符串与注释里的同形文字不算）。
+  顺带对齐一处与实现相反的 docstring：同 tag 值多条 FINISHED run 时保留的是 start_time **最近**的一条（此前写
+  「最早」）——行为不变，补了钉测试。前缀过滤改按字面匹配（SQL 只筛「带该 tag 且 FINISHED」，`startswith` 在
+  Python 侧）：此前 `LIKE '<prefix>%'` 里的 `_` 是单字符通配，`model__` 实为「model + 任意两字符」——现词表
+  无假阳性，属潜伏缺陷，一并修掉
+- **fix（login）：无浏览器环境不再报错**（#283）——此前本机拉不起浏览器（headless / SSH）即 `RuntimeError`、
+  回调服务随报错关闭，授权链接只供排障；现在链接与端口转发提示打进同一条 WARNING，回调服务继续等到
+  `timeout_seconds`——在任意有浏览器的设备上打开链接、超时前完成即可；拉起调用自己抛异常（如畸形 `$BROWSER`）
+  同样转手动授权，原生原因进告警。回调是本机回环端口，浏览器所在设备须能回连它：同机直接开，远程先端口转发
+  （如 `ssh -L <port>:127.0.0.1:<port>`）。超时内无人回调仍 `TimeoutError`（可重试）
+- **fix（data 会话）：决策日志显式记父版本，计划导出沿真实血缘**（#277 同景）——apply 记录新增 `from_v`
+  （本分支 apply 时的指针）。此前日志不记父版本，`finish` 导出的计划按单指针线性重放：并发分支同时从 v0
+  出发、先后提交 v1 / v2 时，v2 会被错挂到 v1 之后（计划 = B + A，重放结果对不上 v2 工件）。现在计划沿
+  `from_v` 链溯源（v0→v1、v0→v2 各归各）；血缘断裂 / 尾部截断 / 撞号 fail-loud。**#294 前写的旧日志不支持续作**
+  （记录没有 `from_v`，父版本无从得知——不按指针猜）：升级前开的清洗会话在收局时 fail-loud，弃置该会话目录
+  重开。收局期间有并行分支提交时拒绝（此前质量分 / final_path 取自决策时的观测、计划取进锁后重读的观测，
+  回执自相矛盾）
+- **feat（model）：`design_hint.min_samples` 有了机器面消费方——训练前样本量告警**（#291）——此前三键里
+  只有它从未被读过（设计里的 `model.auto._valid` 没落地）。裁定：LLM 自有知识对「哪个方法在多小的数据上
+  还行」不可靠、失败多是静默的质量差，所以不退役、走告警。新增方法节点中间件 `warn_min_samples`
+  （五个方法节点都绑，新方法漏绑即红）：数据面行数低于方法声明的下限即 logger.warning，只告警不拒；
+  行数经新增的 `Context.upstreams_by_edge(name)` 取（``train_split`` 是 `@edge` 绑定的参数，不进
+  `upstream_by_param`）；声明义务与准入校验不变。契约钉两层：替身单测钉分支，真跑用例钉「生产绑定下真能取到行数」
+- **fix（data 会话）：版本号在会话提交锁内分配**——此前在 `apply_ctx` body 里锁外分配，并行分支同时
+  apply 会分到同一个 `n`、后写者覆盖先写者的 `v{n}.parquet` 而各自的日志都记 `v{n}`（P1，#277）。
+  现在「分配版本号 → 写版本工件 → 追加决策日志」在同一把会话提交锁下完成（整帧序列化与内容指纹在锁外
+  先做完——锁内只有毫秒级的本地 I/O，不撞租约），版本号自盘上日志现读；
+  版本工件（含开局 `v0.parquet`）改走 `write_atomic`（红线 3）；写盘挪到保留率门之后——门拒不再
+  留下日志里没有的孤儿工件。红线 3 的 manifest 句改写为现行提交顺序（工件先行 → 决策日志追加 →
+  观测投影最后写），不走 `write_atomic` 的例外清单定稿且只留 `write_atomic` docstring 一份（契约钉）
+- **fix：CLI 错误回显单前缀**（#288）——`data_profile` / `eda` / `predict` 传不存在的文件曾是
+  `Error: Error: FileNotExisted: …`，`file_hash` 曾是 `Error: 错误: 文件不存在: …`；异常文案不再自带
+  前缀，前缀归 runner 单源（静态门钉 `raise` 文案零前缀）；退出码不变。data 分析工具里自 `c0c50e8f`
+  起不可达的「文件不存在」二判分支删除
+- **fix：目录换位收敛为一个实现**（#280，P1）——`download_platform_job_artifacts` 的暂存曾建在系统
+  tmp，`/tmp` 与目标目录不同盘的机器上每次必败（`EXDEV`）；现与建模会话的 remote 拉取
+  （`fetch_workspace`）同走新增的 `mflowy.utils.file.replace_directory`（目标旁暂存 + 三步换位，上轮
+  残留的 `.replacing` / `.retired` 进入时即清）。`download_platform_job_artifacts` 返回的 `file_count`
+  口径由「zip 内文件条目数」改为「落盘文件数」。补了真跨盘用例（根 conftest 的 `second_filesystem_dir`
+  夹具按 `st_dev` 找第二块文件系统，找不到即 skip）
+- **feat（model）：多模型对比图改为调用方显式开**（#289，裁定「机器面不数，调用方自判」）——模板末尾的
+  7 个「多模型对比图」节点此前由 `count_model_steps` 门控，判据读已退役的 `namespace` 配置键、恒 0、自
+  2026-10-17 起从未触发，缺省描述却承诺「多模型时叠加对比图」。现在 `multi_model` 是 `modeling` 工具的显式
+  参数（`validate_modeling_steps` 同参，预览与真跑同一模板），缺省 `false`；参数描述负责指导：含 ≥2 个
+  training 行为的 model 步时开（search 行为的步不产终评预测，开了会失败）。
+  `count_model_steps` 退役，模板缺省描述不再承诺。tools 只在 true 时把参数传给 provider（未实现该参数的
+  自定义 provider 调用形态不变）；remote 经 `--kwargs-json` 透传。真跑验证：RF + XGB 两模型终训，分类族
+  4 图各落一张多模型对比图，回归族 3 图按任务类型软跳过
+- **fix（model）：`model.loader` 的模型名改读现行身份键**（#294 独立 CR）——`ModelLoader.name` 是对比图的模型标签，
+  此前取自 run 的点式 `mflowy.step` tag；点式身份随 node_key 化退役后没人再写它，真跑里恒回 `"model"`：
+  带 `experiment_id` 续跑 / prune 把 model 步换成 loader 后，对比图的模型列全同名（泰勒图按单模型软跳过）。
+  现改读 `mflowy.node`（`model__XGB` → `"XGB"`），旧库只剩点式 tag 的照旧可读；续跑流程的多模型对比图真跑
+  验证：标签 `RF` / `XGB` 各归各
+- **fix：会话状态文件读侧门**（#278）——新增 `CorruptSessionStateError` 与
+  `mflowy.driver.session.read_state_object`（形态参照 `CorruptSettingsError`）：`board.json` 的顶层必需
+  键与形状、`memo.json` 的「须为 JSON 对象」有了门——包升级后重开旧会话目录、文件被手改或损坏时，
+  读这两个文件的续局报「带文件路径 + 弃置重开 / 删除该文件」指引的错误，不再撞裸 `KeyError` /
+  `JSONDecodeError`（`observation.json` / `decision.log` 的读侧不在本门内）。
+  完整 typed 模型随 #247（board 并入 `o.biz`）接管
+- **refactor：节点键单源**（#291，红线 2）——手拼 `__` 分隔符 15 处收编：model 域 8 处、data 域
+  3 处、driver 1 处改经 `node_key`；三处字面前缀匹配（`startswith("model__")` ×2、
+  `LIKE 'model__%'`）改经新增的 `driver.config.in_namespace`（`split_node_key` 的谓词形）。静态门钉
+  「寻址名只经 driver/config.py」
+- `_pipeline.hyperparameters_search` 的 docstring 改述（#293）：`study=` 形参（外部 study 直入的增量
+  续跑）现只有测试触达、生产恒以 `study=None` 调入——形参与分支保留，叙述不再把它称作「会话 sqlite
+  真源」路径
+- **chore（CI / 门禁）**：
+  - 瘦装门有了本地靶子（#290）：thin job 的内联断言抽成 `scripts/_thin_gate.py`（local / 非 local
+    两态 + mock provider 提交受理 + 会话冒烟 + CLI 冒烟四段单源），`make gate-thin` = 导出工作树 →
+    裸装 → 跑同一脚本；lint job 加 `uv lock --check`。`UV_DEFAULT_INDEX` 覆写（CI 对着 pypi.org 重解析后
+    安装，锁被改写成 pypi 形态、下一步又锁回 aliyun 形态）一并去掉——安装与校验同一源（锁里的阿里云镜像）；
+    依据：去掉覆写的试验 PR #295 四个 PR 触发 job 在 GitHub runner 上全绿（2026-12-01）
+  - CI 遥测 off 升为 workflow 级（#276）：thin job「remote 提交路径」那步此前每次 CI 都在向官方网关
+    尝试注册设备；`scripts/_thin_session_smoke.py` 自带 off 并自隔离（追踪库 / 会话根 / 工作目录全落
+    临时目录）。真跑面遥测恒 off 升为规范（AGENTS.md / CONTRIBUTING.md）
+  - 镜像烧 `MFLOWY_TELEMETRY=off`（#276 同类，裁定 2026-12-02）：镜像缺省部署在无网环境，而遥测在非 TTY
+    下默认开——此前镜像里每次工具调用都向网关发起注定失败的注册。镜像 ENV 契约（锚 / 库同根、遥测 off）钉
+    `tests/test_image_env_contract.py`
+  - 提交锁租约到期用例改子进程闸口时序（#287）：解释器启动与 import 开销不再占租约——空闲与负载
+    （loadavg 22 / 12 核）各 20 跑全过（改前时序在同样负载下 20 跑 18 红）
+  - 测试与机器态隔离（#276）：根 conftest 把 mlflow 默认实验工件根与 CatBoost `train_dir` 钉到本例
+    tmp（不动 cwd），会话级守卫钉「测试会话不在仓库根新增任何文件」——此前 14 条用例往仓库根写
+    `catboost_info/` 与 `mlruns/`
+  - 根 dev 组补 `mlflow`（红线 6，#292），契约测试钉根测试面的第三方硬 import ⊆ dev 组
+- **文档与注释同频**（#283 #293）：AGENTS.md 三处事实漂移（headers 自相矛盾、`_dispatch` 不存在、
+  「七组」实列六组）；#243（MCP 通道）/ #218（会话直调支）/ #236（八动作面）/ #226（`state_digest`）
+  四次退役没扫到的注释与测试文档全仓清扫；两个包 README 的「居所」列删除（签名 / 锚点留给代码）；
+  `CONTEXT.md`（`modeling_statistics` → 现行收尾步、`state_digest` → `o.biz`、「会话 manifest」→
+  观测摘要的先验）；`explanation` 模板缺省描述的旧链路；bo README 的「八动作面」；CONTRIBUTING 的
+  ruff 清单与测试遥测规范；app README 的 headless 说法改与代码一致（回调是本机 loopback——
+  headless / SSH 远程场景暂不支持：拉不起浏览器即报错失败，回调服务随报错关闭——授权链接只供排障；
+  报错文案同改）；
+  `utils/auth.py` 两处注释
+- `design_hint.min_samples` 维持声明义务（#291）：model README 如实改述「暂无机器面消费方」
+
 ### 会话面只出可用——开局与 face、拒绝不可用候选、baseline 透传、自动装配改拒绝；family 改名 method（#275，refactor·BREAKING 随 0.2.0 门禁）
 
 伞票 #261 的最后一张子票，四条用户裁定。

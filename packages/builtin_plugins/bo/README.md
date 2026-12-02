@@ -39,7 +39,7 @@ bo-bench 消费）。
 | PILOT 构件 | mflowy 落位 | 状态 |
 | :--- | :--- | :--- |
 | Clean 子系统（POMDP 检测↔清洗循环、先验建档） | data 域清洗 POMDP 会话（data-clean 主剧本 owns 开局）+ data-prior-survey 剧本产 CleanPrior JSON 交棒 | **已实现** |
-| Model 子系统（CV 钉死、逐模型 HPO、汇总决策、终训评估解释） | modeling 域 POMDP 会话（单会话八动作面） | **已实现**（嵌套会话形态 = 概念示意，未来迭代方向） |
+| Model 子系统（CV 钉死、逐模型 HPO、汇总决策、终训评估解释） | modeling 域 POMDP 会话（单会话九动作面） | **已实现**（嵌套会话形态 = 概念示意，未来迭代方向） |
 | BO 子系统（推荐台账、轮次闭环、信号） | bo 域六工具工作流（`bo_load_or_start`/`bo_ask`/`bo_prune`/`bo_diversity_check`/`bo_tell`/`bo_export_dataset`）+ study sqlite db，非 POMDP 会话（#177） | **已实现** |
 | 湿实验台账与两路回填 | 台账 = agent 推导推送文件（`round_00N.csv`，零预测列族）+ `bo_tell` 批量回填（信号批末附带） | **已实现**（#181 契约） |
 | 学习门禁（两类信号、参数化、三方归因） | 学习信号 = 推荐级计数制（正向累计门；负向累计门 + 窗口门），随 `bo_tell` 批末抛出、不拦截、人点火；参数形态与正文 §5.3 示例不同（先验容差 + 计数门）；三方归因无契约载体（可选诊断叙述 + 剧本开局问句，#182）；回流交棒 = 零工件（study 跨模型存续 + 信号按 run_id 归档重置，重进自带路径，#182） | **已实现**（#177/#182 契约） |

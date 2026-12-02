@@ -11,7 +11,7 @@ import pandas as pd
 import pytorch_lightning as pl
 import torch
 from mflowy.utils.constants import RANDOM_STATE
-from mflowy.utils.path import task_anchor
+from mflowy.utils.path import task_artifact_dir
 from pytorch_lightning.callbacks import EarlyStopping
 from sklearn.base import BaseEstimator
 from torch import nn
@@ -27,8 +27,9 @@ from .utils import as_y_frame, validate_input
 
 
 def _lightning_root() -> Path:
-    """lightning 落盘锚（M10）：跟随任务锚——task_dir 已设锚其下，未设落工作目录（#268）。"""
-    return task_anchor() / "lightning_logs"
+    """lightning 落盘锚（M10）：``<任务锚>/lightning_logs``——task_dir 已设锚其下，未设落工作目录
+    （#268）；拼装单源 ``task_artifact_dir``（#294）。"""
+    return task_artifact_dir("lightning_logs")
 
 
 logger = logging.getLogger(__name__)

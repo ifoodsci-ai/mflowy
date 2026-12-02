@@ -1,5 +1,8 @@
 """mflowy.utils.mlflow 工具函数测试"""
 
+import os
+from pathlib import Path
+
 import pytest
 from mflowy.utils import mlflow as mlflow_util
 
@@ -33,40 +36,70 @@ def _create_terminated_run(eid, name, mflowy_step, status="FINISHED"):
     return rid
 
 
-class TestSearchExperimentModelRunIds:
-    def test_returns_module_to_run_id_map(self, tmp_mlflow_db):
+def _create_tagged_run(eid, name, tags, status="FINISHED"):
+    """任意 tag 的 run（通用查询的领域无关面：tag 名由调用方给）。"""
+    from mlflow.tracking import MlflowClient
+
+    run = MlflowClient().create_run(experiment_id=eid, run_name=name, tags=tags)
+    MlflowClient().set_terminated(run.info.run_id, status)
+    return run.info.run_id
+
+
+class TestSearchFinishedRunsByTag:
+    """utils 只留领域无关的通用查询：tag 名与前缀由调用方给，键不拆、命名空间不认
+    （model 族的包装住 model 域 step_options）。"""
+
+    def test_returns_tag_value_to_run_id_filtered_by_prefix(self, tmp_mlflow_db):
+        eid = tmp_mlflow_db
+        a = _create_tagged_run(eid, "a", {"owner": "team.x"})
+        _create_tagged_run(eid, "b", {"owner": "team.y"})
+        _create_tagged_run(eid, "c", {"owner": "user.z"})
+        _create_tagged_run(eid, "d", {"owner": "team.dead"}, status="FAILED")  # 非 FINISHED 不取
+
+        result = mlflow_util.search_finished_runs_by_tag(eid, tag="owner", prefix="team.")
+        assert result == {"team.x": a, "team.y": result["team.y"]}  # 键 = tag 原值，不拆
+
+    def test_keys_are_verbatim_node_keys_not_split(self, tmp_mlflow_db):
         eid = tmp_mlflow_db
         _create_terminated_run(eid, "XGB", "model__XGB", "FINISHED")
-        _create_terminated_run(eid, "LGBM", "model__LGBM", "FINISHED")
         _create_terminated_run(eid, "loader", "model__loader", "FINISHED")
-        _create_terminated_run(eid, "CAT", "model__CAT", "FAILED")
 
-        result = mlflow_util.search_experiment_model_run_ids(eid)
-        assert "XGB" in result
-        assert "LGBM" in result
-        assert "loader" in result
-        assert "CAT" not in result
+        result = mlflow_util.search_finished_runs_by_tag(eid, tag="mflowy.node", prefix="model__")
+        assert set(result) == {"model__XGB", "model__loader"}
+
+    def test_prefix_matches_literally_not_as_sql_like_wildcard(self, tmp_mlflow_db):
+        """前缀按字面匹配。SQL LIKE 的 ``_`` 是单字符通配——``model__%`` 的真义是「model + 任意两字符」，
+        会把 ``modeling__loader`` 这类值一并捞进来（修前此用例红：下游按 ``__`` 拆键，它被当成模型 loader）。"""
+        _create_terminated_run(tmp_mlflow_db, "XGB", "model__XGB", "FINISHED")
+        _create_terminated_run(tmp_mlflow_db, "other", "modeling__loader", "FINISHED")
+
+        result = mlflow_util.search_finished_runs_by_tag(tmp_mlflow_db, tag="mflowy.node", prefix="model__")
+        assert set(result) == {"model__XGB"}
 
     def test_nonexistent_experiment_returns_empty(self, tmp_mlflow_db, caplog):
         """实验不存在时 warning + 返回空 dict，不抛异常"""
         with caplog.at_level("WARNING"):
-            result = mlflow_util.search_experiment_model_run_ids("999999")
+            result = mlflow_util.search_finished_runs_by_tag("999999", tag="mflowy.node")
         assert result == {}
         assert any("999999" in r.message for r in caplog.records)
 
     def test_empty_experiment_returns_empty(self, tmp_mlflow_db):
-        """实验存在但无 model run → 返回空 dict"""
-        result = mlflow_util.search_experiment_model_run_ids(tmp_mlflow_db)
+        """实验存在但无匹配 run → 返回空 dict"""
+        result = mlflow_util.search_finished_runs_by_tag(tmp_mlflow_db, tag="mflowy.node")
         assert result == {}
 
-    def test_dict_overwrite_semantics(self, tmp_mlflow_db):
-        """同 module 多条 FINISHED run → dict 只保留一条（key 唯一）"""
-        for i in range(3):
-            _create_terminated_run(tmp_mlflow_db, f"XGB_{i}", "model__XGB", "FINISHED")
+    def test_same_tag_value_keeps_latest_run(self, tmp_mlflow_db):
+        """同 tag 值多条 FINISHED run → dict 只保留 start_time 最近的一条（ASC 序 + 覆盖 = 最后写入者胜）。
 
-        result = mlflow_util.search_experiment_model_run_ids(tmp_mlflow_db)
-        assert "XGB" in result
-        assert len(result) == 1  # dict key 唯一
+        旧 docstring 声称「最早」——与实现相反；此处钉住真实行为（prune / resume 复用的是最新那次训练）。"""
+        import time
+
+        _create_terminated_run(tmp_mlflow_db, "XGB_0", "model__XGB", "FINISHED")
+        time.sleep(0.05)  # start_time 毫秒级——确保后建的更晚
+        latest = _create_terminated_run(tmp_mlflow_db, "XGB_1", "model__XGB", "FINISHED")
+
+        result = mlflow_util.search_finished_runs_by_tag(tmp_mlflow_db, tag="mflowy.node")
+        assert result == {"model__XGB": latest}
 
 
 class TestDefaultTrackingUri:
@@ -452,3 +485,102 @@ class TestTrackingSeam:
 
         with pytest.raises(KeyError):
             FakeTracking().run_status("nope")
+
+
+class TestSetupDefaultArtifactRoot:
+    """mlflow **默认实验**的工件根恒收到 ``<任务锚>/.mlruns``（#294 全局收敛）——库在哪由
+    ``MLFLOW_TRACKING_URI``（env 优先）决定，工件落点归任务锚，两者互不相干。
+
+    mlflow 建 store 时 artifact_uri 未显式给定就取 ``DEFAULT_ARTIFACT_ROOT_ENV``，缺省 cwd 相对的
+    ``./mlruns``——裸 fluent 的 run 会落进 cwd（容器里 cwd=/app，对 nobody 不可写）。mflowy 只管自己写的
+    那一份（锚换了跟着换），外部设的值一律尊重。环境变量名是 mlflow 私有的，真调验证住
+    tests/test_repo_root_isolation.py。记账的用例间归零住根 conftest 的 _reset_mlflow_global_state。"""
+
+    def test_default_db_converges_default_experiment_root(self, tmp_path, monkeypatch):
+        from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        token = set_task_dir(tmp_path / "anchor.csv")
+        try:
+            mlflow_util.setup()
+            root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+            assert root == (tmp_path / ".mlruns").resolve()
+        finally:
+            reset_task_dir(token)
+
+    def test_own_setting_follows_the_current_anchor(self, tmp_path, monkeypatch):
+        """一进程多锚（独立 CR）：默认实验根与默认追踪库都是 mflowy 自己写的 → 跟着当前任务锚走，不停在首次
+        setup 的锚。mlflow 会把 set_tracking_uri 的值回写进 MLFLOW_TRACKING_URI——env 里有值不等于调用方
+        显式设了库，第二次 setup 不得因此把自己的根撤掉。"""
+        import mlflow
+        from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        sub = tmp_path / "sub"
+        sub.mkdir()
+        for anchor, expected in (
+            (tmp_path / "anchor.csv", tmp_path / ".mlruns"),
+            (sub / "anchor.csv", sub / ".mlruns"),
+        ):
+            token = set_task_dir(anchor)
+            try:
+                mlflow_util.setup()
+                root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+                assert root == expected.resolve()
+                assert mlflow.get_tracking_uri() == f"sqlite:///{expected.parent / 'mlflow.db'}"
+            finally:
+                reset_task_dir(token)
+
+    def test_explicit_tracking_uri_keeps_the_anchor_based_root(self, tmp_path, monkeypatch):
+        """显式 MLFLOW_TRACKING_URI 只接管库的地址，默认实验根仍随锚（裁定 2026-12-02：env 优先不变——镜像把锚与
+        库都钉在 /user-data/workspace，库地址归 env、工件落点归锚）；外部设的默认实验根不动。"""
+        import mlflow
+        from mflowy.utils.path import file_uri_to_local_path, reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        token = set_task_dir(tmp_path / "anchor.csv")
+        try:
+            monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mine.db")
+            mlflow_util.setup()
+            assert mlflow.get_tracking_uri() == f"sqlite:///{tmp_path}/mine.db"  # env 优先：库归调用方
+            root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+            assert root == (tmp_path / ".mlruns").resolve()  # 工件落点仍归锚
+
+            monkeypatch.setenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, "s3://theirs/mlruns")  # 外部设的
+            mlflow_util.setup()
+            assert os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV] == "s3://theirs/mlruns"
+        finally:
+            reset_task_dir(token)
+
+    def test_image_env_combination_keeps_default_root_under_the_anchor(self, tmp_path, monkeypatch):
+        """镜像烧的两个 ENV 同时在场（docker/Dockerfile）：MFLOWY_TASK_DIR 钉锚、MLFLOW_TRACKING_URI 恰等于锚推出
+        的默认库串——库走 env、默认实验根仍落 ``<锚>/.mlruns``。修前 setup() 把它当成调用方显式设库、不写默认
+        实验根：容器里 mlflow 落 cwd 相对的 ./mlruns（/app，任务目录之外、不进 outputs zip）。"""
+        import mlflow
+        from mflowy.utils.path import file_uri_to_local_path, pin_task_dir, reset_task_dir
+
+        token = pin_task_dir(tmp_path)  # = 镜像的 MFLOWY_TASK_DIR
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", mlflow_util.default_tracking_uri())  # = 镜像烧的那一串
+        monkeypatch.delenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, raising=False)
+        try:
+            mlflow_util.setup()
+            assert mlflow.get_tracking_uri() == f"sqlite:///{tmp_path}/mlflow.db"
+            root = Path(file_uri_to_local_path(os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV]))
+            assert root == (tmp_path / ".mlruns").resolve()
+        finally:
+            reset_task_dir(token)
+
+    def test_existing_setting_is_respected(self, tmp_path, monkeypatch):
+        from mflowy.utils.path import reset_task_dir, set_task_dir
+
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.setenv(mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV, "s3://mine/mlruns")
+        token = set_task_dir(tmp_path / "anchor.csv")
+        try:
+            mlflow_util.setup()
+        finally:
+            reset_task_dir(token)
+        assert os.environ[mlflow_util.DEFAULT_ARTIFACT_ROOT_ENV] == "s3://mine/mlruns"

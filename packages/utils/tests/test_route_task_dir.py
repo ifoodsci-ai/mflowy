@@ -1,7 +1,7 @@
 """task_dir 双路由锚定（#95 裁定 B）：装饰器声明锚参数 + 路由中间件应用 + env 钉住优先。
 
-- CLI（runner）：`MFLOWY_TASK_DIR` env 钉住（不可覆盖）；未钉时 default=cwd
-- MCP（server.register）：工具声明锚参数推锚；推不出 default=~/.mflowy
+- env 钉住：`MFLOWY_TASK_DIR`（不可覆盖）
+- 未钉时：工具声明锚参数推锚；推不出 default=cwd（MCP 入口的 `~/.mflowy` 缺省随 #243 通道退役）
 - 装饰器只写元数据（不包函数——签名/schema 零影响），中间件读元数据统一应用
 """
 
@@ -24,7 +24,7 @@ def _seen() -> Path:
 
 class TestRouteTaskDirMiddleware:
     def test_anchor_from_declared_arg(self):
-        """声明锚参数（装饰器元数据）→ 从业务参数父目录推锚——CLI/MCP 同一函数面。"""
+        """声明锚参数（装饰器元数据）→ 从业务参数父目录推锚——同一函数面。"""
 
         @anchor_task_dir("data")
         def tool(data: str) -> Path:
@@ -43,7 +43,7 @@ class TestRouteTaskDirMiddleware:
         assert route_task_dir(Path("/fallback"))(tool)(data="/abs/gen.py:load") == Path("/abs")
 
     def test_fallback_default_when_no_anchor_arg(self):
-        """无声明锚 / 调用缺参 → 绑路由缺省（CLI cwd / MCP ~/.mflowy）。"""
+        """无声明锚 / 调用缺参 → 绑路由缺省（cwd）。"""
 
         def tool(x: int = 1) -> Path:
             return _seen()
@@ -58,7 +58,7 @@ class TestRouteTaskDirMiddleware:
         assert route_task_dir(Path("/fallback"))(tool2)() == Path("/fallback")  # 声明了但未传
 
     def test_relative_anchor_not_derived_uses_default(self):
-        """相对路径锚推不出（MCP 绝对路径契约）——落缺省，路径校验由工具自身 fail-loud。"""
+        """相对路径锚推不出——落缺省，路径校验由工具自身 fail-loud。"""
 
         @anchor_task_dir("data")
         def tool(data: str) -> Path:
@@ -96,7 +96,7 @@ class TestRouteTaskDirMiddleware:
             task_dir()
 
     def test_async_tool_same_contract(self):
-        """异步工具面同契约（MCP 工具多为 async）。"""
+        """异步工具面同契约（compute 工具是 async）。"""
         import asyncio
 
         @anchor_task_dir("data")

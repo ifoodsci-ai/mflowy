@@ -423,20 +423,21 @@ def hyperparameters_search(
     （``_inner_cv_plan`` 单源：K 折 ``cross_val_score`` / train 内切 val 手动路径），
     结构上无 holdout 触碰（no-peeking 由行为边界承担）。
 
-    ``study`` 缺省自建（一次性 DAG 路径）；传入已有 study 则增量续跑（会话 sqlite
-    真源——空间收窄/pin/加深续跑，目标变由调用方重开后传入）。返回 study 本体，
+    ``study`` 缺省自建（``search_ml``——生产唯一路径：#218 起会话不再进程内直调，local / remote
+    两形态都经 provider 走到这里，本函数在生产里恒以 ``study=None`` 调入）；传入已有 study
+    则增量续跑（外部 study 直入——现只有测试触达，形参保留给直调方）。返回 study 本体，
     θ*/u_inner/std 派生自 study（best trial 的 params/value/user_attrs["scores"]）。
 
     ``inherit_study_run_id``（#244 节点参数寻址）：给定时锚定前史模型步 run 的
     study——零拷贝优先（tag 相对路径解析 → 前史 run 工件树内直驻增量），缺件回退
     download 落家本 run；多 model 节点各自寻址互不污染。
 
-    ``seed`` **仅在 ``study=None``（自建 study）路径消费**——传入 study 时其 sampler
-    由开 study 方随 seed 挂（#84：会话侧采用面 adopt_study_trials；此处不再二次播种）。
+    ``seed``：自建 study 的 sampler 种子（经 ``search_ml``）——传入 study 时不消费
+    （sampler 归开 study 的一方，此处不再二次播种）。
 
     搜索终产 OOF 观察面（#218 产面移进管线）：θ* 折外证据表/半宽 tag/任务分组
-    可视化落当前 run——会话直调与 DAG search 两分支同名工件对齐（remote zip ≡
-    local 输出）；窗外直调形态跳过。
+    可视化落当前 run——会话 local / remote 两形态与裸 DAG 都经此一处，工件同名对齐
+    （remote zip ≡ local 输出）；窗外直调形态跳过。
     """
     import mlflow
     import optuna
@@ -505,7 +506,7 @@ def hyperparameters_search(
         return score
 
     def _suggesting(trial):
-        # study 直入路径（会话增量续跑）自带 suggest 包装——search() 的内层同构
+        # 外部 study 直入路径自带 suggest 包装——search() 的内层同构
         return objective(trial, **suggest_params(trial, param_space))
 
     if study is None:
@@ -539,8 +540,8 @@ def hyperparameters_search(
 
 def _oof_surface(study, *, split: TrainSplit, make_pipe: Callable[..., ModelPipeline], base_params: dict) -> None:
     """OOF 观察面（#218 产面移进管线）：θ* 折外预测 → 证据表 ``oof_y_pred.parquet``
-    （带 indices 四面证据）+ 半宽 tag（回归）+ 任务分组可视化——**会话直调与 DAG
-    search 两分支同名工件对齐**（remote zip ≡ local 输出的落点）。半宽随 study
+    （带 indices 四面证据）+ 半宽 tag（回归）+ 任务分组可视化——**会话 local / remote
+    两形态与裸 DAG 同一处产出、工件同名**（remote zip ≡ local 输出的落点）。半宽随 study
     user_attr 留痕（账本回读面——跨 db 拷回仍可寻址）。窗外直调形态整体跳过
     （落盘壳 graceful 守门，不白算）。
 

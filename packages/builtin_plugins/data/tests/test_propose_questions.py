@@ -1,5 +1,5 @@
 """propose_questions 契约：无状态问卷问题生成器——证据接地、fail-loud 校验、
-必填优先出题、已答字段跳过、内部基质不漏 print（stdout 是 MCP 的 JSON-RPC 通道）。
+必填优先出题、已答字段跳过、内部基质不漏 print（stdout 是 CLI 的业务数据通道）。
 """
 
 import numpy as np

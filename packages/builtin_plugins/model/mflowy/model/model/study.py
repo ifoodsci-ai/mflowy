@@ -46,8 +46,8 @@ type ParameterSearchSpace = ContinuousSpace | DiscreteSpace
 
 # ── study 落库锚（#244 零拷贝单源化） ──────────────────────────────────────
 # 链上恒名三源（study 名 / 工件名 / 留痕 tag）：名随文件词干漂移会让续跑
-# load_if_exists 落空（#158 事后剖）。会话域内直连路径（_open_study，
-# study_name = 结构键）不经此锚——两路径命名约定各自自洽。
+# load_if_exists 落空（#158 事后剖）。会话正典库（session_remote.adopt_study_trials 写入、
+# session.py 链外历史门读取，study_name = 结构键）不经此锚——两处命名约定各自自洽。
 STUDY_NAME = "study"
 STUDY_ARTIFACT_FILE = "study.db"
 STUDY_TRACE_TAG = "mflowy.study_db"

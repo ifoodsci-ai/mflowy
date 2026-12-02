@@ -24,6 +24,8 @@ import asyncio
 import json
 import os
 
+from mflowy.driver.config import in_namespace
+
 from .protocol import Headers, JobOutcome
 
 # 单 argv 载荷上限（128KiB——execve argv 硬上限之内的工程边界；超限提示拆分清单/缩载荷）
@@ -55,7 +57,7 @@ def _gate_node_level_inherit(steps_text: str, tool: str) -> None:
     if not isinstance(parsed, list):
         return
     for step in parsed:
-        if not (isinstance(step, dict) and str(next(iter(step), "")).startswith("model__")):
+        if not (isinstance(step, dict) and in_namespace(str(next(iter(step), "")), "model")):
             continue
         params = (step[next(iter(step))] or {}).get("params") or {}
         if params.get("inherit_study_run_id") is not None:
@@ -85,7 +87,7 @@ class RemoteJobProvider:
     remote_transport = True  # 声明面（#218 会话 plan 渲染：uploads 寻址 + cv.split 复现）
 
     def __init__(self, client=None):
-        # client 工厂缝（测试注入假 client；缺省懒建——与 mcp 工具的 _platform_client 同源策略）
+        # client 工厂缝（测试注入假 client；缺省懒建——与 app 平台工具的 _platform_client 同源策略）
         self._client = client
 
     def _ensure_client(self):
@@ -150,7 +152,7 @@ class RemoteJobProvider:
 
         return await asyncio.to_thread(_create)
 
-    # ── 五方法面（kwargs = 工具面参数原样——模式专属参数不转发，容器内恒 local）──
+    # ── 四方法面（kwargs = 工具面参数原样——模式专属参数不转发，容器内恒 local）──
 
     async def hyperparameters_search(
         self,
@@ -179,19 +181,23 @@ class RemoteJobProvider:
         desc: str,
         experiment_id: str | None = None,
         prune_missing: bool = False,
+        multi_model: bool = False,
         platform_experiment_id: str | None = None,
         inherit_platform_job_id: str | None = None,
         headers: Headers = None,
     ) -> JobOutcome:
+        kwargs = {
+            "modeling_steps": modeling_steps,
+            "name": name,
+            "desc": desc,
+            "experiment_id": experiment_id,
+            "prune_missing": prune_missing,
+        }
+        if multi_model:  # 缺省不带——载荷与此前逐字相同（容器内同一工具面消费该参数）
+            kwargs["multi_model"] = True
         return await self._submit(
             "modeling",
-            {
-                "modeling_steps": modeling_steps,
-                "name": name,
-                "desc": desc,
-                "experiment_id": experiment_id,
-                "prune_missing": prune_missing,
-            },
+            kwargs,
             platform_experiment_id=platform_experiment_id,
             inherit_platform_job_id=inherit_platform_job_id,
             prior_state_refs=_RESUMES_PRIOR_STATE["modeling"],

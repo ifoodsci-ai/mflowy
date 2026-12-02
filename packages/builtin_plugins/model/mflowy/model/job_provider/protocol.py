@@ -1,6 +1,6 @@
 """JobProvider Protocol — 每个 compute 工具一个类型化方法（modeling_steps = yaml 明文文本）。
 
-JobOutcome（#156 决议，0.2.0 BREAKING）：五种 compute 的受理面——本地完成形态
+JobOutcome（#156 决议，0.2.0 BREAKING）：四种 compute 的受理面——本地完成形态
 （内嵌 DAGResult）或远程提交形态（提交凭据），二居其一。失败语义不进 outcome：
 提交失败 / 本地执行失败直接 raise；remote 永不阻塞等待。
 """
@@ -90,6 +90,7 @@ class JobProvider(Protocol):
         desc: str,
         experiment_id: str | None = None,
         prune_missing: bool = False,
+        multi_model: bool = False,
         platform_experiment_id: str | None = None,
         inherit_platform_job_id: str | None = None,
         headers: Headers = None,

@@ -8,9 +8,10 @@ modeling_* 会话工具全链可用——start → select_model → run_hpo → 
 
 用法（CI thin job / 本地瘦装环境）::
 
-    MFLOWY_JOB_PROVIDER=session_mock:SessionMockProvider \
-    THIN_DONOR_RUN=<donor run_id> PYTHONPATH=<mock 目录> \
     uv run [--project <repo>] python scripts/_thin_session_smoke.py
+
+脚本自隔离（#276 真跑面与机器态隔离）：mock provider 与 donor run 脚内自建；遥测 off、追踪库 /
+会话根 / 工作目录都落临时目录——本地复跑零残留（不写调用方目录、不触官方遥测网关、不计入设备）。
 """
 
 from __future__ import annotations
@@ -19,12 +20,18 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 
 def _cli(*args: str) -> dict:
-    """mflowy CLI 子进程调用：stdout 单 JSON 文档（查询类回显——业务数据通道）。"""
-    proc = subprocess.run(["mflowy", *args], capture_output=True, text=True, env={**os.environ}, check=False)
+    """mflowy CLI 子进程调用：stdout 单 JSON 文档（查询类回显——业务数据通道）。
+
+    遥测自带 off（#276）：非 TTY 下 CLI 默认开启并上报——脚本不依赖调用方记得设环境变量。"""
+    proc = subprocess.run(
+        ["mflowy", *args], capture_output=True, text=True, env={**os.environ, "MFLOWY_TELEMETRY": "off"}, check=False
+    )
     if proc.returncode != 0:
         raise SystemExit(f"CLI 失败（{args[0]}）：rc={proc.returncode}\nstderr:\n{proc.stderr[-2000:]}")
     try:
@@ -89,9 +96,21 @@ class SessionMockProvider:
 '''
 
 
+@contextmanager
+def _working_dir(path: str) -> Iterator[None]:
+    """临时切换工作目录，退出时换回——先于外层临时目录的清理（Windows 下 cwd 在目录内时删不掉它）。"""
+    original = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(original)
+
+
 def main() -> None:
     repo = Path(__file__).resolve().parent.parent
-    with tempfile.TemporaryDirectory(prefix="thin_session_") as td:
+    # 工作目录落 td：mlflow 默认实验的工件根 ./mlruns 是 cwd 相对的——不换 cwd 就落进调用方目录
+    with tempfile.TemporaryDirectory(prefix="thin_session_") as td, _working_dir(td):
         csv = Path(td) / "reg.csv"
         import numpy as np
         import pandas as pd
@@ -103,12 +122,11 @@ def main() -> None:
         mock_dir = Path(td) / "mock"
         mock_dir.mkdir()
         (mock_dir / "session_mock.py").write_text(_MOCK_MODULE, encoding="utf-8")
-        # 环境自隔离：tracking 与会话根都落 td（不污染用户库 / ~/.mflowy——本地复跑零残留）。
-        # 空串按未设置（与 CLI 一致，#268）——setdefault 挡不住空串，继承到空串就落不到 td
-        if not os.environ.get("MLFLOW_TRACKING_URI"):
-            os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{Path(td) / 'mlflow.db'}"
-        if not os.environ.get("MFLOWY_TASK_DIR"):
-            os.environ["MFLOWY_TASK_DIR"] = td
+        # 环境自隔离（#276，与 e2e 两套调用骨架同尺——开发机 shell 的 MFLOWY_* / MLFLOW_* 一律挡在外）：
+        # tracking、会话根、工作目录全部落 td，不继承调用方的——继承到就写进调用方的库 / 目录。
+        # 空串按未设置同理失效（CLI 把空串当未设置，#268）
+        os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{Path(td) / 'mlflow.db'}"
+        os.environ["MFLOWY_TASK_DIR"] = td
 
         donor = build_donor(str(csv))
         os.environ.update(

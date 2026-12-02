@@ -19,14 +19,12 @@ _K = "RF|passthrough|passthrough"
 
 
 @pytest.fixture
-def sessions_root(tmp_path):
+def sessions_root(tmp_path, monkeypatch):
     from mflowy.utils.path import pin_task_dir, reset_task_dir
 
     token = pin_task_dir(str(tmp_path))
-    import os
-
-    os.environ.setdefault("MFLOWY_TRACKING_URI", f"sqlite:///{tmp_path}/tracking.db")
-    os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{tmp_path}/tracking.db"
+    # 追踪库随 monkeypatch 还原（#276：此前直写 os.environ，另留一行拼错而无人读的 MFLOWY_TRACKING_URI）
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/tracking.db")
     yield tmp_path / "modeling_sessions"
     reset_task_dir(token)
 

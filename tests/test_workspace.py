@@ -1,6 +1,8 @@
 """workspace 完整性：七 distribution 锁步版本 + namespace 铁律（无 mflowy/__init__.py）"""
 
+import ast
 import pathlib
+import textwrap
 import tomllib
 
 import pytest
@@ -36,27 +38,86 @@ def test_namespace_no_init(pkg):
     assert not (ROOT / PACKAGES[pkg] / "mflowy" / "__init__.py").exists()
 
 
+_BANNED = {
+    "driver": {"data", "model", "bo", "app"},
+    "utils": {"driver", "data", "model", "bo", "app"},
+    "data": {"model", "bo", "app"},
+    "bo": {"app"},
+}
+
+
+def _banned_imports(source: str, banned: set[str]) -> list[str]:
+    """源码里违禁的 import（AST——不受换行 / 括号 / 别名 / 注释干扰；字符串里的 "mflowy.driver" 不算 import）。
+    三种形态都抓：``from mflowy.<x> import …``、``import mflowy.<x>``、``from mflowy import <x>``（含多名列与别名）。"""
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            hits += [f"line {node.lineno}: import {a.name}" for a in node.names if _root(a.name) in banned]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            parts = node.module.split(".")
+            if parts[0] != "mflowy":
+                continue
+            if len(parts) > 1 and parts[1] in banned:
+                hits.append(f"line {node.lineno}: from {node.module} import …")
+            elif len(parts) == 1:
+                hits += [f"line {node.lineno}: from mflowy import {a.name}" for a in node.names if a.name in banned]
+    return hits
+
+
+def _root(dotted: str) -> str | None:
+    """``mflowy.<x>…`` → ``<x>``（不是 mflowy 顶层下的名字 → None）。"""
+    parts = dotted.split(".")
+    return parts[1] if len(parts) > 1 and parts[0] == "mflowy" else None
+
+
 def test_member_import_boundaries():
     """包依赖方向铁律（utils ← driver ← data ← model ← bo ← app 单向，#175 Q2/#243）：
-    driver/utils 不得 import 任何域包（内核对插件零感知）；data 不得 import model
-    （两 POMDP 域隔离，共享件住上游 data）；bo 不得 import app（app 是编排层，
-    pyproject 硬依赖三域包——#243 单一安装形态，模块级 import 域包合法）；
-    entry point group 名字符串不算 import。"""
-    import re
-
-    bans = {
-        "driver": r"mflowy\.(data|model|bo|app)",
-        "utils": r"mflowy\.(data|model|bo|app)",
-        "data": r"mflowy\.(model|bo|app)",
-        "bo": r"mflowy\.app",
-    }
+    driver/utils 不得 import 任何域包（内核对插件零感知）；utils 也不得 import driver
+    （最底层零 driver 感知——模块级与函数级一视同仁，#294：带域词汇的查询住消费域，utils
+    只留领域无关的通用查询）；data 不得 import model（两 POMDP 域隔离，共享件住上游
+    data）；bo 不得 import app（app 是编排层，pyproject 硬依赖三域包——#243 单一安装
+    形态，模块级 import 域包合法）；字符串 / 注释 / entry point group 名不算 import。"""
     violators = []
-    for pkg, pat_s in bans.items():
-        pat = re.compile(r"^\s*(?:from|import)\s+" + pat_s, re.M)
+    for pkg, banned in _BANNED.items():
         for py in (ROOT / PACKAGES[pkg] / "mflowy").rglob("*.py"):
-            if pat.search(py.read_text(encoding="utf-8")):
-                violators.append(str(py.relative_to(ROOT)))
+            hits = _banned_imports(py.read_text(encoding="utf-8"), banned)
+            violators += [f"{py.relative_to(ROOT)}: {h}" for h in hits]
     assert not violators, f"反向依赖: {violators}"
+
+
+def _as_function_body(source: str) -> str:
+    """片段包进函数体再解析——缩进片段（函数级 import）单独不是合法模块。"""
+    return "def _probe():\n" + textwrap.indent(textwrap.dedent(source), "    ") + "\n"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from mflowy.driver.config import node_key",
+        "    from mflowy.driver import config  # 函数级也一样",  # 缩进（函数体）内的 import
+        "import mflowy.driver",
+        "from mflowy import driver",
+        "from mflowy import file, driver, auth",
+        "from mflowy import file as f, driver",  # 别名
+        "from mflowy import (\n    file,\n    driver,\n)",  # ruff format 对长行的产物
+        "from mflowy import file, \\\n    driver",  # 反斜杠续行
+    ],
+)
+def test_import_boundary_gate_catches_every_import_form(source):
+    """门本身有牙（两轮独立 CR：正则版先漏 ``from mflowy import driver``，补了又漏别名 / 括号 / 续行——改 AST）。"""
+    assert _banned_imports(_as_function_body(source), _BANNED["utils"]), source
+
+
+def test_import_boundary_gate_ignores_non_imports():
+    """合法方向、字符串、注释、docstring 里出现的同形文字都不算 import。"""
+    for source in (
+        "from mflowy.utils import file",
+        'x = "mflowy.driver"',
+        "# from mflowy import driver\nimport mflowy.utils",
+        '"""docstring 里提到 from mflowy import driver 不算"""\nimport os',
+        "from mflowy.driver_x import y",  # 前缀相同的不同顶层名
+    ):
+        assert not _banned_imports(_as_function_body(source), _BANNED["utils"]), source
 
 
 def _pkg_meta(rel: str) -> dict:
@@ -120,7 +181,7 @@ def _call_forms(text: str, suffix: str = "") -> set[str]:
 def test_skill_tool_names_in_tools_list():
     """M11：剧本层（.agents/skills/**/SKILL.md，全 git 追踪）的反引号调用形引用
     不超纲——工具名 ⊆ CLI 发现面（mflowy.tools entry points：平台 + 域静态声明）、
-    节点 ⊆ 运行期目录、动作面 ⊆ 八动作面词表。改名漂移（SKILL 引用已退役工具/节点）
+    节点 ⊆ 运行期目录、动作面 ⊆ 九动作面词表。改名漂移（SKILL 引用已退役工具/节点）
     即测试红。"""
     from importlib.metadata import entry_points
 
@@ -251,3 +312,17 @@ def test_domain_sessions_implement_handle_protocol():
         assert hasattr(POMDPSessionHandle, op), op
     assert "Observation" in inspect.signature(CleaningSession.observe).return_annotation
     assert Observation.model_config.get("extra") == "forbid"  # 封闭契约
+
+
+def test_atomic_write_exception_list_has_single_source():
+    """红线 3 例外清单只留一份（#277）：全文住 ``utils/file.py`` 的 ``write_atomic`` docstring，
+    AGENTS.md 红线 3 只链接不复述——两份拷贝曾各说各的（规范说只经它、代码另有直写）。"""
+    from mflowy.utils.file import write_atomic
+
+    doc = write_atomic.__doc__ or ""
+    for item in ("追加写", "工件树", "流式下载", "zip 打包", "sqlite 重建", "目录换位", "save_figure", "临时目录"):
+        assert item in doc, f"write_atomic docstring 的例外清单缺「{item}」"
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    red_line_3 = next(line for line in agents.splitlines() if line.startswith("3. **原子提交**"))
+    assert "`write_atomic` 的 docstring" in red_line_3 and "例外清单" in red_line_3
+    assert "分段落盘不在此列：" not in agents, "AGENTS.md 不得逐项复述例外清单（第二份拷贝回潮）"

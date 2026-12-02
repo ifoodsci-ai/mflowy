@@ -87,6 +87,22 @@ def test_submit_with_inherit_appends_flag(preset_env):
     assert json.loads(args[4])["experiment_id"] == "mlflow-exp-9"
 
 
+def test_multi_model_rides_kwargs_json_only_when_on(preset_env):
+    """#289：multi_model 是 modeling 的显式参数——true 时进 --kwargs-json（容器内同一工具面消费）；
+    缺省不带，载荷与此前逐字相同。"""
+    fake = FakeClient()
+    provider = RemoteJobProvider(client=fake)
+    asyncio.run(provider.modeling(modeling_steps=STEPS, name="n", desc="d", platform_experiment_id="exp-1"))
+    asyncio.run(
+        provider.modeling(modeling_steps=STEPS, name="n", desc="d", platform_experiment_id="exp-1", multi_model=True)
+    )
+
+    (default_payload,) = (json.loads(args[4]) for (_, args, _, _) in fake.created[:1])
+    on_payload = json.loads(fake.created[1][1][4])
+    assert "multi_model" not in default_payload
+    assert on_payload["multi_model"] is True
+
+
 # ── 校验 fail-loud 家族（#156 §2）─────────────────────────────────────────
 
 

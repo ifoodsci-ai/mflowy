@@ -126,7 +126,7 @@ schema），host（CLI runner / 直接 import）发现并包装。镜像测试�
 POMDP 的环境面载体：转移/观测/奖励/预算的**转移语义**在域包（域实现各自的
 `POMDPSessionHandle` 业务接口），壳（终态/预算门、决策日志、观测投影、prior 冻结、
 盘上写序）在 driver 的 `POMDPSession` 统一机制——不同业务通过同一套壳实现不同的
-Handle。可观测性以域观测函数覆盖面为界（清洗 = 检测算子族、建模 = 统计证据面（modeling_statistics，#226 ⑥ 判读退役后））
+Handle。可观测性以域观测函数覆盖面为界（清洗 = 检测算子族、建模 = 统计证据面——`run_hpo` / `final_train_test` 的收尾步，#226 ⑥ 判读退役后）
 ——引擎簿记态对 π 全可见，环境真态部分可见（态混叠；终局 U 依赖观测未含的态）。
 会话持版本树与决策日志 (s,a,r,s′)，终态导出可全量重放的计划（清洗域 apply 与导出
 计划同构——apply 即计划切片）。协议/先验在 episode 内冻结（观测写缝的牙齿）。
@@ -188,7 +188,7 @@ _Avoid_: Activation / 菜单 / 候选（#113/#120 退役——菜单是不完整
 target/ID 分级字段（pk/fk/known_id/composite/known_non_id/hinted）/单位/范围/
 protected + source 权威度——#112 PriorKnowledge 并入卡；never_drop 收缩为
 target/protected/time，ID 列处置归 π，data-prior-survey 剧本编译、JSON 交棒 data-clean
-开局——#233 拓扑：开局权归主剧本，先验持久化面 = 会话 manifest，无盘上卡工件）。
+开局——#233 拓扑：开局权归主剧本，先验持久化面 = 观测摘要的先验（冻结卡随 observation.json 落盘），无盘上卡工件）。
 
 #### 缺陷与判定（0.2.x）
 
@@ -210,7 +210,7 @@ _Avoid_: 给 clean 侧建封闭枚举 / 注册装饰器（#124 零机器消费�
 
 **路由提示（ROUTING_HINTS）**:
 DefectType → 推荐 clean 算子集的静态表（data 包）：枚举键控、值 ⊆ clean 词表
-（闭包测试钉）、state_digest.routing_hints 常驻投影——**提示非约束、非过滤器**
+（闭包测试钉）、o.biz.routing_hints 常驻投影——**提示非约束、非过滤器**
 （π 可见面 = 当前环境可用的 clean 词表，即 o.actions——#274）；策略知识（决策树/参数默认档）外置 data-clean skill。
 _Avoid_: 菜单/候选生成（#113 退役——菜单是不完整过滤器，隐藏合法选项）
 
@@ -239,7 +239,8 @@ _Avoid_: ExperimentCard、ModelBrief、ModelingCard（协议卡禁用别名）�
 **设计提示（design_hint）**:
 model 域对建模方法的结构相容声明：节点经 `@node(namespace="model", extra={"design_hint": {...}})`
 自带的附带说明（extra 的 model 域内容），恰好三键平铺——`cat_support`（原生类别支持 /
-需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`。纯机器面先验，作为 agent 所
+需编码）、`scaling_need`（是否需要数值缩放）、`min_samples`（方法建议的样本量下限——训练前
+告警中间件 `warn_min_samples` 读它）。纯机器面先验，作为 agent 所
 设计模型的验证门的判据（会话 FE 守卫读它裁决——门只放行或拒绝，不代装配）；同时是「是不是
 建模方法」的身份键——带它的 model 词表节点进方法清单，未声明 = 对会话不可见。经
 `get-node-info` 对可用节点下发；声明义务与准入校验见 [model 包 README](packages/builtin_plugins/model/README.md)。

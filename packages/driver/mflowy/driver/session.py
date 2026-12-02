@@ -270,18 +270,71 @@ class _RewardStampLog:
         return self._inner[i]
 
 
+class CorruptSessionStateError(RuntimeError):
+    """会话状态文件在盘但不可用（坏 JSON / 顶层非对象 / 缺键 / 键形状不对 / 非 UTF-8 / 无权限读，
+    或已开局会话的状态文件不在盘上）。
+
+    与「文件缺失 = 空」分开（memo 缺失即空缓存）：不可用说明包升级后形状漂移或被手改过——报错带
+    路径与恢复指引（形态参照 ``CorruptSettingsError``），不让续局撞裸 KeyError / JSONDecodeError。
+    """
+
+
+def read_state_object(
+    path: Path,
+    *,
+    what: str,
+    hint: str,
+    shape: Mapping[str, type] | None = None,
+    allow_missing: bool = False,
+) -> dict[str, Any]:
+    """会话状态文件的读侧门（#278）：JSON 对象 + 顶层键形状；不可用即 ``CorruptSessionStateError``。
+
+    ``shape`` = 必需键 → 期望类型（顶层一跳；嵌套形状归域——board 并入 o.biz 后由 typed 模型
+    整体接管）。``allow_missing``：文件不在盘上时回空对象（memo 这类缓存）；否则「不在盘上」同判
+    不可用（已开局会话的状态文件丢了，续局无从谈起）。
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if allow_missing:
+            return {}
+        raise CorruptSessionStateError(f"{what}不在盘上：{path}——{hint}") from None
+    except (OSError, ValueError) as exc:  # ValueError 含 UnicodeDecodeError（非 UTF-8）
+        raise CorruptSessionStateError(f"{what}在盘但读不了（{exc}）：{path}——{hint}") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:  # 含 JSONDecodeError
+        raise CorruptSessionStateError(f"{what}在盘但读不了（{exc}）：{path}——{hint}") from exc
+    if not isinstance(data, dict):
+        # 只摘开头：顶层写错时可能是整份数组/长串，整个嵌进报错会把 stderr 淹掉（同 read_settings）
+        dumped = json.dumps(data, ensure_ascii=False)
+        shown = dumped if len(dumped) <= 120 else dumped[:120] + "…"
+        raise CorruptSessionStateError(f"{what}顶层不是对象（实际是 {shown}）：{path}——{hint}")
+    for key, expected in (shape or {}).items():
+        if key not in data:
+            raise CorruptSessionStateError(f"{what}缺键 {key!r}：{path}——{hint}")
+        if not isinstance(data[key], expected):
+            raise CorruptSessionStateError(
+                f"{what}的键 {key!r} 形状不对（应为 {expected.__name__}，实际 {type(data[key]).__name__}）：{path}——{hint}"
+            )
+    return data
+
+
 class SessionMemo(MutableMapping[str, Any]):
     """盘上 memo（#226 ③）：会话路径锚定的观测派生缓存。
 
     模块级内存 dict（无 gc、同进程跨会话共享——清洗域 _REPORT_MEMO/_PROFILE_MEMO
     旧形态）由此退役的机制载体：open/load_or_start 随磁盘 o 一起水化、写穿原子
     （tmp+rename，红线 3）；observe 以会话路径寻址即读即得。值域 JSON
-    （default=str 宽容序列化——与 decision.log 同尺）。
+    （default=str 宽容序列化——与 decision.log 同尺）。读侧门：在盘但不可用
+    ``CorruptSessionStateError`` 带路径（缺文件 = 空缓存，按需重算）。
     """
 
     def __init__(self, path: Path) -> None:
         self._path = path
-        self._data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        self._data: dict[str, Any] = read_state_object(
+            path, what="会话 memo.json", allow_missing=True, hint="删除该文件即可（memo 是观测派生缓存，删了按需重算）"
+        )
 
     def __getitem__(self, key: str) -> Any:
         return self._data[key]

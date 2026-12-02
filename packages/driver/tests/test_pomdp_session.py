@@ -12,7 +12,13 @@ from pathlib import Path
 
 import pytest
 from mflowy.driver.pomdp import TOP_K_DECISIONS, Observation
-from mflowy.driver.session import DECISION_LOG_FILE, MEMO_FILE, OBSERVATION_FILE, POMDPSession
+from mflowy.driver.session import (
+    DECISION_LOG_FILE,
+    MEMO_FILE,
+    OBSERVATION_FILE,
+    CorruptSessionStateError,
+    POMDPSession,
+)
 
 
 def _start(root, **kw) -> POMDPSession:
@@ -34,11 +40,17 @@ def _apply(ss: POMDPSession, action: str = "clean__x", *, reward: float = 0.1, v
 
 # 另一个进程的等锁者：报「已在等」后开始等会话提交锁，拿到后打印等了多久（秒）。
 # 会话锁的可重入是进程级的，同进程的线程再进会被当成重入——互斥与租约的用例必须用真子进程。
+# 带 "gated" 实参：import 与 open 做完后先报 "ready"，读到 stdin 放行行才开始等锁——解释器
+# 启动与 import 的开销（0.1–0.2s）不占租约（#287：此前全从租约里扣，留给「等到租约到期」
+# 的预算只剩零点几毫秒，机器稍慢即偶红）。
 _WAIT_COMMIT_LOCK = """\
 import sys, time
 from mflowy.driver.session import POMDPSession
 
 ss = POMDPSession.open(sys.argv[1])
+if "gated" in sys.argv[2:]:
+    print("ready", flush=True)
+    sys.stdin.readline()
 print("waiting", flush=True)
 t0 = time.monotonic()
 with ss.commit_lock():
@@ -358,7 +370,11 @@ class TestCommitLock:
                 assert inner is outer
 
     def test_lease_expiry_lets_another_process_take_over_and_fails_the_holder(self, tmp_path, monkeypatch):
-        """持有分支超过租约没续期（卡死）：看门狗替它放锁，别的进程接管；持有分支退出时报 LockLeaseExpired。"""
+        """持有分支超过租约没续期（卡死）：看门狗替它放锁，别的进程接管；持有分支退出时报 LockLeaseExpired。
+
+        时序（#287）：等锁的子进程**先起**，import 与 open 做完后在 stdin 闸口待命；持有分支
+        拿到锁之后才放行它去等锁——子进程的等待时长 ≈ 租约减去管道与调度的毫秒级延迟，
+        解释器启动与 import 的开销不再从租约里扣。"""
         import subprocess
         import sys
         import threading
@@ -368,35 +384,43 @@ class TestCommitLock:
 
         monkeypatch.setattr(session_mod, "_COMMIT_LOCK_LEASE_SECONDS", 0.3)
         ss = _start(tmp_path)
-        acquired, proceed = threading.Event(), threading.Event()
-        outcome = {}
-
-        def stuck_branch():
-            try:
-                with ss.commit_lock():
-                    acquired.set()
-                    proceed.wait(10)  # 不续期——一直卡到测试放行
-                outcome["exit"] = "normal"
-            except BaseException as exc:  # 把线程内的结果带回主线程断言
-                outcome["exit"] = exc
-
-        thread = threading.Thread(target=stuck_branch)
-        thread.start()
-        waiter = None
+        waiter = subprocess.Popen(  # 先起等锁者：启动开销付清后它停在闸口，不占租约
+            [sys.executable, "-c", _WAIT_COMMIT_LOCK, ss.observation_json, "gated"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
         try:
-            assert acquired.wait(5)
-            waiter = subprocess.Popen(
-                [sys.executable, "-c", _WAIT_COMMIT_LOCK, ss.observation_json], stdout=subprocess.PIPE, text=True
-            )
-            assert waiter.stdout is not None and waiter.stdout.readline().strip() == "waiting"
-            out, _ = waiter.communicate(timeout=15)
-            assert waiter.returncode == 0, out
-            # 持有分支在放行之前不会退出：别的进程能拿到锁，只能是因为租约到期
-            assert float(out) >= 0.2, f"别的进程没等到租约到期就拿到了锁（{out.strip()}s）"
+            assert waiter.stdout is not None and waiter.stdin is not None
+            assert waiter.stdout.readline().strip() == "ready"  # 子进程已就位（import / open 已完成）
+            acquired, proceed = threading.Event(), threading.Event()
+            outcome = {}
+
+            def stuck_branch():
+                try:
+                    with ss.commit_lock():
+                        acquired.set()
+                        proceed.wait(10)  # 不续期——一直卡到测试放行
+                    outcome["exit"] = "normal"
+                except BaseException as exc:  # 把线程内的结果带回主线程断言
+                    outcome["exit"] = exc
+
+            thread = threading.Thread(target=stuck_branch)
+            thread.start()
+            try:
+                assert acquired.wait(5)
+                waiter.stdin.write("\n")  # 放行：从这一刻起子进程才开始等锁（锁已被持有、租约已在走）
+                waiter.stdin.flush()
+                assert waiter.stdout.readline().strip() == "waiting"
+                out, _ = waiter.communicate(timeout=15)
+                assert waiter.returncode == 0, out
+                # 持有分支在放行之前不会退出：别的进程能拿到锁，只能是因为租约到期
+                assert float(out) >= 0.2, f"别的进程没等到租约到期就拿到了锁（{out.strip()}s）"
+            finally:
+                proceed.set()
+                thread.join(5)
         finally:
-            proceed.set()
-            thread.join(5)
-            if waiter is not None and waiter.poll() is None:
+            if waiter.poll() is None:
                 waiter.kill()
                 waiter.wait(5)
         assert isinstance(outcome["exit"], LockLeaseExpired)
@@ -493,6 +517,23 @@ class TestSessionMemo:
         del again.memo["report"]
         fresh = POMDPSession.open(ss.observation_json)
         assert dict(fresh.memo) == {"profile": {"x": 1}}  # 写穿（含删除）
+
+    @pytest.mark.parametrize("payload", ["{not json", "[1, 2]", '"text"'])
+    def test_corrupt_memo_fails_loud_with_path(self, tmp_path, payload):
+        """memo.json 在盘但不可用（坏 JSON / 顶层非对象）：``CorruptSessionStateError`` 带路径与指引——
+        不再是裸 JSONDecodeError，或顶层是列表时后续 ``self._data[key]`` 的 TypeError（#278）。"""
+        ss = _start(tmp_path)
+        (ss.dir / MEMO_FILE).write_text(payload, encoding="utf-8")
+        with pytest.raises(CorruptSessionStateError) as ei:
+            POMDPSession.open(ss.observation_json)
+        assert str(ss.dir / MEMO_FILE) in str(ei.value) and "删除" in str(ei.value)
+
+    def test_non_utf8_memo_fails_loud(self, tmp_path):
+        """非 UTF-8 的 memo.json 同判不可用——UnicodeDecodeError 由读侧门收编，不裸穿（CR #294）。"""
+        ss = _start(tmp_path)
+        (ss.dir / MEMO_FILE).write_bytes(b"\xff\xfe\x00garbage")
+        with pytest.raises(CorruptSessionStateError, match=r"memo\.json"):
+            POMDPSession.open(ss.observation_json)
 
 
 # ── rollback / finish / abandon ────────────────────────────────────────────

@@ -1,6 +1,6 @@
 """module.get_node_info / list_nodes：Annotated 参数 → JSON Schema 直出 + 参数边结构化投影。
 
-镜像覆盖 mcp test_tools_info 的内核侧行为：字符串 Annotated 桥接、Field 约束直出、
+镜像覆盖 app test_tools_info 的内核侧行为：字符串 Annotated 桥接、Field 约束直出、
 注入参数排除、默认值/required 的 JSON Schema 标准表达；参数边投影为类型化的
 UpstreamMeta（via 标注边途经消费；name==via 的边自指条目过滤——#59）。
 """

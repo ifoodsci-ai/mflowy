@@ -38,7 +38,8 @@ make fmt                            # ruff format
 1. **Branch** — `git checkout -b feat/my-change`.
 2. **Code** — follow the project's coding principles
    ([AGENTS.md](AGENTS.md) — 分层与词表):
-   - Python 3.12, line length 120, ruff lint (`E4/E7/E9/F/I/UP035/UP037`).
+   - Python 3.12, line length 120, ruff lint (`E4/E7/E9/F/I/UP035/UP037/B/RUF` — the exact set lives in
+     `pyproject.toml` `[tool.ruff.lint] select`).
    - User-facing configurable params are annotated `Annotated[T, "描述"]`.
    - New compute entities register via the `@node` decorator — no manual wiring.
    - Keep new dependencies out of `base` unless truly needed; data-stack
@@ -93,3 +94,13 @@ wrappers or emit telemetry from `packages/app/mflowy/app/tools.py`. Any change t
 what is collected, where it goes, or how consent works must update
 [PRIVACY.md](PRIVACY.md) in
 the same PR.
+
+**Tests, scripts and CI never report.** "Non-TTY default-on" is for real users, not
+for our own runs — every real-run entry point pins telemetry off: the pytest call
+skeletons, the CI workflow (`MFLOWY_TELEMETRY: off` at workflow level in `ci.yml`)
+and any script that runs the `mflowy` CLI for real (it sets `off` itself). A new
+real-run entry point follows the same rule; never rely on the caller remembering
+the env var. The same isolation covers machine state: HOME is isolated per session,
+cwd-relative third-party defaults (the MLflow default-experiment artifact root,
+CatBoost `train_dir`) are pinned to per-test tmp, and a session guard fails the run
+if anything new lands in the repo root (`tests/test_repo_root_isolation.py`).

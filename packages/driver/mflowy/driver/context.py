@@ -275,6 +275,12 @@ class Context:
         中间件按**参数优先序**回看上游（如 df_diff：clean 参数先于 load）。"""
         return list(self._upstream_by_param.get(name, ()))
 
+    def upstreams_by_edge(self, name: str) -> list[Context]:
+        """经变换参数边 ``name`` 消费的上游 ctx（边内层节点的绑定序）——``upstream_by_param`` 看不到
+        这一面：直连参数边才进 by_param，``@edge`` 绑定的参数只记在 pairs 里、以参数名为标。
+        中间件按参数名回看经由边消费的上游（如 warn_min_samples 取 ``train_split`` 的 cv 上游）。"""
+        return [c for c, label in self._upstream_pairs if label == name]
+
     def detach_from_upstreams(self) -> None:
         """剪即摘除（规则评估期）：把自己从各上游的 nexts 中移除——上游随后被
         评估时 nexts 即幸存者视图（孤儿规则对上游二次生效的机制）。"""

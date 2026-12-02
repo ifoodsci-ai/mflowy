@@ -11,6 +11,7 @@ o.biz——s′ 免费自带，
 盘上（会话目录）：
 - observation.json / decision.log / memo.json —— 壳三件（见 driver.session）
 - v{n}.parquet —— 版本工件；分配 = 决策日志派生 max+1，永不复用已 commit 版本
+  （提交锁内自盘上日志分配——并行分支不撞号，#277；经 write_atomic 落盘）
   （弃分支工件盘上永存——审计面）
 - plan.yaml —— 收局交付物（幂等重入确定性重建）
 
@@ -26,6 +27,7 @@ diff, v, file, artifact_sha256, r}（#113/#117——clean_op 执行名 + intent 
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from collections.abc import Mapping
@@ -50,7 +52,7 @@ from mflowy.data.routing import routing_hints
 from mflowy.data.types import CleanPrior, excluded_from_features, frames_value_comparable
 from mflowy.driver.pomdp import FinishVerdict, Observation
 from mflowy.driver.session import POMDPSession
-from mflowy.utils.file import sha256_of, write_text_atomic
+from mflowy.utils.file import sha256_bytes, sha256_of, write_atomic, write_bytes_atomic, write_text_atomic
 
 
 def _quality_score(report, baseline=None, card: Mapping[str, Any] | None = None):
@@ -73,12 +75,12 @@ logger = logging.getLogger(__name__)
 
 
 def _root() -> Path:
-    """会话 root（#207 锚定链）：``task_anchor()/clean_sessions``——链序单源住
-    task_anchor（无绑定落工作目录，#268）。env
+    """会话 root（#207 锚定链）：``<任务锚>/clean_sessions``——链序单源住 task_anchor（无绑定落
+    工作目录，#268），拼装单源 ``task_artifact_dir``（#294）。env
     MFLOWY_CLEAN_SESSIONS 已退役（BREAKING，见 CHANGELOG）。"""
-    from mflowy.utils.path import task_anchor
+    from mflowy.utils.path import task_artifact_dir
 
-    return task_anchor() / "clean_sessions"
+    return task_artifact_dir("clean_sessions")
 
 
 def _clean_actions() -> list[str]:
@@ -429,10 +431,11 @@ def _run_clean_step(ss: POMDPSession, o: Observation, node: str, params: dict, s
     from mflowy.utils.capture import capture_prints
 
     src = str(ss.dir / _current_file(o))
+    clean_key = node_key("clean", node)
     flow = flow_to_yaml(
         (
             {"load__file": NodeConf(node_key="load__file", name="会话版本装载", params={"file_path": src})},
-            {f"clean__{node}": NodeConf(node_key=f"clean__{node}", name=f"会话动作-{step_no}", params=dict(params))},
+            {clean_key: NodeConf(node_key=clean_key, name=f"会话动作-{step_no}", params=dict(params))},
         )
     )
     steps_dir = ss.dir / "steps"
@@ -456,7 +459,7 @@ def _run_clean_step(ss: POMDPSession, o: Observation, node: str, params: dict, s
     if result.status != "finished":
         raise RuntimeError(f"动作 `{node}` 执行失败：{result.error}")
     load_run = next(r for r in result.runs if r.node == "load__file")
-    clean_run = next(r for r in result.runs if r.node == f"clean__{node}")
+    clean_run = next(r for r in result.runs if r.node == clean_key)
     return load_run.value, clean_run.value, clean_run.run_id
 
 
@@ -520,8 +523,8 @@ class CleaningSession:
         report = _detect_all(df, card, memo=ss.memo)
         quality = _quality_score(report, card=card)
         with ss.start_ctx(max_steps=max_steps, prior=card) as o:
-            v0 = ss.dir / "v0.parquet"  # 工件先行（开局 commit = 观测落盘）
-            df.reset_index(drop=True).to_parquet(v0, index=False)
+            v0 = ss.dir / "v0.parquet"  # 工件先行（开局 commit = 观测落盘）——经原子写引擎（红线 3）
+            write_atomic(v0, lambda tmp: df.reset_index(drop=True).to_parquet(tmp, index=False))
             o.biz = {
                 "source_file": str(file_path),
                 "domain": domain,
@@ -618,14 +621,10 @@ class CleaningSession:
 
             before_report = _detect_all(df, o.prior, memo=ss.memo)
             before_quality = _quality_score(before_report, card=o.prior)  # 与 after 同尺（先验权重双侧生效）
-            version = 1 + max((r["v"] for r in log if "v" in r), default=0)  # 日志派生分配
-            fname = f"v{version}.parquet"
-            out.reset_index(drop=True).to_parquet(ss.dir / fname, index=False)
-
             report = _detect_all(out, o.prior, memo=ss.memo)
             quality = _quality_score(report, baseline=df.shape, card=o.prior)
             card = o.prior or {}
-            if quality.get("info_loss"):
+            if quality.get("info_loss"):  # 保留率门先于一切落盘——门拒不留日志里没有的孤儿版本工件
                 rr = quality["info_loss"].get("row_retained", 1.0)
                 cr = quality["info_loss"].get("col_retained", 1.0)
                 if card.get("min_row_retention") is not None and rr < card["min_row_retention"]:
@@ -639,26 +638,45 @@ class CleaningSession:
 
             # ⑥ 补 r：先置回合奖励再 append——壳在 commit 点 stamp 进记录（(s,a,r,s′) 可重建）
             o.validation.reward = round(quality["score"] - before_quality["score"], 4)
-            log.append(
-                {
-                    "step": len(log) + 1,
-                    "clean_op": action,  # 执行名（#111：action 归意图面，派生见 intent_of）
-                    "intent": intent_of(action),
-                    "finding_ids": list(finding_ids),
-                    "reason": reason,
-                    "params": params,
-                    "s": _digest(before_report),
-                    "s_next": _digest(report),
-                    "quality_before": before_quality["score"],
-                    "quality_after": quality["score"],
-                    "diff": diff,
-                    "v": version,
-                    "file": fname,
-                    "artifact_sha256": sha256_of(ss.dir / fname),  # 工件溯源（版本内容地址单键）
-                    "run_id": run_id,  # 执行血缘（单步流 DAG 的 clean 节点 run——mlflow 可溯）
-                }
-            )
-            _refresh_biz(o, report, quality, v=version, df=out, file=str(ss.dir / fname), memo=ss.memo)
+            # 慢面在锁外：整帧序列化与内容指纹先做完（锁内临界区只有本地 I/O 的毫秒级操作——大帧序列化
+            # 放进去会撞 60s 租约，看门狗放锁后并行分支又分到同一个 n）
+            buffer = io.BytesIO()
+            out.reset_index(drop=True).to_parquet(buffer, index=False)
+            payload = buffer.getvalue()
+            artifact_sha256 = sha256_bytes(payload)
+            # 分配版本号 → 写版本工件 → 追加决策日志（commit）：同一把会话提交锁下完成（#277——锁外分配时
+            # 并行分支分到同一个 n，后写者覆盖先写者的工件而各自的日志都记 v{n}）。版本号自盘上日志现读：
+            # 进 body 时载入的 log 可能落后于并行分支已 commit 的记录。壳在 apply_ctx 退出时另起一次持有写
+            # 观测投影（本段已释放）——写序仍是 工件 → 日志追加 → 观测投影最后
+            with ss.commit_lock():
+                committed = ss.decision_log  # 盘上现读的只读视图（append 仍走壳发的 log——r 代 stamp 在它身上）
+                version = 1 + max((r["v"] for r in committed if "v" in r), default=0)  # 日志派生分配
+                fname = f"v{version}.parquet"
+                artifact = ss.dir / fname
+                write_bytes_atomic(artifact, payload)  # 红线 3：整体替换、tmp 残片自清
+                log.append(
+                    {
+                        "step": len(committed) + 1,
+                        "clean_op": action,  # 执行名（#111：action 归意图面，派生见 intent_of）
+                        "intent": intent_of(action),
+                        "finding_ids": list(finding_ids),
+                        "reason": reason,
+                        "params": params,
+                        "s": _digest(before_report),
+                        "s_next": _digest(report),
+                        "quality_before": before_quality["score"],
+                        "quality_after": quality["score"],
+                        "diff": diff,
+                        "from_v": o.biz[
+                            "v"
+                        ],  # 父版本 = 本分支 apply 时的指针（显式血缘，#294——并发分支各从各的指针出发）
+                        "v": version,
+                        "file": fname,
+                        "artifact_sha256": artifact_sha256,  # 工件溯源（版本内容地址单键）
+                        "run_id": run_id,  # 执行血缘（单步流 DAG 的 clean 节点 run——mlflow 可溯）
+                    }
+                )
+            _refresh_biz(o, report, quality, v=version, df=out, file=str(artifact), memo=ss.memo)
         return o
 
     def rollback(self, observation_json: str, to_version: int) -> Observation:
@@ -764,6 +782,13 @@ class CleaningSession:
             )
 
         with ss.finish_ctx() as (fo, log):
+            if fo.biz["v"] != o.biz["v"]:
+                # 红线 1（独立 CR）：收局期间有并行分支提交——质量分 / final_path 取自决策时的 o、计划取自
+                # 重读的 fo，放行就是自相矛盾的回执（v1 的分 + v1+v2 的计划）。此刻还没写任何东西，直接拒
+                raise ValueError(
+                    f"收局期间会话已被并行分支推进（盘上 v{fo.biz['v']} ≠ 决策时 v{o.biz['v']}）——"
+                    "本次收局作废，重新 data_observe 取最新观测后再 data_finish"
+                )
             plan_yaml = _plan_yaml(fo, log)
             write_text_atomic(str(ss.dir / "plan.yaml"), plan_yaml)  # 交付物工件先行（原子，红线 3）
             if not fo.validation.finished:
@@ -790,38 +815,54 @@ def current_df(observation_json: str) -> pd.DataFrame:
 
 
 def _plan_yaml(o: Observation, log) -> str:
-    """导出计划（Conf → flow_to_yaml 单源序列化）：指针版本沿版本树溯源的生成路径。"""
+    """导出计划（Conf → flow_to_yaml 单源序列化）：指针版本沿版本树溯源的生成路径。
+
+    版本树（#106 / #294）：apply 的父 = 记录自带的 ``from_v``（#294 起显式——并发分支各从各的指针出发，
+    单指针重放会把后提交的分支错挂到先提交的分支之后）。#89 任意已 commit 版本可回（含弃分支），栈弹出
+    模型对跳回/侧跳失真。#294 前的旧日志不带 ``from_v``：父版本无从得知，拒绝导出（裁定：不管旧日志——
+    弃置该会话目录重开），不按指针猜。rollback 等指针移动记录只进审计，不参与生成路径。"""
     from mflowy.driver.config import NodeConf
     from mflowy.driver.serializer import flow_to_yaml
 
-    # 版本树（#106）：重放指针演化——apply 的父 = 当时指针（路径 = 父路径 + 本步），rollback
-    # 只拨指针。#89 任意已 commit 版本可回（含弃分支），栈弹出模型对跳回/侧跳失真
     paths: dict[int, list[tuple[str, dict]]] = {0: []}
-    cur = 0
     for r in log:
-        if "v" in r:
-            paths[r["v"]] = [*paths[cur], (r["clean_op"], r.get("params") or {})]
-            cur = r["v"]
-        elif r.get("action") == "rollback":
-            cur = r["to_v"]
-    if cur != o.biz["v"]:
-        raise ValueError(  # 指针重放守卫（红线 1）：未知指针移动记录类型 = 拒绝静默导出失真计划
-            f"决策日志指针重放脱节（重放终 {cur} ≠ 当前指针 v{o.biz['v']}）"
-            "——存在未知的指针移动记录类型，计划导出拒绝静默失真"
+        if "v" not in r:
+            continue  # rollback 等非 apply 记录：血缘显式后与生成路径无关
+        if r["v"] in paths:
+            raise ValueError(  # 红线 1：版本号唯一（#277 起锁内分配；撞号 = 日志被手改 / 锁前的撞号残留）
+                f"决策日志里版本 v{r['v']} 出现多次——计划导出拒绝静默取其一（弃置该会话目录重开）"
+            )
+        if "from_v" not in r:
+            raise ValueError(  # 红线 1：旧日志（#294 前写的）没有父版本——猜必错且查不出
+                f"决策日志里 v{r['v']} 的记录没有 from_v——#294 前写的旧日志不支持导出计划，弃置该会话目录重开"
+            )
+        parent = r["from_v"]
+        if parent not in paths:
+            raise ValueError(  # 红线 1：血缘断裂（日志被截断/手改）= 拒绝静默导出失真计划
+                f"决策日志血缘断裂：v{r['v']} 的父版本 v{parent} 不在日志里——计划导出拒绝静默失真"
+            )
+        paths[r["v"]] = [*paths[parent], (r["clean_op"], r.get("params") or {})]
+    current = o.biz["v"]
+    if current not in paths:
+        raise ValueError(  # 红线 1：当前指针的版本不在日志里（日志尾部被截断）= 拒绝静默导出失真计划
+            f"决策日志里没有当前指针 v{current} 的记录——日志尾部被截断，计划导出拒绝静默失真"
         )
-    path = paths[o.biz["v"]]  # 与 final_path 同源寻址（_current_file 读同一指针）
+    path = paths[
+        current
+    ]  # 与 final_path 同源寻址（_current_file 读同一指针；finish 进 finish_ctx 后先比对指针，二者必同）
     flow: list[dict] = [
         # 计划头部补数据源——无 load 节点的 clean 片段参数边无上游供数，Builder 拦截
         {"load__file": NodeConf(node_key="load__file", name="导入原始数据", params={"file_path": o.biz["source_file"]})}
     ]
-    flow += [
-        {
-            f"clean__{node}": NodeConf(
-                node_key=f"clean__{node}", name=f"自动清洗-{i}", params={k: v for k, v in params.items() if k != "load"}
-            )
-        }
-        for i, (node, params) in enumerate(path, 1)
-    ]
+    for i, (node, params) in enumerate(path, 1):
+        clean_key = node_key("clean", node)
+        flow.append(
+            {
+                clean_key: NodeConf(
+                    node_key=clean_key, name=f"自动清洗-{i}", params={k: v for k, v in params.items() if k != "load"}
+                )
+            }
+        )
     return flow_to_yaml(tuple(flow))
 
 

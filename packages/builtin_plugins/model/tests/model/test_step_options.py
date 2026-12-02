@@ -1,4 +1,4 @@
-"""model 族 step_options 测试：prune_model_step / resume_model_step / _parse_model_arg（词汇主人侧）"""
+"""model 族 step_options 测试：prune_model_step / resume_model_step / _parse_model_arg / search_experiment_model_run_ids（词汇主人侧）"""
 
 from unittest.mock import patch
 
@@ -9,7 +9,45 @@ from mflowy.model.model.step_options import (
     prune_model_step,
     prune_x_transformer_step,
     resume_model_step,
+    search_experiment_model_run_ids,
 )
+
+
+@pytest.fixture
+def tmp_experiment(tmp_path, monkeypatch):
+    """临时 sqlite 实验，返回 experiment_id（真 mlflow——查表面的真跑验收）。"""
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mlflow.db")
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path}/mlflow.db")
+    return mlflow.create_experiment("step_options_exp")
+
+
+def _terminated_run(eid, name, node, status="FINISHED"):
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient()
+    run = client.create_run(experiment_id=eid, run_name=name, tags={"mflowy.node": node})
+    client.set_terminated(run.info.run_id, status)
+    return run.info.run_id
+
+
+# ---------- search_experiment_model_run_ids（model 族的包装：utils 通用查询 + 节点键词汇） ----------
+
+
+class TestSearchExperimentModelRunIds:
+    def test_returns_module_to_run_id_for_model_family_finished_only(self, tmp_experiment):
+        xgb = _terminated_run(tmp_experiment, "XGB", "model__XGB")
+        loader = _terminated_run(tmp_experiment, "loader", "model__loader")
+        _terminated_run(tmp_experiment, "CAT", "model__CAT", status="FAILED")  # 非 FINISHED 不取
+        _terminated_run(tmp_experiment, "scatter", "plot__prediction_scatter")  # 别的命名空间不取
+
+        assert search_experiment_model_run_ids(tmp_experiment) == {"XGB": xgb, "loader": loader}
+
+    def test_nonexistent_experiment_returns_empty(self, tmp_experiment, caplog):
+        with caplog.at_level("WARNING"):
+            assert search_experiment_model_run_ids("999999") == {}
+        assert any("999999" in r.message for r in caplog.records)
 
 
 def _mock_model_run(module: str, run_id: str = "98ab2870"):

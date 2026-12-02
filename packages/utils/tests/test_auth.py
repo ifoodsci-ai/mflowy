@@ -7,6 +7,7 @@
 
 import base64
 import json
+import logging
 import platform
 import stat
 import threading
@@ -191,16 +192,74 @@ def test_login_browser_silent_times_out(monkeypatch, tmp_path):
         auth.login(timeout_seconds=1, scopes=["data:read"])
 
 
-def test_login_no_browser_raises_with_manual_url(monkeypatch, tmp_path):
-    """无法拉起浏览器 → RuntimeError 附手动 URL + headless 不支持提示。"""
+def _manual_callback(captured: dict[str, str], *, code: str = "c0de-1"):
+    """手动授权桩：等 login 把授权链接交出来后，按链接里的 redirect_uri/state 发起真回调
+    （同机另开会话 / ssh -L 端口转发到本机回环端口的语义）。"""
+
+    def fire():
+        deadline = time.time() + 5
+        while "url" not in captured and time.time() < deadline:
+            time.sleep(0.02)
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(captured["url"]).query))
+        params = {"state": query["state"], "code": code}
+        urllib.request.urlopen(query["redirect_uri"] + "?" + urllib.parse.urlencode(params), timeout=5).read()
+
+    return fire
+
+
+def test_login_without_browser_prints_url_and_waits_for_manual_callback(monkeypatch, tmp_path, caplog):
+    """拉不起浏览器（headless / SSH）不报错：授权链接与端口转发提示打进同一条 WARNING（只开 WARNING 级也
+    拿得到全部信息），回调服务继续等——手动回调后照常完成登录。"""
+    _use_credentials(monkeypatch, tmp_path)
+    _fake_transport(monkeypatch, scopes_supported=["data:read"], token=_token_response())
+    captured: dict[str, str] = {}
+
+    def open_(url: str) -> bool:
+        captured["url"] = url
+        return False  # 本机无浏览器
+
+    monkeypatch.setattr(auth, "webbrowser", types.SimpleNamespace(open=open_))
+    threading.Thread(target=_manual_callback(captured), daemon=True).start()
+
+    with caplog.at_level(logging.WARNING):
+        result = auth.login(timeout_seconds=10, scopes=["data:read"])
+
+    assert result["status"] == "logged_in"
+    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("/oauth/authorize?" in m and "ssh -L" in m and "127.0.0.1" in m for m in warnings)
+
+
+def test_login_browser_open_raising_still_waits_for_manual_callback(monkeypatch, tmp_path, caplog):
+    """webbrowser 自己抛异常（如畸形 $BROWSER 在切词处抛）同样转手动授权：原生原因进 WARNING，回调服务照常等。"""
+    _use_credentials(monkeypatch, tmp_path)
+    _fake_transport(monkeypatch, scopes_supported=["data:read"], token=_token_response())
+    captured: dict[str, str] = {}
+
+    def open_(url: str) -> bool:
+        captured["url"] = url
+        raise ValueError("No closing quotation")  # shlex.split 的原生失败
+
+    monkeypatch.setattr(auth, "webbrowser", types.SimpleNamespace(open=open_))
+    threading.Thread(target=_manual_callback(captured), daemon=True).start()
+
+    with caplog.at_level(logging.WARNING):
+        result = auth.login(timeout_seconds=10, scopes=["data:read"])
+
+    assert result["status"] == "logged_in"
+    assert any(
+        "ValueError: No closing quotation" in r.message and "/oauth/authorize?" in r.message for r in caplog.records
+    )
+
+
+def test_login_without_browser_times_out_when_no_callback(monkeypatch, tmp_path, caplog):
+    """拉不起浏览器且超时内无人回调 → TimeoutError（手动授权窗口到期）；授权链接与提示已在终端。"""
     _use_credentials(monkeypatch, tmp_path)
     monkeypatch.setattr(auth, "webbrowser", types.SimpleNamespace(open=lambda _u: False))
     _fake_transport(monkeypatch, scopes_supported=["data:read"])
 
-    with pytest.raises(RuntimeError, match=r"/oauth/authorize\?"):
-        auth.login(timeout_seconds=5, scopes=["data:read"])
-    with pytest.raises(RuntimeError, match="headless"):
-        auth.login(timeout_seconds=5, scopes=["data:read"])
+    with caplog.at_level("WARNING"), pytest.raises(TimeoutError, match="超时"):
+        auth.login(timeout_seconds=1, scopes=["data:read"])
+    assert any("ssh -L" in r.message for r in caplog.records)
 
 
 def test_login_explicit_scopes_skip_metadata_and_env_base_url_wins(monkeypatch, tmp_path):

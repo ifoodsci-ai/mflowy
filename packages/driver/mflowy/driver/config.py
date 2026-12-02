@@ -38,6 +38,11 @@ def split_node_key(key: str) -> tuple[str, str]:
     return (ns, node) if ns else ("", key)
 
 
+def in_namespace(key: str, namespace: str) -> bool:
+    """``key`` 是否归组 ``namespace``（``split_node_key`` 的谓词形）：归组判定不手写 ``__`` 前缀匹配。"""
+    return split_node_key(key)[0] == namespace
+
+
 def address_kind(name: str, namespaces: Container[str]) -> Literal["namespace", "node"]:
     """寻址命中层判定（UpstreamMeta.type 的语义单源，#138 拆居——与寻址名
     编解码同所）：``name`` 命中组名 → ``"namespace"``（组寻址），否则 ``"node"``
